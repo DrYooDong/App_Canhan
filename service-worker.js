@@ -2,7 +2,7 @@
 // SERVICE WORKER - MEDWARD PRO (OFFLINE ASSETS CACHING)
 // ==============================================================================
 
-const CACHE_NAME = 'medward-pro-cache-v48';
+const CACHE_NAME = 'medward-pro-cache-v49';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
