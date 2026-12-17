@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node server.js",
     "build": "node -e \"console.log('Build complete')\"",
-    "lint": "node -c server.js js/config.js js/supabase_service.js js/pattern_lock.js js/auth.js js/patient_service.js js/handover_service.js js/clinical_hub.js js/app.js tests/test_patient_logic.js",
-    "test": "node tests/test_patient_logic.js",
+    "lint": "node -c server.js js/config.js js/cls_parser.js js/supabase_service.js js/pattern_lock.js js/auth.js js/patient_service.js js/handover_service.js js/clinical_hub.js js/app.js tests/test_patient_logic.js tests/test_cls_parser.js",
+    "test": "node tests/test_patient_logic.js && node tests/test_cls_parser.js",
     "start": "node server.js"
   },
   "dependencies": {

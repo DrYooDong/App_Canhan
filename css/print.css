@@ -564,7 +564,9 @@
   }
 
   .med-a-metrics-bar,
-  .med-a-metrics-slot {
+  .med-a-metrics-slot,
+  .cls-recognized-bar,
+  .modal-cls-recognized-slot {
     display: none !important;
   }
 

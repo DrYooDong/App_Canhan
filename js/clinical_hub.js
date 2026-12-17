@@ -1,6 +1,6 @@
 // ==============================================================================
 // CLINICAL TOOLS & SCORES HUB v2.0 - MEDWARD PRO
-// Trung Tâm Thang Điểm & Công Cụ Lâm Sàng Bỏ Túi (16 công cụ)
+// Trung Tâm Thang Điểm & Công Cụ Lâm Sàng Bỏ Túi (17 công cụ)
 // Tích hợp liên kết NB đi buồng, tự điền thông số & chèn trực tiếp vào hồ sơ
 // ==============================================================================
 
@@ -27,8 +27,15 @@ class ClinicalHub {
       gcsM: 6,
       cp: { bili: 1, alb: 1, inr: 1, asc: 1, enc: 1 },
       news2: { rr: 'rr0', spo2Scale: 1, spo2: 's0', o2: 'o0', sbp: 'bp0', hr: 'hr0', avpu: 'a0', temp: 't0' },
-      dengueFluidScenario: 'warning' // 'warning' | 'shock' | 'maint'
+      dengueFluidScenario: 'warning', // 'warning' | 'shock' | 'maint'
+      hctTab: 'hct', // 'hct' | 'plt'
+      clsDictGroup: 'all'
     };
+    this._prefilledStateKey = '';
+  }
+
+  openClsDictionaryModal() {
+    this.openModal('tool_cls_dict');
   }
 
   init() {
@@ -91,8 +98,17 @@ class ClinicalHub {
     if (!modal) return;
 
     if (preselectToolId) {
-      this.activeToolId = preselectToolId;
+      if (preselectToolId === 'tool_delta_plt') {
+        this.state.hctTab = 'plt';
+        this.activeToolId = 'tool_hct_concentrate';
+        this.recordRecentTool('tool_hct_concentrate');
+      } else {
+        if (preselectToolId === 'tool_hct_concentrate') this.state.hctTab = 'hct';
+        this.activeToolId = preselectToolId;
+        this.recordRecentTool(preselectToolId);
+      }
     }
+    this._prefilledStateKey = '';
 
     // Nếu không truyền patientId cụ thể nhưng Modal Chi tiết NB đang mở, tự liên kết NB đó
     if (preselectPatientId !== null) {
@@ -110,6 +126,7 @@ class ClinicalHub {
 
     this.populatePatientSelector();
     this.updateCategoryCounts();
+    this.renderRecentTools();
     this.renderToolList();
     this.renderActiveTool();
 
@@ -261,13 +278,30 @@ class ClinicalHub {
 
   selectPatient(patientId) {
     this.linkedPatientId = patientId || '';
+    this._prefilledStateKey = '';
     const select = document.getElementById('hubPatientSelect');
     if (select && select.value !== this.linkedPatientId) {
       select.value = this.linkedPatientId;
     }
     this.renderPatientMeta();
+    this.renderActiveTool();
     this.applyPatientContextToActiveTool(true);
     this.updateInsertButtonState();
+  }
+
+  getLinkedPatientContext() {
+    const p = this.getLinkedPatient();
+    if (!p) return null;
+    const age = this.extractPatientAge(p);
+    const series = window.CLSParser?.extractClsSeries
+      ? window.CLSParser.extractClsSeries(p.cls_hien_co || '', {
+          dengueTrends: Array.isArray(p.dengue_trends) ? p.dengue_trends : []
+        })
+      : (window.patientController?.extractClsSeries?.(p.cls_hien_co || '') || { _recognized: [] });
+    const vitals = window.CLSParser?.extractVitals
+      ? window.CLSParser.extractVitals(p)
+      : (window.patientController?.extractVitalsFromPatient?.(p) || {});
+    return { p, age, series, vitals };
   }
 
   renderPatientMeta() {
@@ -276,25 +310,34 @@ class ClinicalHub {
     const barEl = document.getElementById('hubPatientBar');
     if (!metaEl) return;
 
-    const p = this.getLinkedPatient();
-    if (!p) {
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) {
       if (clearBtn) clearBtn.style.display = 'none';
       barEl?.classList.remove('has-patient');
-      metaEl.innerHTML = `<span class="hub-patient-hint">Chọn NB để tự động lấy tuổi / Hct &amp; chèn thẳng kết quả vào hồ sơ</span>`;
+      metaEl.innerHTML = `<span class="hub-patient-hint">Chọn NB để tự động nhận diện CLS (PLT, WBC, Hct, Cre, Bili...) &amp; điền sẵn thang điểm</span>`;
       return;
     }
 
+    const { p, age, series, vitals } = ctx;
     if (clearBtn) clearBtn.style.display = 'inline-flex';
     barEl?.classList.add('has-patient');
 
-    const age = this.extractPatientAge(p);
-    const hct = this.extractLatestHct(p);
+    const hct = series.hct?.length ? series.hct[series.hct.length - 1] : this.extractLatestHct(p);
+    const plt = series.plt?.length ? series.plt[series.plt.length - 1] : null;
+    const wbc = series.wbc?.length ? series.wbc[series.wbc.length - 1] : null;
+    const cre = series.cre?.vals?.length ? series.cre.vals[series.cre.vals.length - 1] : null;
     const diag = (p.chan_doan || '').trim();
-    const shortDiag = diag.length > 42 ? `${diag.slice(0, 42)}…` : diag;
+    const shortDiag = diag.length > 36 ? `${diag.slice(0, 36)}…` : diag;
 
     const chips = [];
-    if (age !== null) chips.push(`<span class="hub-meta-chip">🎂 ${age} tuổi</span>`);
-    if (hct !== null) chips.push(`<span class="hub-meta-chip chip-warn">🩸 Hct gần nhất: ${hct}%</span>`);
+    if (age !== null) chips.push(`<span class="hub-meta-chip">🎂 ${age}t</span>`);
+    if (hct !== null) chips.push(`<span class="hub-meta-chip chip-warn" title="Dung tích hồng cầu (HCT)">🩸 Hct ${hct}%</span>`);
+    if (plt !== null) chips.push(`<span class="hub-meta-chip ${plt < 100 ? 'chip-warn' : ''}" title="Số lượng tiểu cầu (PLT)">🔬 PLT ${plt}</span>`);
+    if (wbc !== null) chips.push(`<span class="hub-meta-chip" title="Số lượng bạch cầu (WBC)">🧬 WBC ${wbc}</span>`);
+    if (cre !== null) chips.push(`<span class="hub-meta-chip" title="Creatinin máu">🫘 Cre ${cre}</span>`);
+    if (vitals.sbp !== undefined && vitals.dbp !== undefined) {
+      chips.push(`<span class="hub-meta-chip" title="Huyết áp (MAP ${vitals.map})">💓 HA ${vitals.sbp}/${vitals.dbp}</span>`);
+    }
     if (shortDiag) chips.push(`<span class="hub-meta-chip chip-diag" title="${this.escapeHtml(diag)}">📋 ${this.escapeHtml(shortDiag)}</span>`);
 
     metaEl.innerHTML = chips.length > 0
@@ -302,23 +345,92 @@ class ClinicalHub {
       : `<span class="hub-patient-hint">Đã gắn NB — có thể chèn thẳng kết quả vào hồ sơ</span>`;
   }
 
-  // Tự động điền tuổi / Hct từ NB đang gắn vào công cụ hiện tại
+  // Tự động điền toàn bộ CLS & sinh hiệu nhận diện được từ NB đang gắn vào công cụ hiện tại
   applyPatientContextToActiveTool(showNotice = false) {
-    const p = this.getLinkedPatient();
-    if (!p) return;
-    const age = this.extractPatientAge(p);
-    const hct = this.extractLatestHct(p);
-    let filled = [];
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) return;
+    const { p, age, series, vitals } = ctx;
+    const filled = [];
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el && v !== undefined && v !== null) {
+        el.value = v;
+        return true;
+      }
+      return false;
+    };
 
-    if (this.activeToolId === 'tool_crcl' && age !== null) {
-      const el = document.getElementById('crclAge');
-      if (el) { el.value = age; this.calcCrCl(); filled.push(`Tuổi ${age}`); }
-    } else if (this.activeToolId === 'tool_egfr' && age !== null) {
-      const el = document.getElementById('egfrAge');
-      if (el) { el.value = age; this.calcEgfr(); filled.push(`Tuổi ${age}`); }
-    } else if (this.activeToolId === 'tool_curb65' && age !== null) {
-      const el = document.getElementById('curb_65');
-      if (el) { el.checked = age >= 65; this.calcCurb65(); if (age >= 65) filled.push(`Tuổi ≥65 (${age}t)`); }
+    if (this.activeToolId === 'tool_crcl') {
+      if (age !== null && setVal('crclAge', age)) filled.push(`Tuổi ${age}`);
+      if (vitals.weight !== undefined && setVal('crclWeight', vitals.weight)) filled.push(`CN ${vitals.weight}kg`);
+      if (series.cre?.vals?.length) {
+        const cre = series.cre.vals[series.cre.vals.length - 1];
+        setVal('crclScrUnit', 'umol');
+        if (setVal('crclScr', cre)) filled.push(`Cre ${cre} µmol/L`);
+      }
+      if (filled.length) this.calcCrCl();
+    } else if (this.activeToolId === 'tool_egfr') {
+      if (age !== null && setVal('egfrAge', age)) filled.push(`Tuổi ${age}`);
+      if (series.cre?.vals?.length) {
+        const cre = series.cre.vals[series.cre.vals.length - 1];
+        setVal('egfrScrUnit', 'umol');
+        if (setVal('egfrScr', cre)) filled.push(`Cre ${cre} µmol/L`);
+      }
+      if (filled.length) this.calcEgfr();
+    } else if (this.activeToolId === 'tool_electrolytes') {
+      if (this.state.elecTab === 'na') {
+        if (series.na?.length && setVal('elecNa', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+        if (series.glu?.length) {
+          setVal('elecGluUnit', 'mmol');
+          if (setVal('elecGlu', series.glu[series.glu.length - 1])) filled.push(`Glu ${series.glu[series.glu.length - 1]}`);
+        }
+      } else {
+        if (series.ca?.length) {
+          setVal('elecCaUnit', 'mmol');
+          if (setVal('elecCa', series.ca[series.ca.length - 1])) filled.push(`Ca ${series.ca[series.ca.length - 1]}`);
+        }
+        if (series.alb?.length) {
+          setVal('elecAlbUnit', 'gl');
+          if (setVal('elecAlb', series.alb[series.alb.length - 1])) filled.push(`Alb ${series.alb[series.alb.length - 1]}`);
+        }
+      }
+      if (filled.length) this.calcElectrolytes();
+    } else if (this.activeToolId === 'tool_bmi_ibw') {
+      if (vitals.weight !== undefined && setVal('bmiWeight', vitals.weight)) filled.push(`CN ${vitals.weight}kg`);
+      if (vitals.height !== undefined && setVal('bmiHeight', vitals.height)) filled.push(`CC ${vitals.height}cm`);
+      if (filled.length) this.calcBmi();
+    } else if (this.activeToolId === 'tool_anion_gap') {
+      if (series.na?.length && setVal('agNa', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+      if (series.cl?.length && setVal('agCl', series.cl[series.cl.length - 1])) filled.push(`Cl ${series.cl[series.cl.length - 1]}`);
+      if (series.hco3?.length && setVal('agHco3', series.hco3[series.hco3.length - 1])) filled.push(`HCO3 ${series.hco3[series.hco3.length - 1]}`);
+      if (series.alb?.length && setVal('agAlb', series.alb[series.alb.length - 1])) filled.push(`Alb ${series.alb[series.alb.length - 1]}`);
+      if (filled.length) this.calcAnionGap();
+    } else if (this.activeToolId === 'tool_map_pf') {
+      if (vitals.sbp !== undefined && setVal('mpSbp', vitals.sbp)) filled.push(`SBP ${vitals.sbp}`);
+      if (vitals.dbp !== undefined && setVal('mpDbp', vitals.dbp)) filled.push(`DBP ${vitals.dbp}`);
+      if (series.pao2?.length && setVal('mpPao2', series.pao2[series.pao2.length - 1])) filled.push(`PaO2 ${series.pao2[series.pao2.length - 1]}`);
+      if (series.fio2?.length && setVal('mpFio2', series.fio2[series.fio2.length - 1])) filled.push(`FiO2 ${series.fio2[series.fio2.length - 1]}%`);
+      if (filled.length) this.calcMapPf();
+    } else if (this.activeToolId === 'tool_curb65') {
+      const cEl = document.getElementById('curb_c');
+      const uEl = document.getElementById('curb_u');
+      const rEl = document.getElementById('curb_r');
+      const bEl = document.getElementById('curb_b');
+      const aEl = document.getElementById('curb_65');
+      if (cEl && vitals.alteredMental !== undefined) { cEl.checked = vitals.alteredMental; if (vitals.alteredMental) filled.push('Lú lẫn'); }
+      if (uEl && series.ure?.length) {
+        const ure = series.ure[series.ure.length - 1];
+        uEl.checked = ure > 7;
+        if (ure > 7) filled.push(`Ure ${ure}`);
+      }
+      if (rEl && vitals.rr !== undefined) { rEl.checked = vitals.rr >= 30; if (vitals.rr >= 30) filled.push(`NT ${vitals.rr}`); }
+      if (bEl && (vitals.sbp !== undefined || vitals.dbp !== undefined)) {
+        const lowBp = (vitals.sbp !== undefined && vitals.sbp < 90) || (vitals.dbp !== undefined && vitals.dbp <= 60);
+        bEl.checked = lowBp;
+        if (lowBp) filled.push(`HA ${vitals.sbp}/${vitals.dbp}`);
+      }
+      if (aEl && age !== null) { aEl.checked = age >= 65; if (age >= 65) filled.push(`Tuổi ${age}`); }
+      this.calcCurb65();
     } else if (this.activeToolId === 'tool_chadsvasc' && age !== null) {
       const el75 = document.getElementById('chads_a75');
       const el65 = document.getElementById('chads_a65');
@@ -328,9 +440,35 @@ class ClinicalHub {
         this.calcChadsVasc();
         if (age >= 65) filled.push(`Tuổi ${age}`);
       }
-    } else if (this.activeToolId === 'tool_hct_concentrate' && hct !== null) {
-      const el = document.getElementById('hctCurrent');
-      if (el) { el.value = hct; this.calcHct(); filled.push(`Hct ${hct}%`); }
+    } else if (this.activeToolId === 'tool_hct_concentrate') {
+      if (series.hct?.length) {
+        const latestHct = series.hct[series.hct.length - 1];
+        const baseHct = series.hct.length >= 2 ? Math.min(...series.hct) : null;
+        if (setVal('hctCurrent', latestHct)) filled.push(`Hct ${latestHct}%`);
+        if (baseHct !== null && setVal('hctBaseline', baseHct)) filled.push(`Hct nền ${baseHct}%`);
+      }
+      if (series.plt?.length) {
+        const latestPlt = series.plt[series.plt.length - 1];
+        const prevPlt = series.plt.length >= 2 ? series.plt[series.plt.length - 2] : null;
+        const peakPlt = series.plt.length >= 2 ? Math.max(...series.plt) : null;
+        if (setVal('pltCurrent', latestPlt)) filled.push(`PLT ${latestPlt}`);
+        if (peakPlt !== null && setVal('pltBaseline', latestPlt <= prevPlt ? peakPlt : Math.min(...series.plt))) {
+          filled.push(`PLT mốc ${latestPlt <= prevPlt ? peakPlt : Math.min(...series.plt)}`);
+        }
+      }
+      this.calcHct();
+    } else if (this.activeToolId === 'tool_qsofa') {
+      const count = this.prefillQsofaFromPatient();
+      this.calcQsofa();
+      if (count > 0) filled.push(`qSOFA (${count} chỉ số)`);
+    } else if (this.activeToolId === 'tool_sofa') {
+      const count = this.prefillSofaFromPatient();
+      this.calcSofa();
+      if (count > 0) filled.push(`SOFA (${count} cơ quan)`);
+    } else if (this.activeToolId === 'tool_sirs') {
+      const count = this.prefillSirsFromPatient();
+      this.calcSirs();
+      if (count > 0) filled.push(`SIRS (${count} tiêu chí)`);
     }
 
     if (showNotice && filled.length > 0 && window.showToast) {
@@ -555,17 +693,17 @@ class ClinicalHub {
         desc: 'Tính MAP, hiệu áp (nhận diện HA kẹp) & chỉ số PaO₂/FiO₂ đánh giá ARDS'
       },
 
-      // --- NHÓM KHOA NHIỄM & SXH DENGUE (3 chuyên sâu + CURB-65, qSOFA) ---
+      // --- NHÓM KHOA NHIỄM & SXH DENGUE ---
       {
         id: 'tool_hct_concentrate',
-        name: '% Cô đặc máu SXH Dengue (ΔHct)',
-        short: 'Cô đặc máu ΔHct',
+        name: 'ΔHct (Cô đặc máu) & ΔPLT (Xu hướng Tiểu cầu)',
+        short: 'ΔHct & ΔPLT Dengue',
         icon: '🩸',
         category: 'infectious',
         badge: 'Khoa Nhiễm',
         defaultTargetField: 'chan_doan',
-        keywords: 'sxh dengue hct co dac mau thoat huyet tuong tieu cau delta',
-        desc: 'Tính % tăng Hct so với Hct nền & ngưỡng cảnh báo +10% / +20%'
+        keywords: 'sxh dengue hct co dac mau thoat huyet tuong tieu cau plt delta giam tieu cau',
+        desc: 'Tính % cô đặc máu ΔHct & % biến thiên tiểu cầu ΔPLT — tự điền từ CLS NB'
       },
       {
         id: 'tool_dengue_fluid',
@@ -632,8 +770,30 @@ class ClinicalHub {
         category: 'scores',
         badge: 'Sepsis-3',
         defaultTargetField: 'chan_doan',
-        keywords: 'sofa qsofa suy tang nhiem khuan huyet sepsis tieu cau bilirubin creatinin map gcs',
+        keywords: 'sofa qsofa suy tang nhiem khuan huyet sepsis tieu cau plt bilirubin creatinin map gcs',
         desc: 'Chấm đủ 6 cơ quan (Hô hấp, Tiểu cầu, Gan, Tim mạch, GCS, Thận), tự điền từ CLS NB'
+      },
+      {
+        id: 'tool_sirs',
+        name: 'Tiêu chuẩn SIRS (Đáp ứng Viêm Hệ Thống)',
+        short: 'SIRS (WBC & Sinh hiệu)',
+        icon: '🔥',
+        category: 'scores',
+        badge: 'Viêm/Nhiễm',
+        defaultTargetField: 'chan_doan',
+        keywords: 'sirs wbc bach cau sot nhiet do mach nhip tho paco2 nhiem trung sepsis',
+        desc: 'Chấm nhanh 4 tiêu chí SIRS (Nhiệt độ, Mạch, Nhịp thở/PaCO₂, Bạch cầu WBC)'
+      },
+      {
+        id: 'tool_cls_dict',
+        name: 'Từ điển Nhận diện CLS & Kiểm thử Tự động',
+        short: 'Nhận diện CLS (34 mã)',
+        icon: '🔬',
+        category: 'calculators',
+        badge: 'Tự nhận diện',
+        defaultTargetField: 'cls_hien_co',
+        keywords: 'cls can lam sang nhan dien tu dien plt wbc hct tieu cau bach cau creatinin his',
+        desc: 'Tra cứu 34 mã CLS chuẩn (PLT, WBC, HCT...), thêm tên riêng HIS & thử bóc tách trực tiếp'
       },
       {
         id: 'tool_glasgow',
@@ -677,7 +837,7 @@ class ClinicalHub {
     if (cat === 'scores') return item.category === 'scores';
     if (cat === 'calculators') return item.category === 'calculators';
     if (cat === 'infectious') {
-      return item.category === 'infectious' || item.id === 'tool_curb65' || item.id === 'tool_qsofa' || item.id === 'tool_sofa';
+      return item.category === 'infectious' || item.id === 'tool_curb65' || item.id === 'tool_qsofa' || item.id === 'tool_sofa' || item.id === 'tool_sirs';
     }
     return true;
   }
@@ -758,10 +918,89 @@ class ClinicalHub {
     this.handleSearch('');
   }
 
-  selectTool(toolId) {
-    this.activeToolId = toolId;
+  recordRecentTool(toolId) {
+    if (!toolId || !this.getToolById(toolId)) return;
     this.recentTools = [toolId, ...this.recentTools.filter(id => id !== toolId)].slice(0, 5);
     this.saveStoredList('medward_hub_recent', this.recentTools);
+  }
+
+  clearRecentTools() {
+    this.recentTools = [];
+    this.saveStoredList('medward_hub_recent', this.recentTools);
+    this.renderRecentTools();
+  }
+
+  selectRecentTool(toolId) {
+    const tool = this.getToolById(toolId);
+    if (!tool) return;
+    // Nếu công cụ đang bị lọc ẩn bởi tìm kiếm hoặc danh mục khác, mở bộ lọc để đồng bộ danh sách
+    const currentlyVisible = this.getFilteredTools().some(t => t.id === toolId);
+    if (!currentlyVisible) {
+      if (this.searchQuery) {
+        this.searchQuery = '';
+        const input = document.getElementById('hubSearchInput');
+        if (input) input.value = '';
+        const clearBtn = document.getElementById('hubSearchClear');
+        if (clearBtn) clearBtn.style.display = 'none';
+      }
+      if (!this.matchesCategory(tool, this.currentCategory)) {
+        this.currentCategory = 'all';
+        document.querySelectorAll('.hub-filter-chip').forEach(chip => {
+          chip.classList.toggle('active', chip.dataset.cat === 'all');
+        });
+      }
+    }
+    this.selectTool(toolId);
+  }
+
+  renderRecentTools() {
+    const bar = document.getElementById('hubRecentBar');
+    if (!bar) return;
+
+    const validTools = this.recentTools
+      .map(id => this.getToolById(id))
+      .filter(Boolean)
+      .slice(0, 5);
+
+    // Dọn rác nếu localStorage chứa toolId không còn tồn tại
+    if (validTools.length !== this.recentTools.length) {
+      this.recentTools = validTools.map(t => t.id);
+      this.saveStoredList('medward_hub_recent', this.recentTools);
+    }
+
+    if (validTools.length === 0) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+
+    bar.style.display = 'flex';
+    bar.innerHTML = `
+      <span class="hub-recent-label">🕒 Gần đây:</span>
+      <div class="hub-recent-list">
+        ${validTools.map(tool => {
+          const isActive = tool.id === this.activeToolId ? 'active' : '';
+          return `
+            <button type="button" class="hub-recent-chip ${isActive}"
+              title="${this.escapeHtml(tool.name)}"
+              onclick="window.clinicalHub.selectRecentTool('${tool.id}')">
+              <span class="hub-recent-icon">${tool.icon}</span>
+              <span>${this.escapeHtml(tool.short)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <button type="button" class="hub-recent-clear"
+        title="Xóa danh sách dùng gần đây" aria-label="Xóa danh sách dùng gần đây"
+        onclick="window.clinicalHub.clearRecentTools()">✕</button>
+    `;
+  }
+
+  selectTool(toolId) {
+    this.activeToolId = toolId;
+    this._prefilledStateKey = '';
+    this.recordRecentTool(toolId);
+    this.renderRecentTools();
     this.renderToolList();
     this.renderActiveTool();
 
@@ -848,18 +1087,22 @@ class ClinicalHub {
         break;
       case 'tool_electrolytes':
         detailContainer.innerHTML = this.templateToolElectrolytes();
+        this.applyPatientContextToActiveTool(false);
         this.calcElectrolytes();
         break;
       case 'tool_bmi_ibw':
         detailContainer.innerHTML = this.templateToolBmi();
+        this.applyPatientContextToActiveTool(false);
         this.calcBmi();
         break;
       case 'tool_anion_gap':
         detailContainer.innerHTML = this.templateToolAnionGap();
+        this.applyPatientContextToActiveTool(false);
         this.calcAnionGap();
         break;
       case 'tool_map_pf':
         detailContainer.innerHTML = this.templateToolMapPf();
+        this.applyPatientContextToActiveTool(false);
         this.calcMapPf();
         break;
       case 'tool_hct_concentrate':
@@ -875,10 +1118,20 @@ class ClinicalHub {
         detailContainer.innerHTML = this.templateToolDengueClassify();
         this.calcDengueClassify();
         break;
-      case 'tool_news2':
+      case 'tool_news2': {
+        const key = `tool_news2:${this.linkedPatientId}`;
+        if (this.linkedPatientId && this._prefilledStateKey !== key) {
+          this._prefilledStateKey = key;
+          const ctx = this.getLinkedPatientContext();
+          if (ctx && window.CLSParser?.computeNews2FromVitals) {
+            const n2 = window.CLSParser.computeNews2FromVitals(ctx.vitals);
+            if (n2.measured > 0) this.state.news2 = { ...n2.selections };
+          }
+        }
         detailContainer.innerHTML = this.templateToolNews2();
         this.calcNews2();
         break;
+      }
       case 'tool_curb65':
         detailContainer.innerHTML = this.templateToolCurb65();
         this.applyPatientContextToActiveTool(false);
@@ -894,14 +1147,29 @@ class ClinicalHub {
         this.prefillSofaFromPatient();
         this.calcSofa();
         break;
+      case 'tool_sirs':
+        detailContainer.innerHTML = this.templateToolSirs();
+        this.prefillSirsFromPatient();
+        this.calcSirs();
+        break;
+      case 'tool_cls_dict':
+        detailContainer.innerHTML = this.templateToolClsDict();
+        this.runClsDictTester();
+        break;
       case 'tool_glasgow':
         detailContainer.innerHTML = this.templateToolGlasgow();
         this.calcGlasgow();
         break;
-      case 'tool_child_pugh':
+      case 'tool_child_pugh': {
+        const key = `tool_child_pugh:${this.linkedPatientId}`;
+        if (this.linkedPatientId && this._prefilledStateKey !== key) {
+          this._prefilledStateKey = key;
+          this.prefillChildPughStateFromPatient();
+        }
         detailContainer.innerHTML = this.templateToolChildPugh();
         this.calcChildPugh();
         break;
+      }
       case 'tool_chadsvasc':
         detailContainer.innerHTML = this.templateToolChadsVasc();
         this.applyPatientContextToActiveTool(false);
@@ -1964,37 +2232,82 @@ class ClinicalHub {
   }
 
   // ============================================================================
-  // 8. % CÔ ĐẶC MÁU SXH DENGUE (ΔHct)
+  // 8. % CÔ ĐẶC MÁU (ΔHct) & DIỄN TIẾN TIỂU CẦU (ΔPLT) — SXH DENGUE
   // ============================================================================
   templateToolHct() {
+    const tab = this.state.hctTab || 'hct';
     return `
       <div class="calc-panel">
         <div class="calc-panel-header">
-          <div class="calc-title">🩸 % Cô Đặc Máu SXH Dengue (ΔHct)</div>
-          <div class="calc-subtitle">Đánh giá mức độ thoát huyết tương theo Hướng dẫn Bộ Y tế — tự lấy Hct gần nhất nếu đã gắn NB</div>
+          <div class="calc-title">🩸 ΔHct (% Cô Đặc Máu) &amp; ΔPLT (Xu Hướng Tiểu Cầu)</div>
+          <div class="calc-subtitle">Tự động nhận diện Hct &amp; Tiểu cầu (PLT/TC/Số lượng tiểu cầu) từ hồ sơ NB để tính ΔHct &amp; ΔPLT</div>
         </div>
 
-        <div class="calc-grid">
-          <div class="calc-form-group">
-            <label class="calc-label">Hct hiện tại (%):</label>
-            <input type="number" id="hctCurrent" class="calc-input" value="44" min="15" max="75" step="0.5" oninput="window.clinicalHub.calcHct()">
-          </div>
+        <div class="calc-segmented-tabs">
+          <button type="button" class="calc-seg-tab ${tab === 'hct' ? 'active' : ''}"
+            onclick="window.clinicalHub.setHctTab('hct')">🩸 ΔHct (% Cô đặc máu)</button>
+          <button type="button" class="calc-seg-tab ${tab === 'plt' ? 'active' : ''}"
+            onclick="window.clinicalHub.setHctTab('plt')">🔬 ΔPLT (Xu hướng Tiểu cầu)</button>
+        </div>
 
-          <div class="calc-form-group">
-            <label class="calc-label">Hct nền (%):</label>
-            <div class="calc-quick-chips" id="hctBaseChips">
-              <button type="button" class="calc-chip active" onclick="window.clinicalHub.setHctBaseline(42, 'Nam')">Nam (42%)</button>
-              <button type="button" class="calc-chip" onclick="window.clinicalHub.setHctBaseline(38, 'Nữ')">Nữ (38%)</button>
-              <button type="button" class="calc-chip" onclick="window.clinicalHub.setHctBaseline(35, 'Trẻ')">Trẻ (35%)</button>
+        <div id="hctTabBody" style="${tab === 'hct' ? '' : 'display:none;'}">
+          <div class="calc-grid">
+            <div class="calc-form-group">
+              <label class="calc-label">Hct hiện tại (%):</label>
+              <input type="number" id="hctCurrent" class="calc-input" value="44" min="15" max="75" step="0.5" oninput="window.clinicalHub.calcHct()">
             </div>
-            <input type="number" id="hctBaseline" class="calc-input" value="42" min="15" max="60" step="0.5" oninput="window.clinicalHub.calcHct()">
+
+            <div class="calc-form-group">
+              <label class="calc-label">Hct nền / đáy (%):</label>
+              <div class="calc-quick-chips" id="hctBaseChips">
+                <button type="button" class="calc-chip active" onclick="window.clinicalHub.setHctBaseline(42, 'Nam')">Nam (42%)</button>
+                <button type="button" class="calc-chip" onclick="window.clinicalHub.setHctBaseline(38, 'Nữ')">Nữ (38%)</button>
+                <button type="button" class="calc-chip" onclick="window.clinicalHub.setHctBaseline(35, 'Trẻ')">Trẻ (35%)</button>
+              </div>
+              <input type="number" id="hctBaseline" class="calc-input" value="42" min="15" max="60" step="0.5" oninput="window.clinicalHub.calcHct()">
+            </div>
+          </div>
+        </div>
+
+        <div id="pltTabBody" style="${tab === 'plt' ? '' : 'display:none;'}">
+          <div class="calc-grid">
+            <div class="calc-form-group">
+              <label class="calc-label">Tiểu cầu PLT hiện tại (K/uL):</label>
+              <input type="number" id="pltCurrent" class="calc-input" value="65" min="1" max="1500" step="1" oninput="window.clinicalHub.calcHct()">
+            </div>
+
+            <div class="calc-form-group">
+              <label class="calc-label">Tiểu cầu mốc trước / đỉnh (K/uL):</label>
+              <div class="calc-quick-chips" id="pltBaseChips">
+                <button type="button" class="calc-chip" onclick="window.clinicalHub.setPltBaseline(150)">150 K/uL</button>
+                <button type="button" class="calc-chip" onclick="window.clinicalHub.setPltBaseline(120)">120 K/uL</button>
+                <button type="button" class="calc-chip" onclick="window.clinicalHub.setPltBaseline(100)">100 K/uL</button>
+              </div>
+              <input type="number" id="pltBaseline" class="calc-input" value="140" min="1" max="1500" step="1" oninput="window.clinicalHub.calcHct()">
+            </div>
           </div>
         </div>
 
         <div class="calc-result-box" id="hctResultBox"></div>
-        ${this.renderToolActions('hct', 'resetHct', 'Sao chép ΔHct')}
+        ${this.renderToolActions('hct', 'resetHct', tab === 'plt' ? 'Sao chép ΔPLT' : 'Sao chép ΔHct')}
       </div>
     `;
+  }
+
+  setHctTab(tab) {
+    this.state.hctTab = tab === 'plt' ? 'plt' : 'hct';
+    const hctBody = document.getElementById('hctTabBody');
+    const pltBody = document.getElementById('pltTabBody');
+    if (hctBody && pltBody) {
+      hctBody.style.display = this.state.hctTab === 'hct' ? '' : 'none';
+      pltBody.style.display = this.state.hctTab === 'plt' ? '' : 'none';
+      document.querySelectorAll('#hubToolDetail .calc-seg-tab').forEach((btn, idx) => {
+        btn.classList.toggle('active', (idx === 0 && this.state.hctTab === 'hct') || (idx === 1 && this.state.hctTab === 'plt'));
+      });
+      this.calcHct();
+    } else {
+      this.renderActiveTool();
+    }
   }
 
   setHctBaseline(val, label) {
@@ -2008,11 +2321,81 @@ class ClinicalHub {
     }
   }
 
+  setPltBaseline(val) {
+    const input = document.getElementById('pltBaseline');
+    if (input) {
+      input.value = val;
+      document.querySelectorAll('#pltBaseChips .calc-chip').forEach(c => {
+        c.classList.toggle('active', c.textContent.includes(String(val)));
+      });
+      this.calcHct();
+    }
+  }
+
   calcHct() {
-    const cur = parseFloat(document.getElementById('hctCurrent')?.value) || 0;
-    const base = parseFloat(document.getElementById('hctBaseline')?.value) || 0;
     const resBox = document.getElementById('hctResultBox');
     if (!resBox) return;
+
+    if (this.state.hctTab === 'plt') {
+      const cur = parseFloat(document.getElementById('pltCurrent')?.value) || 0;
+      const base = parseFloat(document.getElementById('pltBaseline')?.value) || 0;
+      if (cur <= 0 || base <= 0) {
+        resBox.innerHTML = `<div class="calc-result-text">Vui lòng nhập số lượng tiểu cầu hiện tại và mốc trước (K/uL)</div>`;
+        this.lastResults.hct = '';
+        return;
+      }
+
+      const deltaAbs = Math.round((cur - base) * 10) / 10;
+      const deltaPct = Math.round(((cur - base) / base) * 100 * 10) / 10;
+      const sign = deltaPct > 0 ? '+' : '';
+      const absSign = deltaAbs > 0 ? '+' : '';
+
+      let statusText = '', statusClass = '', advice = '';
+      if (cur < 20) {
+        statusText = '🚨 GIẢM TIỂU CẦU NGUY KỊCH (< 20 K/uL)';
+        statusClass = 'res-critical';
+        advice = 'Nguy cơ xuất huyết tự phát rất cao (xuất huyết tiêu hóa, xuất huyết não)! Nghỉ ngơi tuyệt đối tại giường, theo dõi dấu hiệu xuất huyết niêm mạc, đánh giá chỉ định truyền khối tiểu cầu theo phác đồ BYT.';
+      } else if (cur < 50 || deltaPct <= -50) {
+        statusText = `🚨 TIỂU CẦU GIẢM NẶNG (${cur < 50 ? '< 50 K/uL' : 'giảm ≥ 50%'})`;
+        statusClass = 'res-critical';
+        advice = 'Cảnh báo giảm tiểu cầu nhanh/nặng! Kiểm tra lại CTM + Hct mỗi 6–12 giờ, tránh tiêm bắp/NSAID, theo dõi sát dấu hiệu xuất huyết niêm mạc & Hct.';
+      } else if (cur < 100 || deltaPct <= -25) {
+        statusText = '⚠️ TIỂU CẦU GIẢM — CẦN THEO DÕI SÁT';
+        statusClass = 'res-moderate';
+        advice = 'Tiểu cầu đang xu hướng giảm (thường gặp ngày 3–6 SXH Dengue hoặc nhiễm khuẩn huyết). Theo dõi CTM định kỳ mỗi 12–24 giờ.';
+      } else if (deltaPct > 10) {
+        statusText = '📈 TIỂU CẦU ĐANG HỒI PHỤC TĂNG';
+        statusClass = 'res-good';
+        advice = 'Dấu hiệu tích cực của giai đoạn hồi phục (sau đáy tiểu cầu). Tiếp tục theo dõi lâm sàng và đánh giá tiêu chuẩn xuất viện.';
+      } else {
+        statusText = '🟢 TIỂU CẦU ỔN ĐỊNH';
+        statusClass = 'res-good';
+        advice = 'Chưa ghi nhận giảm tiểu cầu đáng kể. Tiếp tục theo dõi diễn tiến lâm sàng.';
+      }
+
+      this.setResultSeverity(resBox, statusClass);
+      const copyText = `ΔPLT = ${sign}${deltaPct}% (${absSign}${deltaAbs} K/uL; PLT ${base} → ${cur} K/uL) — ${this.stripLeadingEmoji(statusText)}.`;
+      this.lastResults.hct = copyText;
+
+      resBox.innerHTML = `
+        <div class="calc-result-main ${statusClass}">
+          <span class="calc-result-val">${sign}${deltaPct}</span>
+          <span class="calc-result-unit">% (${absSign}${deltaAbs} K/uL)</span>
+        </div>
+        <div class="calc-result-details">
+          <span class="calc-badge-res">Mốc trước: ${base} K/uL</span>
+          <span class="calc-badge-res">Hiện tại: ${cur} K/uL</span>
+          <span class="calc-badge-res">Ngưỡng cảnh báo: &lt; 50 / &lt; 20 K/uL</span>
+        </div>
+        <div class="calc-stage-title ${statusClass}">${statusText}</div>
+        <div class="calc-advice-box">💡 <strong>Xử trí lâm sàng:</strong> ${advice}</div>
+        ${this.renderCopyPreview(copyText)}
+      `;
+      return;
+    }
+
+    const cur = parseFloat(document.getElementById('hctCurrent')?.value) || 0;
+    const base = parseFloat(document.getElementById('hctBaseline')?.value) || 0;
 
     if (cur <= 0 || base <= 0) {
       resBox.innerHTML = `<div class="calc-result-text">Vui lòng nhập giá trị Hct hiện tại và Hct nền</div>`;
@@ -2711,6 +3094,8 @@ class ClinicalHub {
           <div class="calc-subtitle">Sàng lọc nhanh nguy cơ nhiễm khuẩn huyết diễn tiến xấu tại buồng bệnh (Sepsis-3)</div>
         </div>
 
+        <div id="qsofaDetectedStrip" class="hub-auto-detected-strip"></div>
+
         <div class="calc-checklist">
           <label class="calc-check-item">
             <input type="checkbox" id="qsofa_rr" onchange="window.clinicalHub.calcQsofa()">
@@ -2802,15 +3187,39 @@ class ClinicalHub {
   }
 
   prefillQsofaFromPatient() {
-    const p = this.getLinkedPatient();
-    if (!p || !window.patientController?.extractVitalsFromPatient) return;
-    const vitals = window.patientController.extractVitalsFromPatient(p);
     const rrEl = document.getElementById('qsofa_rr');
     const gcsEl = document.getElementById('qsofa_gcs');
     const sbpEl = document.getElementById('qsofa_sbp');
-    if (rrEl && vitals.rr !== undefined) rrEl.checked = vitals.rr >= 22;
-    if (gcsEl && vitals.alteredMental !== undefined) gcsEl.checked = vitals.alteredMental === true;
-    if (sbpEl && vitals.sbp !== undefined) sbpEl.checked = vitals.sbp <= 100;
+    const strip = document.getElementById('qsofaDetectedStrip');
+    if (rrEl) rrEl.checked = false;
+    if (gcsEl) gcsEl.checked = false;
+    if (sbpEl) sbpEl.checked = false;
+    if (strip) strip.innerHTML = '';
+
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) return 0;
+    const { vitals } = ctx;
+    let filledCount = 0;
+    const badges = [];
+    if (rrEl && vitals.rr !== undefined) {
+      rrEl.checked = vitals.rr >= 22;
+      filledCount++;
+      badges.push(`Nhịp thở: ${vitals.rr} l/p${vitals.rr >= 22 ? ' (+1đ)' : ''}`);
+    }
+    if (gcsEl && vitals.alteredMental !== undefined) {
+      gcsEl.checked = vitals.alteredMental === true;
+      filledCount++;
+      badges.push(vitals.gcs !== undefined ? `GCS: ${vitals.gcs}${vitals.gcs < 15 ? ' (+1đ)' : ''}` : `Tri giác: ${vitals.alteredMental ? 'RL (+1đ)' : 'Tỉnh'}`);
+    }
+    if (sbpEl && vitals.sbp !== undefined) {
+      sbpEl.checked = vitals.sbp <= 100;
+      filledCount++;
+      badges.push(`HATT: ${vitals.sbp} mmHg${vitals.sbp <= 100 ? ' (+1đ)' : ''}`);
+    }
+    if (strip && badges.length > 0) {
+      strip.innerHTML = `<span class="hub-auto-lbl">⚡ Tự nhận diện từ hồ sơ:</span> ${badges.map(b => `<span class="hub-auto-chip">${this.escapeHtml(b)}</span>`).join('')}`;
+    }
+    return filledCount;
   }
 
   // ============================================================================
@@ -2824,10 +3233,12 @@ class ClinicalHub {
           <div class="calc-subtitle">Đánh giá suy đa tạng theo Sepsis-3 (tăng ≥ 2 điểm = Nhiễm khuẩn huyết). Tự nạp số liệu từ CLS &amp; LS của NB.</div>
         </div>
 
-        <div class="calc-grid-2">
-          <div class="calc-field">
-            <label for="sofa_resp">1. Hô hấp — PaO₂/FiO₂ (mmHg)</label>
-            <select id="sofa_resp" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+        <div id="sofaDetectedStrip" class="hub-auto-detected-strip"></div>
+
+        <div class="calc-grid">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_resp">1. Hô hấp — PaO₂/FiO₂ (mmHg)</label>
+            <select id="sofa_resp" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — ≥ 400 (Bình thường)</option>
               <option value="1">1đ — 300 – 399</option>
               <option value="2">2đ — 200 – 299</option>
@@ -2836,9 +3247,9 @@ class ClinicalHub {
             </select>
           </div>
 
-          <div class="calc-field">
-            <label for="sofa_coag">2. Đông máu — Tiểu cầu PLT (K/uL)</label>
-            <select id="sofa_coag" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_coag">2. Đông máu — Tiểu cầu PLT (K/uL)</label>
+            <select id="sofa_coag" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — ≥ 150</option>
               <option value="1">1đ — 100 – 149</option>
               <option value="2">2đ — 50 – 99</option>
@@ -2847,9 +3258,9 @@ class ClinicalHub {
             </select>
           </div>
 
-          <div class="calc-field">
-            <label for="sofa_liver">3. Gan — Bilirubin toàn phần (µmol/L)</label>
-            <select id="sofa_liver" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_liver">3. Gan — Bilirubin toàn phần (µmol/L)</label>
+            <select id="sofa_liver" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — &lt; 20 (&lt; 1.2 mg/dL)</option>
               <option value="1">1đ — 20 – 32 (1.2 – 1.9 mg/dL)</option>
               <option value="2">2đ — 33 – 101 (2.0 – 5.9 mg/dL)</option>
@@ -2858,9 +3269,9 @@ class ClinicalHub {
             </select>
           </div>
 
-          <div class="calc-field">
-            <label for="sofa_cv">4. Tim mạch — MAP / Vận mạch</label>
-            <select id="sofa_cv" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_cv">4. Tim mạch — MAP / Vận mạch</label>
+            <select id="sofa_cv" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — MAP ≥ 70 mmHg</option>
               <option value="1">1đ — MAP &lt; 70 mmHg</option>
               <option value="2">2đ — Dopamin ≤ 5 hoặc Dobutamin</option>
@@ -2869,9 +3280,9 @@ class ClinicalHub {
             </select>
           </div>
 
-          <div class="calc-field">
-            <label for="sofa_cns">5. Thần kinh — Glasgow (GCS)</label>
-            <select id="sofa_cns" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_cns">5. Thần kinh — Glasgow (GCS)</label>
+            <select id="sofa_cns" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — GCS 15</option>
               <option value="1">1đ — GCS 13 – 14</option>
               <option value="2">2đ — GCS 10 – 12</option>
@@ -2880,9 +3291,9 @@ class ClinicalHub {
             </select>
           </div>
 
-          <div class="calc-field">
-            <label for="sofa_renal">6. Thận — Creatinin (µmol/L) / Nước tiểu</label>
-            <select id="sofa_renal" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+          <div class="calc-form-group">
+            <label class="calc-label" for="sofa_renal">6. Thận — Creatinin (µmol/L) / Nước tiểu</label>
+            <select id="sofa_renal" class="calc-select" onchange="window.clinicalHub.calcSofa()">
               <option value="0">0đ — &lt; 110 (&lt; 1.2 mg/dL)</option>
               <option value="1">1đ — 110 – 170 (1.2 – 1.9 mg/dL)</option>
               <option value="2">2đ — 171 – 299 (2.0 – 3.4 mg/dL)</option>
@@ -2893,53 +3304,48 @@ class ClinicalHub {
         </div>
 
         <div id="sofaResultBox" class="calc-result-box"></div>
-        ${this.renderActionBar('sofa', 'resetSofa', 'Chép SOFA')}
+        ${this.renderToolActions('sofa', 'resetSofa', 'Sao chép SOFA')}
       </div>
     `;
   }
 
   prefillSofaFromPatient() {
-    const p = this.getLinkedPatient();
-    if (!p || !window.patientController) return;
-    const series = window.patientController.extractClsSeries?.(p.cls_hien_co || '') || {};
-    const vitals = window.patientController.extractVitalsFromPatient?.(p) || {};
-
     const setSel = (id, val) => {
       const el = document.getElementById(id);
       if (el) el.value = String(val);
     };
+    ['sofa_resp', 'sofa_coag', 'sofa_liver', 'sofa_cv', 'sofa_cns', 'sofa_renal'].forEach(id => setSel(id, 0));
+    const strip = document.getElementById('sofaDetectedStrip');
+    if (strip) strip.innerHTML = '';
 
-    if (series.pf?.length) {
-      const pf = series.pf[series.pf.length - 1];
-      setSel('sofa_resp', pf < 100 ? 4 : pf < 200 ? 3 : pf < 300 ? 2 : pf < 400 ? 1 : 0);
-    } else if (vitals.spo2 !== undefined && vitals.spo2 < 94) {
-      setSel('sofa_resp', vitals.spo2 < 90 ? 2 : 1);
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) return 0;
+    const { series, vitals } = ctx;
+
+    if (window.CLSParser?.computeSofaBreakdown) {
+      const bd = window.CLSParser.computeSofaBreakdown(series, vitals);
+      const map = [
+        ['sofa_resp', bd.organs.resp],
+        ['sofa_coag', bd.organs.coag],
+        ['sofa_liver', bd.organs.liver],
+        ['sofa_cv', bd.organs.cv],
+        ['sofa_cns', bd.organs.cns],
+        ['sofa_renal', bd.organs.renal]
+      ];
+      const badges = [];
+      map.forEach(([id, info]) => {
+        if (info.measured) {
+          setSel(id, info.score);
+          badges.push(`${info.source} → ${info.score}đ`);
+        }
+      });
+      if (strip && badges.length > 0) {
+        strip.innerHTML = `<span class="hub-auto-lbl">⚡ Tự nhận diện (${bd.measured}/6 cơ quan):</span> ${badges.map(b => `<span class="hub-auto-chip">${this.escapeHtml(b)}</span>`).join('')}`;
+      }
+      return bd.measured;
     }
 
-    if (series.plt?.length) {
-      const plt = series.plt[series.plt.length - 1];
-      setSel('sofa_coag', plt < 20 ? 4 : plt < 50 ? 3 : plt < 100 ? 2 : plt < 150 ? 1 : 0);
-    }
-
-    if (series.bili?.vals?.length) {
-      let b = series.bili.vals[series.bili.vals.length - 1];
-      if (series.bili.isMgDl) b *= 17.1;
-      setSel('sofa_liver', b >= 204 ? 4 : b >= 102 ? 3 : b >= 33 ? 2 : b >= 20 ? 1 : 0);
-    }
-
-    if (vitals.hasVasopressor) setSel('sofa_cv', 3);
-    else if (vitals.map !== undefined && vitals.map < 70) setSel('sofa_cv', 1);
-
-    if (vitals.gcs !== undefined) {
-      const g = vitals.gcs;
-      setSel('sofa_cns', g < 6 ? 4 : g <= 9 ? 3 : g <= 12 ? 2 : g <= 14 ? 1 : 0);
-    }
-
-    if (series.cre?.vals?.length) {
-      let c = series.cre.vals[series.cre.vals.length - 1];
-      if (series.cre.isMgDl || c < 15) c *= 88.4;
-      setSel('sofa_renal', c >= 440 ? 4 : c >= 300 ? 3 : c >= 171 ? 2 : c >= 110 ? 1 : 0);
-    }
+    return 0;
   }
 
   calcSofa() {
@@ -3004,6 +3410,329 @@ class ClinicalHub {
       if (el) el.value = '0';
     });
     this.calcSofa();
+  }
+
+  // ============================================================================
+  // 13C. TIÊU CHUẨN SIRS (ĐÁP ỨNG VIÊM HỆ THỐNG — TỰ NHẬN DIỆN WBC & SINH HIỆU)
+  // ============================================================================
+  templateToolSirs() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🔥 Tiêu Chuẩn SIRS (Đáp Ứng Viêm Hệ Thống)</div>
+          <div class="calc-subtitle">Sàng lọc phản ứng viêm hệ thống dựa trên Số lượng bạch cầu (WBC) &amp; dấu hiệu sinh tồn (≥ 2 tiêu chí = SIRS dương tính)</div>
+        </div>
+
+        <div id="sirsDetectedStrip" class="hub-auto-detected-strip"></div>
+
+        <div class="calc-checklist">
+          <label class="calc-check-item">
+            <input type="checkbox" id="sirs_temp" onchange="window.clinicalHub.calcSirs()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Nhiệt độ &gt; 38.0°C hoặc &lt; 36.0°C</span>
+              <span class="calc-check-desc">Sốt cao hoặc hạ thân nhiệt do nhiễm trùng nặng</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="sirs_hr" onchange="window.clinicalHub.calcSirs()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Nhịp tim (Mạch) &gt; 90 lần/phút</span>
+              <span class="calc-check-desc">Nhịp nhanh xoang đáp ứng viêm / giảm thể tích</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="sirs_rr" onchange="window.clinicalHub.calcSirs()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Nhịp thở &gt; 20 lần/phút hoặc PaCO₂ &lt; 32 mmHg</span>
+              <span class="calc-check-desc">Tăng thông khí bù trừ toan chuyển hóa / tổn thương phổi</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="sirs_wbc" onchange="window.clinicalHub.calcSirs()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Số lượng bạch cầu (WBC) &gt; 12 G/L hoặc &lt; 4 G/L (hoặc &gt; 10% bạch cầu non)</span>
+              <span class="calc-check-desc">Tự nhận diện từ WBC / BC / Bạch cầu / Số lượng bạch cầu trong CLS</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+        </div>
+
+        <div class="calc-result-box" id="sirsResultBox"></div>
+        ${this.renderToolActions('sirs', 'resetSirs', 'Sao chép SIRS')}
+      </div>
+    `;
+  }
+
+  prefillSirsFromPatient() {
+    const tempEl = document.getElementById('sirs_temp');
+    const hrEl = document.getElementById('sirs_hr');
+    const rrEl = document.getElementById('sirs_rr');
+    const wbcEl = document.getElementById('sirs_wbc');
+    const strip = document.getElementById('sirsDetectedStrip');
+    [tempEl, hrEl, rrEl, wbcEl].forEach(el => { if (el) el.checked = false; });
+    if (strip) strip.innerHTML = '';
+
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) return 0;
+    const { series, vitals } = ctx;
+    let filledCount = 0;
+    const badges = [];
+
+    if (tempEl && vitals.temp !== undefined) {
+      const hit = vitals.temp > 38 || vitals.temp < 36;
+      tempEl.checked = hit;
+      filledCount++;
+      badges.push(`T°: ${vitals.temp}°C${hit ? ' (+1đ)' : ''}`);
+    }
+    if (hrEl && vitals.hr !== undefined) {
+      const hit = vitals.hr > 90;
+      hrEl.checked = hit;
+      filledCount++;
+      badges.push(`Mạch: ${vitals.hr}${hit ? ' (+1đ)' : ''}`);
+    }
+    const paco2 = series.paco2?.length ? series.paco2[series.paco2.length - 1] : undefined;
+    if (rrEl && (vitals.rr !== undefined || paco2 !== undefined)) {
+      const hit = (vitals.rr !== undefined && vitals.rr > 20) || (paco2 !== undefined && paco2 < 32);
+      rrEl.checked = hit;
+      filledCount++;
+      badges.push(vitals.rr !== undefined ? `NT: ${vitals.rr}${hit ? ' (+1đ)' : ''}` : `PaCO2: ${paco2}${hit ? ' (+1đ)' : ''}`);
+    }
+    if (wbcEl && series.wbc?.length) {
+      const wbc = series.wbc[series.wbc.length - 1];
+      const hit = wbc > 12 || wbc < 4;
+      wbcEl.checked = hit;
+      filledCount++;
+      badges.push(`WBC: ${wbc} G/L${hit ? ' (+1đ)' : ''}`);
+    }
+    if (strip && badges.length > 0) {
+      strip.innerHTML = `<span class="hub-auto-lbl">⚡ Tự nhận diện từ hồ sơ:</span> ${badges.map(b => `<span class="hub-auto-chip">${this.escapeHtml(b)}</span>`).join('')}`;
+    }
+    return filledCount;
+  }
+
+  calcSirs() {
+    let score = 0;
+    const criteria = [];
+    if (document.getElementById('sirs_temp')?.checked) { score++; criteria.push('T° bất thường'); }
+    if (document.getElementById('sirs_hr')?.checked) { score++; criteria.push('Mạch >90'); }
+    if (document.getElementById('sirs_rr')?.checked) { score++; criteria.push('NT >20/PaCO2 <32'); }
+    if (document.getElementById('sirs_wbc')?.checked) { score++; criteria.push('WBC >12/<4'); }
+
+    ['sirs_temp', 'sirs_hr', 'sirs_rr', 'sirs_wbc'].forEach(id => {
+      const el = document.getElementById(id);
+      el?.closest('.calc-check-item')?.classList.toggle('active', !!el?.checked);
+    });
+
+    const resBox = document.getElementById('sirsResultBox');
+    if (!resBox) return;
+
+    let title = '', cls = '', advice = '';
+    if (score >= 3) {
+      title = `🚨 SIRS DƯƠNG TÍNH MẠNH (${score}/4 TIÊU CHÍ)`;
+      cls = 'res-critical';
+      advice = 'Đáp ứng viêm hệ thống rõ rệt! Đánh giá ngay ổ nhiễm trùng, chấm thêm qSOFA & SOFA để tầm soát nhiễm khuẩn huyết (Sepsis-3), cân nhắc cấy máu, đo Lactate & CRP/PCT.';
+    } else if (score === 2) {
+      title = '⚠️ ĐỦ TIÊU CHUẨN SIRS (2/4 TIÊU CHÍ)';
+      cls = 'res-moderate';
+      advice = 'Có hội chứng đáp ứng viêm hệ thống. Theo dõi sát sinh hiệu, kiểm tra dấu hiệu suy tạng (SOFA) và bilan nhiễm trùng.';
+    } else {
+      title = `🟢 CHƯA ĐỦ TIÊU CHUẨN SIRS (${score}/4)`;
+      cls = 'res-good';
+      advice = 'Ít gợi ý phản ứng viêm hệ thống nặng tại thời điểm đánh giá. Tiếp tục theo dõi lâm sàng.';
+    }
+
+    this.setResultSeverity(resBox, cls);
+    const critText = criteria.length ? ` (${criteria.join(', ')})` : '';
+    const copyText = `SIRS = ${score}/4 tiêu chí${critText} — ${this.stripLeadingEmoji(title)}.`;
+    this.lastResults.sirs = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${cls}">
+        <span class="calc-result-val">${score}</span>
+        <span class="calc-result-unit">/ 4 tiêu chí</span>
+      </div>
+      <div class="calc-stage-title ${cls}">${title}</div>
+      <div class="calc-advice-box">💡 <strong>Gợi ý lâm sàng:</strong> ${advice}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetSirs() {
+    ['sirs_temp', 'sirs_hr', 'sirs_rr', 'sirs_wbc'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.calcSirs();
+  }
+
+  // ============================================================================
+  // 13D. TỪ ĐIỂN NHẬN DIỆN CLS (34 MÃ) + TÙY CHỈNH TÊN RIÊNG HIS + KIỂM THỬ LIVE
+  // ============================================================================
+  templateToolClsDict() {
+    const parser = window.CLSParser;
+    const dict = parser?.CLS_DICTIONARY || {};
+    const customList = parser?.getCustomAliases?.() || [];
+    const activeGroup = this.state.clsDictGroup || 'all';
+    const groups = ['all', 'Huyết học', 'Sinh hóa', 'Điện giải & KMĐM', 'Viêm & Đông máu'];
+
+    const entries = Object.values(dict).filter(d => activeGroup === 'all' || d.group === activeGroup);
+    const p = this.getLinkedPatient();
+    const defaultSample = p?.cls_hien_co?.trim()
+      ? p.cls_hien_co.trim()
+      : 'Số lượng tiểu cầu: 140.000 -> 65.000 /mm3\nDung tích hồng cầu: 38 -> 46%\nSố lượng bạch cầu: 16.500 /mm3\nĐịnh lượng Creatinin: 1.9 mg/dL, Ure: 9.2 mmol/L\nBilirubin toàn phần: 2.5 mg/dL, AST/ALT: 120/145 U/L';
+
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🔬 Từ Điển Nhận Diện CLS &amp; Kiểm Thử Tự Động</div>
+          <div class="calc-subtitle">Hệ thống tự động hiểu tên tiếng Việt, tiếng Anh, ký hiệu viết tắt &amp; kết quả dán từ HIS để tính ΔHct, ΔPLT, qSOFA, SOFA, SIRS, CURB-65, eGFR...</div>
+        </div>
+
+        <div class="cls-dict-tester-box">
+          <div class="cls-dict-tester-head">
+            <label class="calc-label" for="clsDictTestInput" style="margin:0;">⚡ Thử dán kết quả CLS (hoặc từ hồ sơ NB đang chọn):</label>
+            <button type="button" class="calc-mini-btn" onclick="window.clinicalHub.loadClsDictSample()">🧪 Nạp mẫu HIS</button>
+          </div>
+          <textarea id="clsDictTestInput" class="calc-input cls-dict-textarea" rows="4"
+            placeholder="VD: Số lượng tiểu cầu: 120 -> 55 K/uL, Số lượng bạch cầu: 15.200 /mm3, Hct: 39 -> 47%..."
+            oninput="window.clinicalHub.runClsDictTester()">${this.escapeHtml(defaultSample)}</textarea>
+          <div id="clsDictTestOutput" class="cls-dict-test-output"></div>
+        </div>
+
+        <div class="cls-dict-custom-box">
+          <div class="calc-label" style="margin-bottom:6px;">➕ Thêm tên gọi riêng của bệnh viện / HIS (tùy chỉnh cá nhân):</div>
+          <div class="cls-dict-custom-row">
+            <input type="text" id="clsCustomAliasInput" class="calc-input" placeholder="VD: TC-M, SLBC máu, Crea HT...">
+            <select id="clsCustomKeySelect" class="calc-select">
+              ${Object.values(dict).map(d => `<option value="${d.key}">${d.code} — ${this.escapeHtml(d.viName)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-primary" onclick="window.clinicalHub.addCustomClsAliasFromHub()">+ Thêm</button>
+          </div>
+          ${customList.length > 0 ? `
+            <div class="cls-dict-custom-tags">
+              ${customList.map(c => {
+                const info = dict[c.key];
+                return `<span class="cls-custom-tag"><b>${this.escapeHtml(c.alias)}</b> → ${this.escapeHtml(info?.code || c.key)} <button type="button" onclick="window.clinicalHub.removeCustomClsAliasFromHub('${this.escapeHtml(c.alias)}')" title="Xóa">✕</button></span>`;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="calc-quick-chips" style="margin-top:8px;">
+          ${groups.map(g => `
+            <button type="button" class="calc-chip ${activeGroup === g ? 'active' : ''}"
+              onclick="window.clinicalHub.setClsDictGroup('${g}')">${g === 'all' ? `Tất cả (${Object.keys(dict).length})` : g}</button>
+          `).join('')}
+        </div>
+
+        <div class="cls-dict-table-wrap">
+          <table class="calc-mini-table cls-dict-table">
+            <thead>
+              <tr>
+                <th>Mã chuẩn</th>
+                <th>Tên tiếng Việt</th>
+                <th>Đơn vị chuẩn</th>
+                <th>Các cách viết tự nhận diện</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map(d => `
+                <tr>
+                  <td><strong>${this.escapeHtml(d.code)}</strong></td>
+                  <td>${this.escapeHtml(d.viName)}</td>
+                  <td><code>${this.escapeHtml(d.unit || '—')}</code></td>
+                  <td class="cls-dict-aliases-cell">${this.escapeHtml(d.aliases.slice(0, 7).join(', '))}${d.aliases.length > 7 ? '…' : ''}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  setClsDictGroup(group) {
+    this.state.clsDictGroup = group || 'all';
+    this.renderActiveTool();
+  }
+
+  loadClsDictSample() {
+    const el = document.getElementById('clsDictTestInput');
+    if (!el) return;
+    el.value = 'Số lượng tiểu cầu: 140.000 -> 85.000 -> 45.000 /mm3\nDung tích hồng cầu (HCT): 38% (06h) -> 46% (16h)\nSố lượng bạch cầu: 18.500 /mm3\nĐịnh lượng Creatinin: 2.1 mg/dL, Ure: 9.5 mmol/L\nBilirubin toàn phần: 2.4 mg/dL, Albumin: 2.8 g/dL\nĐGĐ: Na/K/Cl 128/3.2/96, Glucose: 22 mmol/L, HCO3: 15\nPaO2: 75, FiO2: 40%';
+    this.runClsDictTester();
+  }
+
+  runClsDictTester() {
+    const el = document.getElementById('clsDictTestInput');
+    const out = document.getElementById('clsDictTestOutput');
+    if (!el || !out || !window.CLSParser) return;
+    const text = el.value || '';
+    const series = window.CLSParser.extractClsSeries(text);
+    const items = series._recognized || [];
+    const mockPatient = {
+      ...(this.getLinkedPatient() || { nam_sinh_tuoi: '1965 (61)' }),
+      cls_hien_co: text
+    };
+    const metrics = window.CLSParser.computeMetrics(mockPatient);
+
+    if (!items.length) {
+      out.innerHTML = `<div class="cls-dict-empty">Chưa nhận diện được chỉ số CLS nào. Thử nhập VD: <code>PLT: 85</code>, <code>Số lượng bạch cầu: 14.500</code>, <code>Hct: 38 -> 46%</code></div>`;
+      return;
+    }
+
+    out.innerHTML = `
+      <div class="cls-dict-out-section">
+        <div class="cls-dict-out-lbl">✅ Nhận diện ${items.length} chỉ số CLS:</div>
+        <div class="cls-rec-chips">
+          ${items.map(it => {
+            const valStr = it.values.length >= 2 ? it.values.join(' → ') : String(it.latest);
+            return `<span class="cls-rec-chip cls-rec-ok" title="${this.escapeHtml(it.viName)}"><b>${this.escapeHtml(it.code)}</b> (${this.escapeHtml(it.viName)}): ${this.escapeHtml(valStr)}${it.unit ? ` <small>${this.escapeHtml(it.unit)}</small>` : ''}</span>`;
+          }).join('')}
+        </div>
+      </div>
+      ${metrics.length > 0 ? `
+        <div class="cls-dict-out-section" style="margin-top:8px;">
+          <div class="cls-dict-out-lbl">📊 Chỉ số &amp; thang điểm tự động tính được (${metrics.length}):</div>
+          <div class="med-a-metrics-pills">
+            ${metrics.map(m => `<span class="a-metric-pill a-metric-${m.level}" title="${this.escapeHtml(m.tooltip)}">${this.escapeHtml(m.short)}</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  addCustomClsAliasFromHub() {
+    const aliasInput = document.getElementById('clsCustomAliasInput');
+    const keySelect = document.getElementById('clsCustomKeySelect');
+    const alias = (aliasInput?.value || '').trim();
+    const key = keySelect?.value || '';
+    if (!alias) {
+      if (window.showToast) window.showToast('⚠️ Vui lòng nhập tên gọi / ký hiệu CLS cần thêm');
+      aliasInput?.focus();
+      return;
+    }
+    if (window.CLSParser?.addCustomAlias?.(alias, key)) {
+      window.patientController?.render?.();
+      window.patientController?.updateModalDiagnosisMetricsPreview?.();
+      this.renderActiveTool();
+      if (window.showToast) window.showToast(`✅ Đã thêm nhận diện "${alias}" → ${window.CLSParser.CLS_DICTIONARY[key]?.code}`);
+    }
+  }
+
+  removeCustomClsAliasFromHub(alias) {
+    if (window.CLSParser?.removeCustomAlias?.(alias)) {
+      window.patientController?.render?.();
+      window.patientController?.updateModalDiagnosisMetricsPreview?.();
+      this.renderActiveTool();
+      if (window.showToast) window.showToast(`🗑️ Đã xóa ký hiệu tùy chỉnh "${alias}"`);
+    }
   }
 
   // ============================================================================
@@ -3151,6 +3880,27 @@ class ClinicalHub {
   // ============================================================================
   // 15. THANG ĐIỂM CHILD-PUGH XƠ GAN (CHỌN 1 CHẠM)
   // ============================================================================
+  prefillChildPughStateFromPatient() {
+    const ctx = this.getLinkedPatientContext();
+    if (!ctx) return;
+    const { series } = ctx;
+    if (series.bili?.vals?.length) {
+      const b = series.bili.vals[series.bili.vals.length - 1];
+      this.state.cp.bili = b > 51 ? 3 : (b >= 34 ? 2 : 1);
+    }
+    if (series.alb?.length) {
+      const a = series.alb[series.alb.length - 1];
+      this.state.cp.alb = a < 28 ? 3 : (a <= 35 ? 2 : 1);
+    }
+    if (series.inr?.length) {
+      const inr = series.inr[series.inr.length - 1];
+      this.state.cp.inr = inr > 2.3 ? 3 : (inr >= 1.7 ? 2 : 1);
+    } else if (series.pt?.length) {
+      const pt = series.pt[series.pt.length - 1];
+      this.state.cp.inr = pt < 30 ? 3 : (pt <= 50 ? 2 : 1);
+    }
+  }
+
   templateToolChildPugh() {
     const cp = this.state.cp;
     const rows = [

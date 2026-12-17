@@ -2184,10 +2184,14 @@ class PatientController {
 
     // 2. Tách tên CLS trước dấu ":" đầu tiên
     const colonIdx = htmlLine.indexOf(':');
-    if (colonIdx > 0 && colonIdx <= 38) {
+    if (colonIdx > 0 && colonIdx <= 44) {
       const rawPrefix = htmlLine.slice(0, colonIdx);
       const rest = htmlLine.slice(colonIdx + 1);
-      const labelHtml = `<span class="cls-key">${rawPrefix}:</span>`;
+      const clsInfo = window.CLSParser?.getClsInfo?.(rawPrefix);
+      const titleAttr = clsInfo
+        ? ` title="${this.escape(`${clsInfo.code} — ${clsInfo.viName} (${clsInfo.unit || clsInfo.group})`)}"`
+        : '';
+      const labelHtml = `<span class="cls-key"${titleAttr}>${rawPrefix}:</span>`;
       return labelHtml + this.formatClsValuePart(rawPrefix, rest);
     }
 
@@ -2200,6 +2204,19 @@ class PatientController {
     const arrowRegex = /\s*(?:=&gt;|-&gt;|&gt;|→)\s*/g;
     const hasTrendArrow = arrowRegex.test(escapedRest);
     arrowRegex.lastIndex = 0;
+    const labelKey = this.canonicalClsKey(rawLabel);
+
+    const normalizeForEval = (num, rawSeg) => {
+      if (num === null || !Number.isFinite(num)) return null;
+      if (labelKey === 'plt' && num >= 2000) return num / 1000;
+      if (labelKey === 'wbc' && num >= 500) return num / 1000;
+      if (labelKey === 'hct' && num >= 0.1 && num <= 0.8) return num * 100;
+      if (labelKey === 'hb' && num >= 35) return num / 10;
+      if (labelKey === 'cre' && (num < 15 || /mg\s*\/\s*d?l/i.test(rawSeg || escapedRest))) return num * 88.4;
+      if ((labelKey === 'bili' || labelKey === 'bili_tp') && /mg\s*\/\s*d?l/i.test(rawSeg || escapedRest)) return num * 17.1;
+      if (labelKey === 'alb' && (num < 10 || /g\s*\/\s*dl/i.test(rawSeg || escapedRest))) return num * 10;
+      return num;
+    };
 
     if (hasTrendArrow) {
       // Tách các mốc số theo >, ->, =>, →
@@ -2218,7 +2235,10 @@ class PatientController {
         if (p.type === 'seg') segIndices.push(idx);
       });
 
-      const parsedNums = segIndices.map(si => this.extractPrimaryNumber(parts[si].text));
+      const parsedNums = segIndices.map(si => {
+        const raw = this.extractPrimaryNumber(parts[si].text, labelKey);
+        return normalizeForEval(raw, parts[si].text);
+      });
       const validNums = parsedNums.filter(n => n !== null);
 
       if (validNums.length >= 2) {
@@ -2227,16 +2247,25 @@ class PatientController {
         const prevNum = parsedNums[parsedNums.length - 2];
         const firstNum = validNums[0];
         const minNum = Math.min(...validNums);
-        const labelKey = this.canonicalClsKey(rawLabel);
+        const maxNum = Math.max(...validNums);
 
         const lvl = this.evaluateClsSeverity(labelKey, latestNum);
         let trendBadge = '';
         if (latestNum !== null && prevNum !== null && latestNum !== prevNum) {
           const dir = latestNum > prevNum ? '↑' : '↓';
-          if (labelKey === 'hct' && firstNum > 0) {
+          if (labelKey === 'hct' && firstNum > 0 && minNum > 0) {
             const pct = ((latestNum - minNum) / minNum) * 100;
             const sign = pct >= 0 ? '+' : '';
             trendBadge = ` ${dir}${Math.abs(pct) >= 0.5 ? ` ${sign}${pct.toFixed(1)}%` : ''}`;
+          } else if (labelKey === 'plt' && maxNum > 0 && minNum > 0) {
+            const ref = latestNum < prevNum ? maxNum : minNum;
+            const pct = ((latestNum - ref) / ref) * 100;
+            const sign = pct >= 0 ? '+' : '';
+            trendBadge = ` ${dir}${Math.abs(pct) >= 1 ? ` ${sign}${pct.toFixed(0)}%` : ''}`;
+          } else if (labelKey === 'wbc' && prevNum > 0) {
+            const pct = ((latestNum - prevNum) / prevNum) * 100;
+            const sign = pct >= 0 ? '+' : '';
+            trendBadge = Math.abs(pct) >= 15 ? ` ${dir} ${sign}${pct.toFixed(0)}%` : ` ${dir}`;
           } else {
             trendBadge = ` ${dir}`;
           }
@@ -2249,7 +2278,7 @@ class PatientController {
           }
           if (idx === lastSegIdx && latestNum !== null) {
             return p.text.replace(
-              /^(\s*)([0-9]+(?:[.,][0-9]+)?(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)?)?)/,
+              /^(\s*)([0-9]+(?:[.,][0-9]+)*(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)*)?)/,
               (_, sp, numStr) => `${sp}<span class="cls-latest cls-lvl-${lvl}"${trendBadge ? ` data-trend="${trendBadge}"` : ''}>${numStr}</span>`
             );
           }
@@ -2258,15 +2287,15 @@ class PatientController {
       }
     }
 
-    // Dòng đơn lẻ 1 giá trị (VD: "PLT: 38 K/uL" hoặc "NS1: (+)")
+    // Dòng đơn lẻ 1 giá trị (VD: "PLT: 38 K/uL" hoặc "Số lượng tiểu cầu: 45.000 /mm3" hoặc "NS1: (+)")
     let out = escapedRest.replace(/(\(\+\))/g, '<span class="cls-pos-flag">$1</span>');
-    const singleNum = this.extractPrimaryNumber(escapedRest);
+    const singleRaw = this.extractPrimaryNumber(escapedRest, labelKey);
+    const singleNum = normalizeForEval(singleRaw, escapedRest);
     if (singleNum !== null) {
-      const labelKey = this.canonicalClsKey(rawLabel);
       const lvl = this.evaluateClsSeverity(labelKey, singleNum);
       if (lvl === 'danger' || lvl === 'warn') {
         out = out.replace(
-          /^(\s*)([0-9]+(?:[.,][0-9]+)?(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)?)?)/,
+          /^(\s*)([0-9]+(?:[.,][0-9]+)*(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)*)?)/,
           (_, sp, numStr) => `${sp}<span class="cls-latest cls-lvl-${lvl}">${numStr}</span>`
         );
       }
@@ -2274,26 +2303,36 @@ class PatientController {
     return out;
   }
 
-  extractPrimaryNumber(seg) {
+  extractPrimaryNumber(seg, labelKey = '') {
     if (!seg) return null;
-    const m = String(seg).trim().match(/^([0-9]+(?:[.,][0-9]+)?)/);
+    const m = String(seg).trim().match(/^([0-9]+(?:[.,][0-9]+)*)/);
     if (!m) return null;
-    const val = parseFloat(m[1].replace(',', '.'));
+    const numStr = m[1];
+    const thousandsKeys = new Set(['plt', 'wbc', 'ast', 'alt', 'ggt', 'ddimer', 'ferritin']);
+    if (thousandsKeys.has(labelKey) && /^[1-9]\d{0,2}([.,]\d{3})+$/.test(numStr)) {
+      const val = parseFloat(numStr.replace(/[.,]/g, ''));
+      return Number.isFinite(val) ? val : null;
+    }
+    const val = parseFloat(numStr.replace(',', '.'));
     return Number.isFinite(val) ? val : null;
   }
 
   canonicalClsKey(rawLabel) {
+    if (window.CLSParser?.canonicalClsKey) {
+      const k = window.CLSParser.canonicalClsKey(rawLabel);
+      return k === 'bili_tp' ? 'bili' : k;
+    }
     const clean = String(rawLabel || '')
       .replace(/\([^)]*\)/g, '')
       .replace(/^[-•\s]+/, '')
       .trim()
       .toLowerCase();
-    if (/^(plt|tc|tiểu cầu)\b/.test(clean)) return 'plt';
-    if (/^hct\b/.test(clean)) return 'hct';
-    if (/^(wbc|bc|bạch cầu)\b/.test(clean)) return 'wbc';
-    if (/^(hb|hgb)\b/.test(clean)) return 'hb';
+    if (/^(plt|tc|tiểu cầu|số lượng tiểu cầu)\b/.test(clean)) return 'plt';
+    if (/^(hct|dung tích hồng cầu|hematocrit)\b/.test(clean)) return 'hct';
+    if (/^(wbc|bc|bạch cầu|số lượng bạch cầu)\b/.test(clean)) return 'wbc';
+    if (/^(hb|hgb|huyết sắc tố|hemoglobin)\b/.test(clean)) return 'hb';
     if (/^crp\b/.test(clean)) return 'crp';
-    if (/^pct\b/.test(clean)) return 'pct';
+    if (/^(pct|procalcitonin)\b/.test(clean)) return 'pct';
     if (/^(cre|creatinin)\b/.test(clean)) return 'cre';
     if (/^(bili|bilirubin)\b/.test(clean)) return 'bili';
     if (/^(ast|got)\b/.test(clean)) return 'ast';
@@ -2335,7 +2374,12 @@ class PatientController {
         if (val >= 170) return 'danger';
         if (val >= 110) return 'warn';
         return 'normal';
+      case 'ure':
+        if (val >= 15) return 'danger';
+        if (val > 7) return 'warn';
+        return 'normal';
       case 'bili':
+      case 'bili_tp':
         if (val >= 102) return 'danger';
         if (val >= 33) return 'warn';
         return 'normal';
@@ -2344,6 +2388,14 @@ class PatientController {
         if (val >= 400) return 'danger';
         if (val >= 100) return 'warn';
         return 'normal';
+      case 'alb':
+        if (val < 25) return 'danger';
+        if (val < 35) return 'warn';
+        return 'normal';
+      case 'glu':
+        if (val >= 16.5 || val < 3.5) return 'danger';
+        if (val >= 11.1 || val < 3.9) return 'warn';
+        return 'normal';
       case 'k':
         if (val < 3.0 || val > 5.5) return 'danger';
         if (val < 3.5 || val > 5.0) return 'warn';
@@ -2351,6 +2403,22 @@ class PatientController {
       case 'na':
         if (val < 125 || val > 150) return 'danger';
         if (val < 135 || val > 145) return 'warn';
+        return 'normal';
+      case 'ca':
+        if (val < 1.9 || val > 2.8) return 'danger';
+        if (val < 2.1 || val > 2.6) return 'warn';
+        return 'normal';
+      case 'hco3':
+        if (val < 15) return 'danger';
+        if (val < 20) return 'warn';
+        return 'normal';
+      case 'inr':
+        if (val >= 2.5) return 'danger';
+        if (val >= 1.5) return 'warn';
+        return 'normal';
+      case 'pf':
+        if (val <= 200) return 'danger';
+        if (val <= 300) return 'warn';
         return 'normal';
       case 'lactate':
         if (val >= 4) return 'danger';
@@ -2704,10 +2772,15 @@ class PatientController {
   }
 
   // ==============================================================================
-  // BỘ XỬ LÝ SỐ LIỆU TỰ ĐỘNG (ΔHct, qSOFA, SOFA, MAP, HIỆU ÁP, eGFR) → GHI CHÚ (A)
+  // BỘ XỬ LÝ SỐ LIỆU TỰ ĐỘNG (ΔHct, ΔPLT, ΔWBC, qSOFA, SOFA, SIRS, CURB-65, NEWS2,
+  // MAP, HIỆU ÁP, P/F, eGFR, Na+/Ca2+ HIỆU CHỈNH, AG) → GHI CHÚ (A)
+  // Ủy quyền lõi nhận diện cho window.CLSParser (js/cls_parser.js)
   // ==============================================================================
 
   parseAgeNumber(ageStr) {
+    if (window.CLSParser?.parseAgeNumber) {
+      return window.CLSParser.parseAgeNumber(ageStr);
+    }
     if (!ageStr) return null;
     const paren = String(ageStr).match(/\((\d{1,3})\)/);
     if (paren) return parseInt(paren[1], 10);
@@ -2717,356 +2790,26 @@ class PatientController {
     return num ? parseInt(num[1], 10) : null;
   }
 
-  extractClsSeries(clsText) {
-    const plain = this.stripHtmlPreserveNumbers(clsText || '');
-    const series = {};
-    if (!plain) return series;
-
-    const parseNumsFromRest = (rest) => {
-      // Hỗ trợ cả >, ->, =>, → và chuỗi giá trị đơn
-      const segments = rest.split(/\s*(?:=>|->|>|→)\s*/);
-      const nums = [];
-      segments.forEach(seg => {
-        const m = seg.trim().match(/^([0-9]+(?:[.,][0-9]+)?)/);
-        if (m) {
-          const v = parseFloat(m[1].replace(',', '.'));
-          if (Number.isFinite(v)) nums.push(v);
-        }
-      });
-      return nums;
-    };
-
-    const parsePairedNums = (rest, index = 0) => {
-      const segments = rest.split(/\s*(?:=>|->|>|→)\s*/);
-      const nums = [];
-      segments.forEach(seg => {
-        const m = seg.trim().match(/^([0-9]+(?:[.,][0-9]+)?)\s*\/\s*([0-9]+(?:[.,][0-9]+)?)/);
-        if (m && m[index + 1]) {
-          const v = parseFloat(m[index + 1].replace(',', '.'));
-          if (Number.isFinite(v)) nums.push(v);
-        }
-      });
-      return nums;
-    };
-
-    const lines = plain.split('\n');
-    lines.forEach(rawLine => {
-      const line = rawLine.trim();
-      if (!line || /^[-–—]{3,}$/.test(line)) return;
-      const colonIdx = line.indexOf(':');
-      if (colonIdx <= 0) return;
-
-      const rawLabel = line.slice(0, colonIdx).replace(/\([^)]*\)/g, '').replace(/^[-•\s]+/, '').trim().toLowerCase();
-      const rest = line.slice(colonIdx + 1).trim();
-      if (!rest) return;
-
-      const isMgDl = /mg\s*\/\s*d?l/i.test(rest);
-
-      if (/^(hct)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.hct = nums;
-      } else if (/^(plt|tc|tiểu cầu)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.plt = nums;
-      } else if (/^(wbc|bc|bạch cầu)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.wbc = nums;
-      } else if (/^(bili|bilirubin)\s*tp\s*\/\s*tt\b/.test(rawLabel)) {
-        const tpNums = parsePairedNums(rest, 0);
-        if (tpNums.length) series.bili = { vals: tpNums, isMgDl };
-      } else if (/^(bili|bilirubin)(?:\s*tp)?\b/.test(rawLabel) && !/\btt\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.bili = { vals: nums, isMgDl };
-      } else if (/^(ure|bun)\s*\/\s*cre\b/.test(rawLabel)) {
-        const ureNums = parsePairedNums(rest, 0);
-        const creNums = parsePairedNums(rest, 1);
-        if (ureNums.length) series.ure = ureNums;
-        if (creNums.length) series.cre = { vals: creNums, isMgDl };
-      } else if (/^(cre|creatinin)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.cre = { vals: nums, isMgDl };
-      } else if (/^(ure|bun)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.ure = nums;
-      } else if (/^p\s*\/\s*f\b|pao2\s*\/\s*fio2/i.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.pf = nums;
-      } else if (/^(lac|lactate)\b/.test(rawLabel)) {
-        const nums = parseNumsFromRest(rest);
-        if (nums.length) series.lactate = nums;
-      }
-    });
-
-    // Dự phòng tìm inline kiểu "Hct 44%", "TC 85k" nếu bác sĩ không dùng dấu ":"
-    if (!series.hct) {
-      const m = plain.match(/\bhct\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?(?:\s*(?:=>|->|>|→)\s*[0-9]+(?:[.,][0-9]+)?)*)/i);
-      if (m) {
-        const vals = parseNumsFromRest(m[1]);
-        if (vals.length) series.hct = vals;
-      }
+  extractClsSeries(clsText, options = {}) {
+    if (window.CLSParser?.extractClsSeries) {
+      return window.CLSParser.extractClsSeries(clsText || '', options);
     }
-    if (!series.plt) {
-      const m = plain.match(/\b(?:plt|tc)\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?(?:\s*(?:=>|->|>|→)\s*[0-9]+(?:[.,][0-9]+)?)*)/i);
-      if (m) {
-        const vals = parseNumsFromRest(m[1]);
-        if (vals.length) series.plt = vals;
-      }
-    }
-
-    return series;
+    return { _recognized: [] };
   }
 
   extractVitalsFromPatient(patient) {
-    const ls = this.stripHtmlPreserveNumbers(patient?.kham_lam_sang || '');
-    const s = this.stripHtmlPreserveNumbers(patient?.trieu_chung || '');
-    const orders = this.stripHtmlPreserveNumbers(patient?.y_lenh || '');
-    const combined = `${ls}\n${s}`;
-    const vitals = {};
-
-    // Huyết áp (HA: 110/70, BP 95/60)
-    const bpMatch = combined.match(/\b(?:ha|huyết\s*áp|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i);
-    if (bpMatch) {
-      const sbp = parseInt(bpMatch[1], 10);
-      const dbp = parseInt(bpMatch[2], 10);
-      if (sbp >= 50 && sbp <= 260 && dbp >= 20 && dbp < sbp) {
-        vitals.sbp = sbp;
-        vitals.dbp = dbp;
-        vitals.map = Math.round((sbp + 2 * dbp) / 3);
-        vitals.pp = sbp - dbp;
-      }
+    if (window.CLSParser?.extractVitals) {
+      return window.CLSParser.extractVitals(patient);
     }
-
-    // Nhịp thở (NT: 24, RR: 22)
-    const rrMatch = combined.match(/\b(?:nt|nhịp\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b/i);
-    if (rrMatch) {
-      const rr = parseInt(rrMatch[1], 10);
-      if (rr >= 6 && rr <= 60) vitals.rr = rr;
-    }
-
-    // SpO2
-    const spo2Match = combined.match(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/i);
-    if (spo2Match) {
-      const spo2 = parseInt(spo2Match[1], 10);
-      if (spo2 >= 50 && spo2 <= 100) vitals.spo2 = spo2;
-    }
-
-    // Glasgow (GCS: 13)
-    const gcsMatch = combined.match(/\b(?:gcs|glasgow)\s*[:=]?\s*(\d{1,2})\b/i);
-    if (gcsMatch) {
-      const gcs = parseInt(gcsMatch[1], 10);
-      if (gcs >= 3 && gcs <= 15) vitals.gcs = gcs;
-    }
-
-    // Rối loạn tri giác (không dùng \b sau ký tự có dấu tiếng Việt vì JS \b chỉ nhận ASCII)
-    if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|hôn\s*mê|lú\s*lẫn|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
-      vitals.alteredMental = true;
-    } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
-      vitals.alteredMental = false;
-    }
-
-    // Vận mạch trong y lệnh
-    if (/\b(noradrenalin|norepinephrine|dopamin|dobutamin|adrenalin|epinephrine|vasopressin)\b/i.test(orders)) {
-      vitals.hasVasopressor = true;
-    }
-
-    return vitals;
+    return {};
   }
 
   computePatientClinicalMetrics(patient) {
     if (!patient) return [];
-    const series = this.extractClsSeries(patient.cls_hien_co || '');
-    const vitals = this.extractVitalsFromPatient(patient);
-    const age = this.parseAgeNumber(patient.nam_sinh_tuoi || '');
-    const metrics = [];
-
-    // 1. Delta Hct (Cô đặc máu Dengue)
-    if (series.hct && series.hct.length >= 2) {
-      const first = series.hct[0];
-      const latest = series.hct[series.hct.length - 1];
-      const minVal = Math.min(...series.hct);
-      if (minVal > 0) {
-        const deltaPct = ((latest - minVal) / minVal) * 100;
-        const sign = deltaPct >= 0 ? '+' : '';
-        const level = deltaPct >= 20 ? 'danger' : (deltaPct >= 10 ? 'warn' : 'ok');
-        metrics.push({
-          key: 'delta_hct',
-          toolId: 'tool_hct_concentrate',
-          short: `ΔHct ${sign}${deltaPct.toFixed(1)}%`,
-          note: `ΔHct ${sign}${deltaPct.toFixed(1)}% (${minVal}→${latest}%)`,
-          level,
-          tooltip: `Cô đặc máu từ đáy ${minVal}% → ${latest}% (mốc đầu ${first}%)`
-        });
-      }
+    if (window.CLSParser?.computeMetrics) {
+      return window.CLSParser.computeMetrics(patient);
     }
-
-    // 2. qSOFA (0-3)
-    const hasQsofaInput = vitals.sbp !== undefined || vitals.rr !== undefined || vitals.alteredMental !== undefined;
-    if (hasQsofaInput) {
-      let qScore = 0;
-      const qParts = [];
-      if (vitals.rr !== undefined && vitals.rr >= 22) { qScore++; qParts.push(`NT ${vitals.rr}`); }
-      if (vitals.sbp !== undefined && vitals.sbp <= 100) { qScore++; qParts.push(`HATT ${vitals.sbp}`); }
-      if (vitals.alteredMental === true) { qScore++; qParts.push(vitals.gcs ? `GCS ${vitals.gcs}` : 'RL tri giác'); }
-      const level = qScore >= 2 ? 'danger' : (qScore === 1 ? 'warn' : 'ok');
-      metrics.push({
-        key: 'qsofa',
-        toolId: 'tool_qsofa',
-        short: `qSOFA ${qScore}/3`,
-        note: `qSOFA ${qScore}/3${qParts.length ? ` (${qParts.join(', ')})` : ''}`,
-        level,
-        tooltip: qParts.length ? `qSOFA ${qScore}/3: ${qParts.join(', ')}` : 'qSOFA 0/3 (chưa có tiêu chí nguy cơ)'
-      });
-    }
-
-    // 3. SOFA (Ước tính từ dữ liệu hiện có)
-    let sofaTotal = 0;
-    let sofaMeasured = 0;
-    const sofaDetails = [];
-
-    // 3a. Đông máu (PLT)
-    if (series.plt && series.plt.length > 0) {
-      sofaMeasured++;
-      const plt = series.plt[series.plt.length - 1];
-      let pPts = 0;
-      if (plt < 20) pPts = 4;
-      else if (plt < 50) pPts = 3;
-      else if (plt < 100) pPts = 2;
-      else if (plt < 150) pPts = 1;
-      sofaTotal += pPts;
-      if (pPts > 0) sofaDetails.push(`TC:${pPts}`);
-    }
-
-    // 3b. Gan (Bilirubin TP)
-    if (series.bili && series.bili.vals.length > 0) {
-      sofaMeasured++;
-      let biliUmol = series.bili.vals[series.bili.vals.length - 1];
-      if (series.bili.isMgDl) biliUmol = biliUmol * 17.1;
-      let bPts = 0;
-      if (biliUmol >= 204) bPts = 4;
-      else if (biliUmol >= 102) bPts = 3;
-      else if (biliUmol >= 33) bPts = 2;
-      else if (biliUmol >= 20) bPts = 1;
-      sofaTotal += bPts;
-      if (bPts > 0) sofaDetails.push(`Gan:${bPts}`);
-    }
-
-    // 3c. Thận (Creatinine)
-    if (series.cre && series.cre.vals.length > 0) {
-      sofaMeasured++;
-      let creUmol = series.cre.vals[series.cre.vals.length - 1];
-      if (series.cre.isMgDl || creUmol < 15) creUmol = creUmol * 88.4;
-      let cPts = 0;
-      if (creUmol >= 440) cPts = 4;
-      else if (creUmol >= 300) cPts = 3;
-      else if (creUmol >= 171) cPts = 2;
-      else if (creUmol >= 110) cPts = 1;
-      sofaTotal += cPts;
-      if (cPts > 0) sofaDetails.push(`Thận:${cPts}`);
-    }
-
-    // 3d. Tim mạch (MAP / Vận mạch)
-    if (vitals.hasVasopressor || vitals.map !== undefined) {
-      sofaMeasured++;
-      let cvPts = 0;
-      if (vitals.hasVasopressor) cvPts = 3;
-      else if (vitals.map < 70) cvPts = 1;
-      sofaTotal += cvPts;
-      if (cvPts > 0) sofaDetails.push(`TM:${cvPts}`);
-    }
-
-    // 3e. Thần kinh (GCS)
-    if (vitals.gcs !== undefined) {
-      sofaMeasured++;
-      let gPts = 0;
-      if (vitals.gcs < 6) gPts = 4;
-      else if (vitals.gcs <= 9) gPts = 3;
-      else if (vitals.gcs <= 12) gPts = 2;
-      else if (vitals.gcs <= 14) gPts = 1;
-      sofaTotal += gPts;
-      if (gPts > 0) sofaDetails.push(`TK:${gPts}`);
-    }
-
-    // 3f. Hô hấp (P/F hoặc SpO2 ước lượng)
-    if (series.pf && series.pf.length > 0) {
-      sofaMeasured++;
-      const pf = series.pf[series.pf.length - 1];
-      let rPts = 0;
-      if (pf < 100) rPts = 4;
-      else if (pf < 200) rPts = 3;
-      else if (pf < 300) rPts = 2;
-      else if (pf < 400) rPts = 1;
-      sofaTotal += rPts;
-      if (rPts > 0) sofaDetails.push(`HH:${rPts}`);
-    } else if (vitals.spo2 !== undefined && vitals.spo2 < 94) {
-      sofaMeasured++;
-      const rPts = vitals.spo2 < 90 ? 2 : 1;
-      sofaTotal += rPts;
-      sofaDetails.push(`HH:${rPts}`);
-    }
-
-    if (sofaMeasured > 0) {
-      const level = sofaTotal >= 2 ? 'danger' : (sofaTotal === 1 ? 'warn' : 'ok');
-      const detStr = sofaDetails.length ? ` (${sofaDetails.join(', ')})` : '';
-      metrics.push({
-        key: 'sofa',
-        toolId: 'tool_sofa',
-        short: `SOFA ${sofaTotal}đ`,
-        note: `SOFA ${sofaTotal}đ${detStr}`,
-        level,
-        tooltip: `SOFA ước tính ${sofaTotal}đ từ ${sofaMeasured} cơ quan${detStr} — Nhấn để mở bảng chấm đủ 6 cơ quan`
-      });
-    }
-
-    // 4. MAP & Hiệu áp (kẹp HA)
-    if (vitals.map !== undefined) {
-      if (vitals.map < 70 || vitals.pp <= 25) {
-        if (vitals.pp <= 25) {
-          metrics.push({
-            key: 'pp',
-            toolId: 'tool_map_pf',
-            short: `Hiệu áp ${vitals.pp}`,
-            note: `Hiệu áp ${vitals.pp} mmHg (MAP ${vitals.map})`,
-            level: vitals.pp <= 20 ? 'danger' : 'warn',
-            tooltip: `Huyết áp ${vitals.sbp}/${vitals.dbp} mmHg — ${vitals.pp <= 20 ? 'KẸP HUYẾT ÁP!' : 'Hiệu áp hẹp'}`
-          });
-        } else {
-          metrics.push({
-            key: 'map',
-            toolId: 'tool_map_pf',
-            short: `MAP ${vitals.map}`,
-            note: `MAP ${vitals.map} mmHg`,
-            level: vitals.map < 65 ? 'danger' : 'warn',
-            tooltip: `Huyết áp trung bình từ ${vitals.sbp}/${vitals.dbp} mmHg`
-          });
-        }
-      }
-    }
-
-    // 5. eGFR ước tính nhanh (nếu có Cre và Tuổi)
-    if (series.cre && series.cre.vals.length > 0 && age && age >= 18) {
-      let creMg = series.cre.vals[series.cre.vals.length - 1];
-      if (!series.cre.isMgDl && creMg >= 15) creMg = creMg / 88.4;
-      if (creMg > 0.2) {
-        // Ước tính CKD-EPI 2021 (trung bình Nam/Nữ để sàng lọc nhanh)
-        const k = 0.8;
-        const minR = Math.min(creMg / k, 1);
-        const maxR = Math.max(creMg / k, 1);
-        const egfr = Math.round(142 * Math.pow(minR, -0.27) * Math.pow(maxR, -1.2) * Math.pow(0.9938, age));
-        if (egfr < 90) {
-          const level = egfr < 30 ? 'danger' : (egfr < 60 ? 'warn' : 'ok');
-          metrics.push({
-            key: 'egfr',
-            toolId: 'tool_egfr',
-            short: `eGFR ~${egfr}`,
-            note: `eGFR ~${egfr} ml/ph`,
-            level,
-            tooltip: `Ước tính eGFR từ Cre & tuổi (${age}t) — Nhấn mở máy tính CKD-EPI chuẩn theo giới`
-          });
-        }
-      }
-    }
-
-    return metrics;
+    return [];
   }
 
   renderDiagnosisMetricsFooter(patient, isModal = false) {
@@ -3189,11 +2932,42 @@ class PatientController {
     };
   }
 
+  renderClsRecognizedChips(clsText, dengueTrends = []) {
+    const series = this.extractClsSeries(clsText || '', { dengueTrends });
+    const items = Array.isArray(series._recognized) ? series._recognized : [];
+    if (!items.length) return '';
+
+    const chipsHtml = items.map(it => {
+      const evalKey = it.key === 'bili_tp' ? 'bili' : it.key;
+      const lvl = this.evaluateClsSeverity(evalKey, it.latest);
+      const clsLvl = lvl === 'danger' ? 'cls-rec-danger' : (lvl === 'warn' ? 'cls-rec-warn' : 'cls-rec-ok');
+      const valDisplay = it.values.length >= 2
+        ? `${it.values[0]}→${it.latest}`
+        : `${it.latest}`;
+      const unitStr = it.unit ? ` ${it.unit}` : '';
+      const tip = `${it.code} = ${it.viName}${it.derived ? ' (tự quy đổi)' : ''}: ${it.values.join(' → ')}${unitStr}`;
+      return `<span class="cls-rec-chip ${clsLvl}" title="${this.escape(tip)}"><b>${this.escape(it.code)}</b> ${this.escape(valDisplay)}${unitStr ? `<small>${this.escape(unitStr)}</small>` : ''}</span>`;
+    }).join('');
+
+    return `
+      <div class="cls-recognized-bar no-print">
+        <span class="cls-rec-label" title="Hệ thống tự động nhận diện từ tên tiếng Việt, tiếng Anh hoặc mã HIS để tính chỉ số">🔬 Nhận diện (${items.length}):</span>
+        <div class="cls-rec-chips">${chipsHtml}</div>
+        <button type="button" class="cls-rec-dict-btn" onclick="window.clinicalHub?.openClsDictionaryModal?.()" title="Xem &amp; tùy chỉnh từ điển nhận diện CLS">📖 Từ điển</button>
+      </div>
+    `;
+  }
+
   updateModalDiagnosisMetricsPreview() {
-    const slot = document.getElementById('modalDiagnosisMetricsBar');
-    if (!slot) return;
     const draft = this.getModalDraftPatient();
-    slot.innerHTML = this.renderDiagnosisMetricsFooter(draft, true);
+    const slot = document.getElementById('modalDiagnosisMetricsBar');
+    if (slot) {
+      slot.innerHTML = this.renderDiagnosisMetricsFooter(draft, true);
+    }
+    const clsSlot = document.getElementById('modalClsRecognizedBar');
+    if (clsSlot) {
+      clsSlot.innerHTML = this.renderClsRecognizedChips(draft.cls_hien_co || '', draft.dengue_trends || []);
+    }
   }
 
   /**

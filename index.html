@@ -1360,7 +1360,8 @@
                             placeholder="Kết quả CLS hiện có..."></textarea>
                         <div id="editClsHienCoRich" class="form-control modal-rich-editor modal-rich-rows-2"
                             contenteditable="true" data-textarea-id="editClsHienCo" data-field="cls_hien_co"
-                            data-placeholder="Kết quả CLS hiện có..."></div>
+                            data-placeholder="Kết quả CLS hiện có (VD: PLT: 140 > 65, Số lượng bạch cầu: 14.500, Hct: 38 > 46%)..."></div>
+                        <div id="modalClsRecognizedBar" class="modal-cls-recognized-slot"></div>
                     </div>
                     <div class="form-group" style="flex: 1;">
                         <div class="form-label-with-tools">
@@ -2493,6 +2494,11 @@
                 </div>
             </div>
 
+            <!-- Thanh công cụ dùng gần đây (1 chạm quay lại) -->
+            <div class="hub-recent-bar" id="hubRecentBar" style="display: none;">
+                <!-- Sinh động bởi JavaScript (window.clinicalHub.renderRecentTools()) -->
+            </div>
+
             <!-- Thân Modal: Cột trái (danh sách) & Cột phải (nội dung tính toán) -->
             <div class="hub-body-split">
                 <!-- Danh sách công cụ (Sidebar trên Desktop / Dải cuộn ngang trên Mobile) -->
@@ -2879,12 +2885,13 @@
 
     <!-- Scripts -->
     <script src="js/config.js?v=2.6"></script>
+    <script src="js/cls_parser.js?v=1.0"></script>
     <script src="js/supabase_service.js?v=2.5"></script>
     <script src="js/pattern_lock.js?v=2.5"></script>
     <script src="js/auth.js?v=2.6"></script>
-    <script src="js/patient_service.js?v=2.8"></script>
+    <script src="js/patient_service.js?v=2.9"></script>
     <script src="js/handover_service.js?v=2.5"></script>
-    <script src="js/clinical_hub.js?v=2.6"></script>
+    <script src="js/clinical_hub.js?v=2.7"></script>
     <script src="js/app.js?v=2.7"></script>
 
 </body>

@@ -1,0 +1,1631 @@
+// ==============================================================================
+// CLS RECOGNITION & CLINICAL SCORING ENGINE v1.0 - MEDWARD PRO
+// Bộ nhận diện Cận lâm sàng thông minh (Tiếng Việt / Tiếng Anh / HIS)
+// & Tự động tính chỉ số, thang điểm lâm sàng (ΔHct, ΔPLT, ΔWBC, qSOFA, SOFA,
+// SIRS, CURB-65, NEWS2, MAP/PP, P/F, eGFR, Na+/Ca2+ hiệu chỉnh, Anion Gap)
+// ==============================================================================
+
+(function (globalScope) {
+  'use strict';
+
+  const CUSTOM_CLS_STORAGE_KEY = 'medward_custom_cls_aliases_v1';
+
+  // Bỏ dấu tiếng Việt 1-1 trên chuỗi NFC để bảo toàn vị trí ký tự
+  function foldVietnamese(str) {
+    if (!str) return '';
+    return String(str)
+      .normalize('NFC')
+      .replace(/[àáạảãâầấậẩẫăằắặẳẵ]/g, 'a')
+      .replace(/[ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴ]/g, 'A')
+      .replace(/[èéẹẻẽêềếệểễ]/g, 'e')
+      .replace(/[ÈÉẸẺẼÊỀẾỆỂỄ]/g, 'E')
+      .replace(/[ìíịỉĩ]/g, 'i')
+      .replace(/[ÌÍỊỈĨ]/g, 'I')
+      .replace(/[òóọỏõôồốộổỗơờớợởỡ]/g, 'o')
+      .replace(/[ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ]/g, 'O')
+      .replace(/[ùúụủũưừứựửữ]/g, 'u')
+      .replace(/[ÙÚỤỦŨƯỪỨỰỬỮ]/g, 'U')
+      .replace(/[ỳýỵỷỹ]/g, 'y')
+      .replace(/[ỲÝỴỶỸ]/g, 'Y')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase();
+  }
+
+  function escapeRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function stripHtmlPreserveNumbers(html) {
+    if (!html) return '';
+    return String(html)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:div|p|li|tr)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&gt;/g, '>')
+      .replace(/&lt;/g, '<')
+      .replace(/&amp;/g, '&')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\r\n/g, '\n');
+  }
+
+  // ============================================================================
+  // 1. TỪ ĐIỂN CHUẨN NHẬN DIỆN CẬN LÂM SÀNG (34 CHỈ SỐ CHÍNH)
+  // ============================================================================
+  const CLS_DICTIONARY = {
+    // --- HUYẾT HỌC (HEMATOLOGY) ---
+    plt: {
+      key: 'plt',
+      code: 'PLT',
+      viName: 'Số lượng tiểu cầu',
+      group: 'Huyết học',
+      unit: 'K/uL',
+      min: 1,
+      max: 2500,
+      thousandsPossible: true,
+      aliases: [
+        'so luong tieu cau', 'sl tieu cau', 'tieu cau', 'sltc', 'tc',
+        'plt-i', 'plt-o', 'plt-f', 'plt', 'platelets', 'platelet', 'thrombocyte'
+      ]
+    },
+    wbc: {
+      key: 'wbc',
+      code: 'WBC',
+      viName: 'Số lượng bạch cầu',
+      group: 'Huyết học',
+      unit: 'G/L',
+      min: 0.1,
+      max: 350,
+      thousandsPossible: true,
+      aliases: [
+        'so luong bach cau', 'sl bach cau', 'bach cau', 'slbc', 'bc',
+        'wbc', 'white blood cells', 'white blood cell', 'leukocyte', 'leukocytes'
+      ]
+    },
+    hct: {
+      key: 'hct',
+      code: 'HCT',
+      viName: 'Dung tích hồng cầu (Hematocrit)',
+      group: 'Huyết học',
+      unit: '%',
+      min: 10,
+      max: 80,
+      aliases: [
+        'dung tich hong cau', 'ty le the tich hong cau', 'the tich khoi hong cau',
+        'hematocrit', 'haematocrit', 'hct', 'pcv'
+      ]
+    },
+    hb: {
+      key: 'hb',
+      code: 'HB',
+      viName: 'Huyết sắc tố (Hemoglobin)',
+      group: 'Huyết học',
+      unit: 'g/dL',
+      min: 2,
+      max: 25,
+      aliases: [
+        'nong do huyet sac to', 'huyet sac to', 'hst',
+        'hemoglobin', 'haemoglobin', 'hgb', 'hb'
+      ]
+    },
+    rbc: {
+      key: 'rbc',
+      code: 'RBC',
+      viName: 'Số lượng hồng cầu',
+      group: 'Huyết học',
+      unit: 'T/L',
+      min: 0.5,
+      max: 10,
+      aliases: [
+        'so luong hong cau', 'sl hong cau', 'hong cau', 'slhc', 'hc',
+        'rbc', 'red blood cell', 'erythrocyte'
+      ]
+    },
+    neu: {
+      key: 'neu',
+      code: 'NEU',
+      viName: 'Bạch cầu đa nhân trung tính',
+      group: 'Huyết học',
+      unit: '%',
+      min: 0,
+      max: 100,
+      aliases: [
+        'bach cau da nhan trung tinh', 'bach cau trung tinh', 'bc trung tinh',
+        'bcdntt', 'dntt', 'trung tinh', 'neutrophil', 'neut%', 'neu%', 'neut', 'neu'
+      ]
+    },
+    lym: {
+      key: 'lym',
+      code: 'LYM',
+      viName: 'Bạch cầu Lympho',
+      group: 'Huyết học',
+      unit: '%',
+      min: 0,
+      max: 100,
+      aliases: [
+        'bach cau lympho', 'bc lympho', 'lymphocyte', 'lympho', 'lymph%', 'lym%', 'lymph', 'lym'
+      ]
+    },
+
+    // --- SINH HÓA GAN - THẬN (BIOCHEMISTRY) ---
+    cre: {
+      key: 'cre',
+      code: 'Cre',
+      viName: 'Creatinin máu',
+      group: 'Sinh hóa',
+      unit: 'µmol/L',
+      min: 10,
+      max: 3000,
+      aliases: [
+        'dinh luong creatinin', 'creatinin huyet thanh', 'creatinin mau',
+        'creatinine', 'creatinin', 'scr', 'crea', 'cre'
+      ]
+    },
+    ure: {
+      key: 'ure',
+      code: 'Ure',
+      viName: 'Ure máu / BUN',
+      group: 'Sinh hóa',
+      unit: 'mmol/L',
+      min: 0.5,
+      max: 120,
+      aliases: [
+        'dinh luong ure', 'ure huyet thanh', 'ure mau', 'urea', 'ure', 'bun'
+      ]
+    },
+    bili_tp: {
+      key: 'bili_tp',
+      code: 'Bili TP',
+      viName: 'Bilirubin toàn phần',
+      group: 'Sinh hóa',
+      unit: 'µmol/L',
+      min: 1,
+      max: 1200,
+      aliases: [
+        'dinh luong bilirubin toan phan', 'dinh luong bilirubin tp',
+        'bilirubin toan phan', 'bili toan phan', 'bilirubin tp', 'bili tp',
+        'total bilirubin', 't-bil', 't.bili', 'tbil', 'bilirubin', 'bili'
+      ]
+    },
+    bili_tt: {
+      key: 'bili_tt',
+      code: 'Bili TT',
+      viName: 'Bilirubin trực tiếp',
+      group: 'Sinh hóa',
+      unit: 'µmol/L',
+      min: 0.1,
+      max: 1000,
+      aliases: [
+        'dinh luong bilirubin truc tiep', 'bilirubin truc tiep', 'bili truc tiep',
+        'bilirubin tt', 'bili tt', 'direct bilirubin', 'd-bil', 'd.bili', 'dbil'
+      ]
+    },
+    ast: {
+      key: 'ast',
+      code: 'AST',
+      viName: 'Men gan AST (GOT)',
+      group: 'Sinh hóa',
+      unit: 'U/L',
+      min: 1,
+      max: 25000,
+      thousandsPossible: true,
+      aliases: [
+        'dinh luong ast', 'ast (got)', 'ast/got', 'sgot', 'ast', 'got'
+      ]
+    },
+    alt: {
+      key: 'alt',
+      code: 'ALT',
+      viName: 'Men gan ALT (GPT)',
+      group: 'Sinh hóa',
+      unit: 'U/L',
+      min: 1,
+      max: 25000,
+      thousandsPossible: true,
+      aliases: [
+        'dinh luong alt', 'alt (gpt)', 'alt/gpt', 'sgpt', 'alt', 'gpt'
+      ]
+    },
+    ggt: {
+      key: 'ggt',
+      code: 'GGT',
+      viName: 'Men gan GGT',
+      group: 'Sinh hóa',
+      unit: 'U/L',
+      min: 1,
+      max: 10000,
+      thousandsPossible: true,
+      aliases: ['dinh luong ggt', 'gamma-gt', 'gamma gt', 'ggt']
+    },
+    alb: {
+      key: 'alb',
+      code: 'Alb',
+      viName: 'Albumin huyết thanh',
+      group: 'Sinh hóa',
+      unit: 'g/L',
+      min: 8,
+      max: 75,
+      aliases: [
+        'dinh luong albumin', 'albumin huyet thanh', 'albumin mau', 'albumin', 'alb'
+      ]
+    },
+    glu: {
+      key: 'glu',
+      code: 'Glu',
+      viName: 'Đường huyết (Glucose)',
+      group: 'Sinh hóa',
+      unit: 'mmol/L',
+      min: 1,
+      max: 90,
+      aliases: [
+        'duong huyet mao mach', 'dinh luong glucose', 'duong huyet', 'duong mau',
+        'dhmm', 'glucose', 'glycemia', 'glu'
+      ]
+    },
+
+    // --- ĐIỆN GIẢI & KHÍ MÁU (ELECTROLYTES & ABG) ---
+    na: {
+      key: 'na',
+      code: 'Na+',
+      viName: 'Natri máu',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmol/L',
+      min: 90,
+      max: 195,
+      aliases: ['natri mau', 'natri', 'sodium', 'na+', 'na']
+    },
+    k: {
+      key: 'k',
+      code: 'K+',
+      viName: 'Kali máu',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmol/L',
+      min: 1.5,
+      max: 9.5,
+      strictShort: true,
+      aliases: ['kali mau', 'kali', 'potassium', 'k+', 'k']
+    },
+    cl: {
+      key: 'cl',
+      code: 'Cl-',
+      viName: 'Clo máu',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmol/L',
+      min: 60,
+      max: 150,
+      aliases: ['clo mau', 'clorid', 'chloride', 'clor', 'clo', 'cl-', 'cl']
+    },
+    ca: {
+      key: 'ca',
+      code: 'Ca2+',
+      viName: 'Calci toàn phần',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmol/L',
+      min: 0.8,
+      max: 5.0,
+      strictShort: true,
+      aliases: [
+        'calci toan phan', 'canxi toan phan', 'calci tp', 'calci mau',
+        'calci', 'canxi', 'calcium', 'ca2+', 'ca++', 'ca tp', 'ca'
+      ]
+    },
+    hco3: {
+      key: 'hco3',
+      code: 'HCO3-',
+      viName: 'Bicarbonate (HCO3-)',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmol/L',
+      min: 2,
+      max: 60,
+      aliases: ['bicarbonate', 'bicarbonat', 'hco3-', 'hco3']
+    },
+    ph: {
+      key: 'ph',
+      code: 'pH',
+      viName: 'pH máu động mạch',
+      group: 'Điện giải & KMĐM',
+      unit: '',
+      min: 6.5,
+      max: 7.9,
+      aliases: ['ph mau', 'ph dm', 'ph']
+    },
+    pao2: {
+      key: 'pao2',
+      code: 'PaO2',
+      viName: 'Áp suất riêng phần Oxy (PaO2)',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmHg',
+      min: 20,
+      max: 650,
+      aliases: ['pao2', 'po2']
+    },
+    paco2: {
+      key: 'paco2',
+      code: 'PaCO2',
+      viName: 'Áp suất riêng phần CO2 (PaCO2)',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmHg',
+      min: 10,
+      max: 150,
+      aliases: ['paco2', 'pco2']
+    },
+    fio2: {
+      key: 'fio2',
+      code: 'FiO2',
+      viName: 'Phân suất Oxy hít vào (FiO2)',
+      group: 'Điện giải & KMĐM',
+      unit: '%',
+      min: 21,
+      max: 100,
+      aliases: ['fio2']
+    },
+    pf: {
+      key: 'pf',
+      code: 'P/F',
+      viName: 'Chỉ số oxy hóa PaO2/FiO2',
+      group: 'Điện giải & KMĐM',
+      unit: 'mmHg',
+      min: 20,
+      max: 750,
+      aliases: ['chi so p/f', 'pao2/fio2', 'p/f ratio', 'p/f']
+    },
+
+    // --- VIÊM, NHIỄM TRÙNG & ĐÔNG MÁU ---
+    crp: {
+      key: 'crp',
+      code: 'CRP',
+      viName: 'Protein phản ứng C (CRP)',
+      group: 'Viêm & Đông máu',
+      unit: 'mg/L',
+      min: 0,
+      max: 1000,
+      aliases: [
+        'protein phan ung c', 'dinh luong crp', 'crp dinh luong',
+        'crp-hs', 'hs-crp', 'c-reactive protein', 'crp'
+      ]
+    },
+    pct: {
+      key: 'pct',
+      code: 'PCT',
+      viName: 'Procalcitonin',
+      group: 'Viêm & Đông máu',
+      unit: 'ng/mL',
+      min: 0,
+      max: 500,
+      aliases: ['dinh luong procalcitonin', 'dinh luong pct', 'procalcitonin', 'pct']
+    },
+    lactate: {
+      key: 'lactate',
+      code: 'Lactate',
+      viName: 'Acid Lactic (Lactate máu)',
+      group: 'Viêm & Đông máu',
+      unit: 'mmol/L',
+      min: 0.1,
+      max: 35,
+      aliases: ['dinh luong lactate', 'acid lactic', 'lactate', 'lactat', 'lactic', 'lac']
+    },
+    inr: {
+      key: 'inr',
+      code: 'INR',
+      viName: 'Chỉ số đông máu INR',
+      group: 'Viêm & Đông máu',
+      unit: '',
+      min: 0.5,
+      max: 15,
+      aliases: ['pt-inr', 'inr']
+    },
+    pt: {
+      key: 'pt',
+      code: 'PT%',
+      viName: 'Tỷ lệ Prothrombin (PT%)',
+      group: 'Viêm & Đông máu',
+      unit: '%',
+      min: 5,
+      max: 160,
+      strictShort: true,
+      aliases: ['ty le prothrombin', 'prothrombin', 'pt%', 'pt', 'tq']
+    },
+    aptt: {
+      key: 'aptt',
+      code: 'aPTT',
+      viName: 'Thời gian Thromboplastin (aPTT)',
+      group: 'Viêm & Đông máu',
+      unit: 's',
+      min: 10,
+      max: 250,
+      aliases: ['aptt', 'tck']
+    },
+    ddimer: {
+      key: 'ddimer',
+      code: 'D-dimer',
+      viName: 'D-dimer',
+      group: 'Viêm & Đông máu',
+      unit: 'ng/mL',
+      min: 0,
+      max: 100000,
+      thousandsPossible: true,
+      aliases: ['d-dimer', 'd dimer', 'ddimer']
+    },
+    ferritin: {
+      key: 'ferritin',
+      code: 'Ferritin',
+      viName: 'Ferritin huyết thanh',
+      group: 'Viêm & Đông máu',
+      unit: 'ng/mL',
+      min: 1,
+      max: 100000,
+      thousandsPossible: true,
+      aliases: ['dinh luong ferritin', 'ferritin']
+    }
+  };
+
+  // Các mẫu cặp / bộ ba thường viết gộp bằng dấu "/"
+  const COMPOSITE_PATTERNS = [
+    { aliases: ['men gan ast/alt', 'ast/alt', 'got/gpt'], keys: ['ast', 'alt'] },
+    { aliases: ['bilirubin toan phan/truc tiep', 'bilirubin tp/tt', 'bili tp/tt'], keys: ['bili_tp', 'bili_tt'] },
+    { aliases: ['ure/creatinin', 'ure/cre', 'bun/cre'], keys: ['ure', 'cre'] },
+    { aliases: ['dien giai do', 'ion do', 'na/k/cl', 'dgd'], keys: ['na', 'k', 'cl'], requireSlashCount: 2 },
+    { aliases: ['na/k'], keys: ['na', 'k'] },
+    { aliases: ['hb/hct', 'hgb/hct'], keys: ['hb', 'hct'] },
+    { aliases: ['hct/plt', 'hct/tc'], keys: ['hct', 'plt'] },
+    { aliases: ['pt/inr'], keys: ['pt', 'inr'] }
+  ];
+
+  // ============================================================================
+  // 2. QUẢN LÝ ALIAS TÙY CHỈNH CỦA BÁC SĨ (LOCALSTORAGE)
+  // ============================================================================
+  let customAliases = []; // [{ alias: 'tc-m', key: 'plt' }]
+
+  function loadCustomAliases() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(CUSTOM_CLS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            customAliases = parsed.filter(x => x && x.alias && x.key && CLS_DICTIONARY[x.key]);
+          }
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi đọc localStorage
+    }
+    rebuildLookupIndex();
+    return customAliases;
+  }
+
+  function saveCustomAliases(list) {
+    customAliases = Array.isArray(list)
+      ? list.filter(x => x && x.alias && x.key && CLS_DICTIONARY[x.key])
+      : [];
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(CUSTOM_CLS_STORAGE_KEY, JSON.stringify(customAliases));
+      }
+    } catch {
+      // Bỏ qua lỗi ghi localStorage
+    }
+    rebuildLookupIndex();
+    return customAliases;
+  }
+
+  function addCustomAlias(alias, key) {
+    const cleanAlias = foldVietnamese(String(alias || '').trim());
+    if (!cleanAlias || !CLS_DICTIONARY[key]) return false;
+    const next = customAliases.filter(x => foldVietnamese(x.alias) !== cleanAlias);
+    next.push({ alias: String(alias).trim(), key });
+    saveCustomAliases(next);
+    return true;
+  }
+
+  function removeCustomAlias(alias) {
+    const cleanAlias = foldVietnamese(String(alias || '').trim());
+    const next = customAliases.filter(x => foldVietnamese(x.alias) !== cleanAlias);
+    saveCustomAliases(next);
+    return true;
+  }
+
+  // Bảng tra cứu nhanh alias (đã bỏ dấu) → canonical key, sắp xếp dài nhất trước
+  let aliasToKeyMap = {};
+  let sortedAllAliases = [];
+  let combinedInlineRegex = null;
+
+  function rebuildLookupIndex() {
+    aliasToKeyMap = {};
+    const allEntries = [];
+
+    for (const [key, def] of Object.entries(CLS_DICTIONARY)) {
+      for (const al of def.aliases) {
+        const norm = foldVietnamese(al).trim();
+        if (!norm) continue;
+        aliasToKeyMap[norm] = key;
+        allEntries.push({ alias: norm, key, isComposite: false });
+      }
+    }
+
+    for (const comp of COMPOSITE_PATTERNS) {
+      for (const al of comp.aliases) {
+        const norm = foldVietnamese(al).trim();
+        if (!norm) continue;
+        allEntries.push({ alias: norm, composite: comp, isComposite: true });
+      }
+    }
+
+    for (const item of customAliases) {
+      const norm = foldVietnamese(item.alias).trim();
+      if (!norm || !CLS_DICTIONARY[item.key]) continue;
+      aliasToKeyMap[norm] = item.key;
+      allEntries.push({ alias: norm, key: item.key, isComposite: false, custom: true });
+    }
+
+    // Sắp xếp dài nhất trước để tránh khớp nhầm chuỗi con (VD: "so luong tieu cau" trước "tieu cau", "ast/alt" trước "ast")
+    const seen = new Set();
+    sortedAllAliases = allEntries
+      .sort((a, b) => b.alias.length - a.alias.length || (a.isComposite ? -1 : 1))
+      .filter(e => {
+        const id = `${e.isComposite ? 'C' : 'S'}:${e.alias}`;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+
+    const patternParts = sortedAllAliases.map(e => escapeRegExp(e.alias));
+    // Khớp ranh giới trái không phải chữ/số (tránh khớp "65k" thành "k" hay "nacl" thành "na")
+    combinedInlineRegex = new RegExp(
+      `(?:^|[^a-z0-9])(${patternParts.join('|')})(?=$|[^a-z0-9]|\\s*[:=])`,
+      'gi'
+    );
+  }
+
+  // Khởi tạo index
+  loadCustomAliases();
+
+  // ============================================================================
+  // 3. CHUẨN HÓA SỐ & ĐƠN VỊ XÉT NGHIỆM (UNIT NORMALIZATION)
+  // ============================================================================
+  function parseRawNumber(numStr, key) {
+    if (!numStr) return null;
+    const trimmed = String(numStr).trim();
+    const def = CLS_DICTIONARY[key];
+
+    // Xử lý dấu ngăn cách hàng nghìn: VD "85.000", "120,000", "14.500", "1.200.000"
+    if (def?.thousandsPossible && /^[1-9]\d{0,2}([.,]\d{3})+$/.test(trimmed)) {
+      const val = parseFloat(trimmed.replace(/[.,]/g, ''));
+      return Number.isFinite(val) ? val : null;
+    }
+
+    // Dấu phẩy thập phân chuẩn Việt Nam: "14,5" -> 14.5
+    const val = parseFloat(trimmed.replace(',', '.'));
+    return Number.isFinite(val) ? val : null;
+  }
+
+  function normalizeLabValue(key, rawVal, unitStr = '', matchedAlias = '') {
+    if (rawVal === null || !Number.isFinite(rawVal)) return null;
+    const u = foldVietnamese(unitStr || '').replace(/\s+/g, '');
+    const al = foldVietnamese(matchedAlias || '');
+    let val = rawVal;
+    let isMgDl = /mg\/d?l/.test(u);
+
+    switch (key) {
+      case 'plt': {
+        const explicitK = /^k$|^k\/|g\/l|10\^?9|10\^?3/.test(u);
+        const explicitPerUl = /^\/?(?:mm3|ul|µl|tb\/mm3)$/.test(u);
+        if (!explicitK && (explicitPerUl || val >= 2000)) {
+          val = val / 1000;
+        }
+        val = Math.round(val * 10) / 10;
+        break;
+      }
+      case 'wbc': {
+        const explicitG = /^k$|^k\/|g\/l|10\^?9|10\^?3/.test(u);
+        const explicitPerUl = /^\/?(?:mm3|ul|µl|tb\/mm3)$/.test(u);
+        if (!explicitG && (explicitPerUl || val >= 500)) {
+          val = val / 1000;
+        }
+        val = Math.round(val * 100) / 100;
+        break;
+      }
+      case 'hct': {
+        if (/l\/l/.test(u) || (val >= 0.1 && val <= 0.8)) {
+          val = val * 100;
+        }
+        val = Math.round(val * 10) / 10;
+        break;
+      }
+      case 'hb': {
+        if (/^g\/l$/.test(u) || val >= 35) {
+          val = val / 10;
+        }
+        val = Math.round(val * 10) / 10;
+        break;
+      }
+      case 'cre': {
+        // Chuẩn hóa về µmol/L nhưng lưu cờ isMgDl nếu đầu vào là mg/dL
+        if (isMgDl || (!/umol|µmol/.test(u) && val > 0.1 && val < 15)) {
+          isMgDl = true;
+          val = Math.round(val * 88.4 * 10) / 10;
+        } else {
+          val = Math.round(val * 10) / 10;
+        }
+        break;
+      }
+      case 'ure': {
+        if (al === 'bun') {
+          // BUN mg/dL -> Ure mmol/L (chia 2.8)
+          if (isMgDl || (!/mmol/.test(u) && val > 5)) {
+            val = Math.round((val / 2.8) * 10) / 10;
+          }
+        } else if (isMgDl) {
+          // Ure mg/dL -> mmol/L (chia 6.006)
+          val = Math.round((val / 6.006) * 10) / 10;
+        } else {
+          val = Math.round(val * 10) / 10;
+        }
+        break;
+      }
+      case 'bili_tp':
+      case 'bili_tt': {
+        if (isMgDl) {
+          val = Math.round(val * 17.1 * 10) / 10;
+        } else {
+          val = Math.round(val * 10) / 10;
+        }
+        break;
+      }
+      case 'alb': {
+        if (/g\/dl/.test(u) || (val >= 0.8 && val < 10)) {
+          val = Math.round(val * 10 * 10) / 10;
+        } else {
+          val = Math.round(val * 10) / 10;
+        }
+        break;
+      }
+      case 'glu': {
+        if (isMgDl || (!/mmol/.test(u) && val >= 45)) {
+          val = Math.round((val / 18.018) * 10) / 10;
+        } else {
+          val = Math.round(val * 10) / 10;
+        }
+        break;
+      }
+      case 'ca': {
+        if (isMgDl || (!/mmol/.test(u) && val >= 5 && val <= 20)) {
+          val = Math.round((val / 4) * 100) / 100;
+        } else {
+          val = Math.round(val * 100) / 100;
+        }
+        break;
+      }
+      case 'fio2': {
+        if (val >= 0.21 && val <= 1.0) {
+          val = Math.round(val * 100);
+        } else {
+          val = Math.round(val);
+        }
+        break;
+      }
+      default:
+        val = Math.round(val * 100) / 100;
+        break;
+    }
+
+    const def = CLS_DICTIONARY[key];
+    if (def && (val < def.min || val > def.max)) {
+      return null;
+    }
+
+    return { val, rawVal, isMgDl };
+  }
+
+  // ============================================================================
+  // 4. NHẬN DIỆN TÊN CHỈ SỐ ĐƠN LẺ (CANONICAL KEY & LABEL)
+  // ============================================================================
+  function canonicalClsKey(rawLabel) {
+    if (!rawLabel) return '';
+    // Thử giữ nguyên rồi mới bỏ chú thích ngoặc (để nhận diện "AST (GOT)" hoặc "Số lượng tiểu cầu (PLT)")
+    const strippedPrefix = String(rawLabel).replace(/^[-•*\s]+/, '').trim();
+    const withoutParen = strippedPrefix.replace(/\([^)]*\)/g, '').replace(/\[[^\]]*\]/g, '').trim();
+    const foldedFull = foldVietnamese(strippedPrefix).replace(/\s+/g, ' ').trim();
+    const foldedBase = foldVietnamese(withoutParen).replace(/\s+/g, ' ').trim();
+
+    if (aliasToKeyMap[foldedFull]) return aliasToKeyMap[foldedFull];
+    if (aliasToKeyMap[foldedBase]) return aliasToKeyMap[foldedBase];
+
+    // Kiểm tra xem bên trong ngoặc có chứa mã chuẩn không (VD: "Số lượng tiểu cầu (PLT)")
+    const parenMatch = strippedPrefix.match(/\(([^)]+)\)/);
+    if (parenMatch) {
+      const inParen = foldVietnamese(parenMatch[1]).trim();
+      if (aliasToKeyMap[inParen]) return aliasToKeyMap[inParen];
+    }
+
+    // Kiểm tra composite
+    for (const comp of COMPOSITE_PATTERNS) {
+      for (const al of comp.aliases) {
+        if (foldedBase === al || foldedFull === al) {
+          return comp.keys[0];
+        }
+      }
+    }
+
+    // Prefix match cho nhãn dài kiểu "Tiểu cầu lần 2" hoặc "Bạch cầu máu"
+    for (const entry of sortedAllAliases) {
+      if (entry.isComposite) continue;
+      if (entry.alias.length >= 3 && foldedBase.startsWith(entry.alias + ' ')) {
+        return entry.key;
+      }
+    }
+
+    return foldedBase;
+  }
+
+  function getClsInfo(rawLabelOrKey) {
+    if (!rawLabelOrKey) return null;
+    if (CLS_DICTIONARY[rawLabelOrKey]) return CLS_DICTIONARY[rawLabelOrKey];
+    const key = canonicalClsKey(rawLabelOrKey);
+    return CLS_DICTIONARY[key] || null;
+  }
+
+  // ============================================================================
+  // 5. TRÍCH XUẤT CHUỖI DIỄN TIẾN CLS TỪ VĂN BẢN TỰ DO / HIS / ĐA DÒNG
+  // ============================================================================
+  const UNIT_TOKEN_PATTERN = '(?:k\\/ul|k\\/µl|g\\/l|g\\/dl|mg\\/dl|mg\\/l|ng\\/ml|pg\\/ml|u\\/l|ui\\/l|iu\\/l|µmol\\/l|umol\\/l|mmol\\/l|meq\\/l|mmhg|l\\/l|t\\/l|\\/mm3|\\/ul|\\/µl|tb\\/mm3|10\\^?[39]\\/(?:l|ul)|%|k(?![+:=\\s]*[0-9])\\b|s\\b)';
+  const ARROW_SPLIT_RE = /\s*(?:=>|->|>>|>|→)\s*/;
+  const PAREN_NOTE_PATTERN = '(?:\\s*\\([^)]{1,20}\\))?';
+
+  function parseSingleSeriesFromSnippet(snippet, key, matchedAlias = '') {
+    if (!snippet) return { items: [], consumedLength: 0 };
+    const results = [];
+    // Lấy chuỗi số nối bởi mũi tên (>, ->, =>, →) ở đầu đoạn snippet; cho phép chú thích ngoặc ngắn VD "38% (06h) -> 46% (16h)"
+    const singleSeg = `[0-9]+(?:[.,][0-9]+)*(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}`;
+    const chainRe = new RegExp(
+      `^(${singleSeg})(?:\\s*(?:=>|->|>>|>|→)\\s*${singleSeg})*`,
+      'i'
+    );
+    const match = snippet.match(chainRe);
+    if (!match) return { items: [], consumedLength: 0 };
+
+    const chainStr = match[0];
+    // Kiểm tra đơn vị cuối chuỗi (bỏ chú thích ngoặc ở cuối) áp dụng chung nếu các mốc trước không ghi đơn vị
+    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,20}\)\s*$/, '');
+    const tailUnitMatch = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const sharedUnit = tailUnitMatch ? tailUnitMatch[1] : '';
+
+    const segments = chainStr.split(ARROW_SPLIT_RE);
+    for (const seg of segments) {
+      const cleanSeg = seg.trim().replace(/\s*\([^)]{1,20}\)\s*$/, '').trim();
+      const m = cleanSeg.match(new RegExp(`^([0-9]+(?:[.,][0-9]+)*)(?:\\s*(${UNIT_TOKEN_PATTERN}))?`, 'i'));
+      if (!m) continue;
+      const rawVal = parseRawNumber(m[1], key);
+      const unitForVal = m[2] || sharedUnit;
+      const norm = normalizeLabValue(key, rawVal, unitForVal, matchedAlias);
+      if (norm) results.push(norm);
+    }
+    return { items: results, consumedLength: chainStr.length };
+  }
+
+  function parseCompositeSeriesFromSnippet(snippet, keys, matchedAlias = '') {
+    if (!snippet || !keys || keys.length < 2) return null;
+    const count = keys.length;
+    const tupleRegexPart = Array(count).fill('[0-9]+(?:[.,][0-9]+)*').join('\\s*\\/\\s*');
+    const singleTupleSeg = `(?:${tupleRegexPart})(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}`;
+    const chainRe = new RegExp(
+      `^(${singleTupleSeg})(?:\\s*(?:=>|->|>>|>|→)\\s*${singleTupleSeg})*`,
+      'i'
+    );
+    const match = snippet.match(chainRe);
+    if (!match) return null;
+
+    const chainStr = match[0];
+    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,20}\)\s*$/, '');
+    const tailUnitMatch = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const sharedUnit = tailUnitMatch ? tailUnitMatch[1] : '';
+    const segments = chainStr.split(ARROW_SPLIT_RE);
+
+    const out = {};
+    keys.forEach(k => { out[k] = []; });
+
+    for (const seg of segments) {
+      const cleanSeg = seg.trim().replace(/\s*\([^)]{1,20}\)\s*$/, '').trim();
+      const m = cleanSeg.match(new RegExp(`^(${tupleRegexPart})(?:\\s*(${UNIT_TOKEN_PATTERN}))?`, 'i'));
+      if (!m) continue;
+      const parts = m[1].split(/\s*\/\s*/);
+      const unitForVal = m[2] || sharedUnit;
+      parts.forEach((pStr, idx) => {
+        const k = keys[idx];
+        const rawVal = parseRawNumber(pStr, k);
+        const norm = normalizeLabValue(k, rawVal, unitForVal, matchedAlias);
+        if (norm) out[k].push(norm);
+      });
+    }
+
+    const hasAny = keys.some(k => out[k].length > 0);
+    return hasAny ? { data: out, consumedLength: chainStr.length } : null;
+  }
+
+  function extractClsSeries(clsText, options = {}) {
+    const plain = stripHtmlPreserveNumbers(clsText || '').normalize('NFC');
+    const series = {};
+    const meta = {}; // key -> { vals: [], rawVals: [], isMgDl: false }
+
+    const pushNorm = (key, normObj) => {
+      if (!normObj) return;
+      if (!meta[key]) meta[key] = { vals: [], rawVals: [], isMgDl: false };
+      meta[key].vals.push(normObj.val);
+      meta[key].rawVals.push(normObj.rawVal);
+      if (normObj.isMgDl) meta[key].isMgDl = true;
+    };
+
+    if (plain.trim()) {
+      const lines = plain.split('\n');
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || /^[-–—]{3,}$/.test(line)) continue;
+
+        // Bỏ qua dòng chỉ định / hình ảnh học thuần không có số liệu máu (nhưng vẫn cho qua nếu có BC/TC/Hct dính kèm như sample patient!)
+        const foldedLine = foldVietnamese(line);
+
+        // Dùng scanner toàn dòng để bắt CẢ dạng "Label: val" lẫn dạng nhiều chỉ số trên 1 dòng ("CTM: BC 14.5k, Tiểu cầu 65k, Hct 44%, AST/ALT 85/92")
+        combinedInlineRegex.lastIndex = 0;
+        let m;
+        let lastConsumedEnd = -1;
+
+        while ((m = combinedInlineRegex.exec(foldedLine)) !== null) {
+          const fullMatchStart = m.index;
+          const aliasText = m[1];
+          const aliasStart = foldedLine.indexOf(aliasText, fullMatchStart);
+          const aliasEnd = aliasStart + aliasText.length;
+
+          // Không quét đè lên vùng giá trị vừa tiêu thụ
+          if (aliasStart < lastConsumedEnd) continue;
+
+          // Kiểm tra ký tự trước alias (không phải chữ/số) và sau alias
+          const afterAliasOrig = line.slice(aliasEnd);
+          // Cho phép chú thích ngoặc ngắn ngay sau tên chỉ số: VD "Số lượng tiểu cầu (PLT): 65" hoặc "HCT (08h): 44%"
+          const afterCleanedMatch = afterAliasOrig.match(/^(?:\s*\([^)]{1,24}\))?(?:\s*\[[^\]]{1,18}\])?\s*(?:[:=]\s*|\s+)/);
+          if (!afterCleanedMatch) continue;
+
+          const hasExplicitSep = /[:=]/.test(afterCleanedMatch[0]);
+          const snippetStart = aliasEnd + afterCleanedMatch[0].length;
+          const snippet = line.slice(snippetStart);
+          if (!snippet || !/^[0-9]/.test(snippet)) continue;
+
+          // 1. Thử khớp Composite trước (VD: AST/ALT 85/92, Na/K/Cl 135/3.5/100, Ure/Cre 8.5/145)
+          const compEntry = sortedAllAliases.find(e => e.isComposite && e.alias === aliasText.toLowerCase());
+          if (compEntry) {
+            const compParsed = parseCompositeSeriesFromSnippet(snippet, compEntry.composite.keys, aliasText);
+            if (compParsed) {
+              let maxLen = 0;
+              for (const [ck, arr] of Object.entries(compParsed.data)) {
+                arr.forEach(item => pushNorm(ck, item));
+                if (arr.length > maxLen) maxLen = arr.length;
+              }
+              if (maxLen > 0) {
+                lastConsumedEnd = snippetStart + Math.max(1, compParsed.consumedLength);
+                continue;
+              }
+            }
+          }
+
+          // 2. Khớp đơn lẻ
+          const key = aliasToKeyMap[aliasText.toLowerCase()];
+          if (!key) continue;
+          const def = CLS_DICTIONARY[key];
+
+          // Chống nhận nhầm với từ ngắn 1-2 chữ (VD "ca 1" = ca bệnh 1, "k 2" không có dấu : hoặc thập phân/đơn vị)
+          if (def?.strictShort && aliasText.length <= 2 && !/[+-]/.test(aliasText) && !hasExplicitSep) {
+            // Yêu cầu có số thập phân (VD "K 3.5", "Ca 2.15") hoặc đơn vị rõ ràng (VD "PT 75%")
+            if (!/^[0-9]+[.,][0-9]+|^[0-9]+\s*(?:%|mmol|mg\/dl|meq|s\b)/i.test(snippet)) {
+              continue;
+            }
+          }
+
+          // Chống nhận nhầm "NaCl 0.9%" (nếu alias là "na" nhưng ngay sau là "cl")
+          if (key === 'na' && /^cl/i.test(line.slice(aliasEnd))) continue;
+
+          const parsedRes = parseSingleSeriesFromSnippet(snippet, key, aliasText);
+          if (parsedRes.items.length > 0) {
+            parsedRes.items.forEach(item => pushNorm(key, item));
+            lastConsumedEnd = snippetStart + Math.max(1, parsedRes.consumedLength);
+          }
+        }
+      }
+    }
+
+    // Tích hợp dengue_trends nếu truyền vào (và CLS text có ít mốc hơn)
+    if (Array.isArray(options.dengueTrends) && options.dengueTrends.length > 0) {
+      const dtHct = options.dengueTrends.map(t => parseFloat(t?.hct)).filter(v => Number.isFinite(v) && v >= 10 && v <= 80);
+      const dtTc = options.dengueTrends.map(t => parseFloat(t?.tc)).filter(v => Number.isFinite(v) && v >= 1 && v <= 2000);
+      if (dtHct.length > (meta.hct?.vals?.length || 0)) {
+        meta.hct = { vals: dtHct, rawVals: dtHct, isMgDl: false };
+      }
+      if (dtTc.length > (meta.plt?.vals?.length || 0)) {
+        meta.plt = { vals: dtTc, rawVals: dtTc, isMgDl: false };
+      }
+    }
+
+    // Tự động tính P/F nếu có cả PaO2 và FiO2 mà chưa ghi P/F tường minh
+    if (!meta.pf && meta.pao2?.vals?.length && meta.fio2?.vals?.length) {
+      const pao2 = meta.pao2.vals[meta.pao2.vals.length - 1];
+      const fio2 = meta.fio2.vals[meta.fio2.vals.length - 1];
+      if (fio2 >= 21) {
+        const pfVal = Math.round(pao2 / (fio2 / 100));
+        meta.pf = { vals: [pfVal], rawVals: [pfVal], isMgDl: false, derived: true };
+      }
+    }
+
+    // Xây dựng đối tượng series tương thích ngược 100% với patient_service.js & clinical_hub.js
+    const recognized = [];
+    for (const [key, data] of Object.entries(meta)) {
+      if (!data.vals || data.vals.length === 0) continue;
+      const def = CLS_DICTIONARY[key];
+
+      if (key === 'bili_tp') {
+        // Giữ tương thích ngược `series.bili = { vals, isMgDl }` (đã chuẩn hóa µmol/L nên isMgDl = false)
+        series.bili = { vals: [...data.vals], rawVals: [...data.rawVals], isMgDl: false, sourceWasMgDl: data.isMgDl };
+        series.bili_tp = [...data.vals];
+      } else if (key === 'cre') {
+        series.cre = { vals: [...data.vals], rawVals: [...data.rawVals], isMgDl: false, sourceWasMgDl: data.isMgDl };
+      } else {
+        series[key] = [...data.vals];
+      }
+
+      if (def) {
+        recognized.push({
+          key,
+          code: def.code,
+          viName: def.viName,
+          group: def.group,
+          unit: def.unit,
+          values: [...data.vals],
+          latest: data.vals[data.vals.length - 1],
+          derived: !!data.derived
+        });
+      }
+    }
+
+    series._recognized = recognized;
+    return series;
+  }
+
+  // ============================================================================
+  // 6. TRÍCH XUẤT SINH HIỆU & LÂM SÀNG TỪ HỒ SƠ NGƯỜI BỆNH
+  // ============================================================================
+  function parseAgeNumber(ageStr) {
+    if (!ageStr) return null;
+    const paren = String(ageStr).match(/\((\d{1,3})\s*(?:t|tuổi|tuoi)?\)/i);
+    if (paren) {
+      const a = parseInt(paren[1], 10);
+      if (a >= 0 && a <= 125) return a;
+    }
+    const year = String(ageStr).match(/\b(19\d{2}|20\d{2})\b/);
+    if (year) {
+      const a = new Date().getFullYear() - parseInt(year[1], 10);
+      if (a >= 0 && a <= 125) return a;
+    }
+    const num = String(ageStr).match(/\b(\d{1,3})\b/);
+    if (num) {
+      const a = parseInt(num[1], 10);
+      if (a >= 0 && a <= 125) return a;
+    }
+    return null;
+  }
+
+  function extractVitals(patient) {
+    const ls = stripHtmlPreserveNumbers(patient?.kham_lam_sang || '');
+    const s = stripHtmlPreserveNumbers(patient?.trieu_chung || '');
+    const cls = stripHtmlPreserveNumbers(patient?.cls_hien_co || '');
+    const orders = stripHtmlPreserveNumbers(patient?.y_lenh || '');
+    const combined = `${ls}\n${s}`;
+    const combinedAll = `${combined}\n${cls}`;
+    const vitals = {};
+
+    // Huyết áp (HA: 110/70, Huyết áp 95/60, BP: 90/60)
+    const bpMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:ha|huyết\s*áp|huyet\s*ap|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i);
+    if (bpMatch) {
+      const sbp = parseInt(bpMatch[1], 10);
+      const dbp = parseInt(bpMatch[2], 10);
+      if (sbp >= 50 && sbp <= 260 && dbp >= 20 && dbp < sbp) {
+        vitals.sbp = sbp;
+        vitals.dbp = dbp;
+        vitals.map = Math.round((sbp + 2 * dbp) / 3);
+        vitals.pp = sbp - dbp;
+      }
+    }
+
+    // Mạch / Nhịp tim (M: 96 l/p, Mạch 108, HR: 112)
+    const hrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|nhip\s*tim|hr|m)\s*[:=]\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|hr)\s+(\d{2,3})\s*(?:l\/p|lần|ck\/p|bpm)/i);
+    if (hrMatch) {
+      const hr = parseInt(hrMatch[1] || hrMatch[2], 10);
+      if (hr >= 30 && hr <= 240) vitals.hr = hr;
+    }
+
+    // Nhịp thở (NT: 24, Nhịp thở 26 l/p, RR: 22, TS thở 24)
+    const rrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:nt|nhịp\s*thở|nhip\s*tho|ts\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b/i);
+    if (rrMatch) {
+      const rr = parseInt(rrMatch[1], 10);
+      if (rr >= 6 && rr <= 60) vitals.rr = rr;
+    }
+
+    // Nhiệt độ (T°: 38.8°C, T: 39.2, Nhiệt độ 38.5, Temp 39, sốt 39.5°C)
+    const tempMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:t\s*[°º]|nhiệt\s*độ|nhiet\s*do|temp|t\s*[:=])\s*[:=]?\s*(3[4-9]|4[0-2])(?:[.,](\d))?\s*[°º]?c?|(?:sốt(?:\s*cao)?)\s*(3[7-9]|4[0-2])(?:[.,](\d))?\s*[°º]c/i);
+    if (tempMatch) {
+      const intPart = tempMatch[1] || tempMatch[3];
+      const decPart = tempMatch[2] || tempMatch[4] || '0';
+      const tVal = parseFloat(`${intPart}.${decPart}`);
+      if (tVal >= 34.0 && tVal <= 42.5) vitals.temp = tVal;
+    }
+
+    // SpO2
+    const spo2Match = combinedAll.match(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/i);
+    if (spo2Match) {
+      const spo2 = parseInt(spo2Match[1], 10);
+      if (spo2 >= 50 && spo2 <= 100) vitals.spo2 = spo2;
+    }
+
+    // Hỗ trợ Oxy (thở oxy, oxy kính, cannula, mask, HFNC, NKQ, thở máy)
+    if (/(?:thở\s*oxy|oxy\s*kính|oxy\s*canula|cannula|oxy\s*mask|mask\s*túi|hfnc|thở\s*máy|đặt\s*nkq|nội\s*khí\s*quản)/i.test(`${combined}\n${orders}`) &&
+        !/khí\s*trời/i.test(ls)) {
+      vitals.onOxygen = true;
+    }
+
+    // Glasgow (GCS: 13)
+    const gcsMatch = combined.match(/\b(?:gcs|glasgow)\s*[:=]?\s*(\d{1,2})\b/i);
+    if (gcsMatch) {
+      const gcs = parseInt(gcsMatch[1], 10);
+      if (gcs >= 3 && gcs <= 15) vitals.gcs = gcs;
+    }
+
+    // Rối loạn tri giác
+    if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|hôn\s*mê|lú\s*lẫn|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.alteredMental = true;
+    } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.alteredMental = false;
+    }
+
+    // Cân nặng & Chiều cao (CN: 60kg, nặng 58 kg, CC: 165cm)
+    const weightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:cn|cân\s*nặng|can\s*nang|nặng)\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*(?:kg)?/i);
+    if (weightMatch) {
+      const w = parseFloat(weightMatch[1].replace(',', '.'));
+      if (w >= 10 && w <= 250) vitals.weight = w;
+    }
+    const heightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:cc|chiều\s*cao|chieu\s*cao|cao)\s*[:=]?\s*(\d{3})\s*(?:cm)?/i);
+    if (heightMatch) {
+      const h = parseInt(heightMatch[1], 10);
+      if (h >= 100 && h <= 220) vitals.height = h;
+    }
+
+    // Vận mạch trong y lệnh
+    if (/\b(noradrenalin|norepinephrine|dopamin|dobutamin|adrenalin|epinephrine|vasopressin)\b/i.test(orders)) {
+      vitals.hasVasopressor = true;
+    }
+
+    return vitals;
+  }
+
+  // ============================================================================
+  // 7. TỰ ĐỘNG TÍNH TOÁN CHỈ SỐ & THANG ĐIỂM LÂM SÀNG
+  // ============================================================================
+  function computeSofaBreakdown(series, vitals) {
+    let total = 0;
+    let measured = 0;
+    const details = [];
+    const organs = {
+      resp: { score: 0, measured: false, source: '' },
+      coag: { score: 0, measured: false, source: '' },
+      liver: { score: 0, measured: false, source: '' },
+      cv: { score: 0, measured: false, source: '' },
+      cns: { score: 0, measured: false, source: '' },
+      renal: { score: 0, measured: false, source: '' }
+    };
+
+    // 1. Hô hấp (PaO2/FiO2 hoặc SpO2 ước lượng)
+    if (series.pf?.length) {
+      const pf = series.pf[series.pf.length - 1];
+      const pts = pf < 100 ? 4 : pf < 200 ? 3 : pf < 300 ? 2 : pf < 400 ? 1 : 0;
+      organs.resp = { score: pts, measured: true, source: `P/F ${pf} mmHg` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`HH:${pts}`);
+    } else if (vitals.spo2 !== undefined && vitals.spo2 < 94) {
+      const pts = vitals.spo2 < 90 ? 2 : 1;
+      organs.resp = { score: pts, measured: true, source: `SpO2 ${vitals.spo2}%` };
+      measured++;
+      total += pts;
+      details.push(`HH:${pts}`);
+    }
+
+    // 2. Đông máu (Tiểu cầu PLT)
+    if (series.plt?.length) {
+      const plt = series.plt[series.plt.length - 1];
+      const pts = plt < 20 ? 4 : plt < 50 ? 3 : plt < 100 ? 2 : plt < 150 ? 1 : 0;
+      organs.coag = { score: pts, measured: true, source: `PLT ${plt} K/uL` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`TC:${pts}`);
+    }
+
+    // 3. Gan (Bilirubin toàn phần µmol/L)
+    if (series.bili?.vals?.length) {
+      const b = series.bili.vals[series.bili.vals.length - 1];
+      const pts = b >= 204 ? 4 : b >= 102 ? 3 : b >= 33 ? 2 : b >= 20 ? 1 : 0;
+      organs.liver = { score: pts, measured: true, source: `Bili TP ${b} µmol/L` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`Gan:${pts}`);
+    }
+
+    // 4. Tim mạch (MAP / Vận mạch)
+    if (vitals.hasVasopressor) {
+      organs.cv = { score: 3, measured: true, source: 'Đang dùng vận mạch' };
+      measured++;
+      total += 3;
+      details.push('TM:3');
+    } else if (vitals.map !== undefined) {
+      const pts = vitals.map < 70 ? 1 : 0;
+      organs.cv = { score: pts, measured: true, source: `MAP ${vitals.map} mmHg` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`TM:${pts}`);
+    }
+
+    // 5. Thần kinh (GCS)
+    if (vitals.gcs !== undefined) {
+      const g = vitals.gcs;
+      const pts = g < 6 ? 4 : g <= 9 ? 3 : g <= 12 ? 2 : g <= 14 ? 1 : 0;
+      organs.cns = { score: pts, measured: true, source: `GCS ${g}` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`TK:${pts}`);
+    }
+
+    // 6. Thận (Creatinin µmol/L)
+    if (series.cre?.vals?.length) {
+      const c = series.cre.vals[series.cre.vals.length - 1];
+      const pts = c >= 440 ? 4 : c >= 300 ? 3 : c >= 171 ? 2 : c >= 110 ? 1 : 0;
+      organs.renal = { score: pts, measured: true, source: `Cre ${c} µmol/L` };
+      measured++;
+      total += pts;
+      if (pts > 0) details.push(`Thận:${pts}`);
+    }
+
+    return { total, measured, details, organs };
+  }
+
+  function computeNews2FromVitals(vitals) {
+    let measured = 0;
+    let total = 0;
+    let hasSingle3 = false;
+    const selections = { rr: 'rr0', spo2Scale: 1, spo2: 's0', o2: 'o0', sbp: 'bp0', hr: 'hr0', avpu: 'a0', temp: 't0' };
+    const sources = [];
+
+    const addPts = (pts) => {
+      total += pts;
+      if (pts >= 3) hasSingle3 = true;
+    };
+
+    if (vitals.rr !== undefined) {
+      measured++;
+      sources.push(`NT ${vitals.rr}`);
+      if (vitals.rr <= 8) { selections.rr = 'rr3l'; addPts(3); }
+      else if (vitals.rr <= 11) { selections.rr = 'rr1'; addPts(1); }
+      else if (vitals.rr <= 20) { selections.rr = 'rr0'; }
+      else if (vitals.rr <= 24) { selections.rr = 'rr2'; addPts(2); }
+      else { selections.rr = 'rr3h'; addPts(3); }
+    }
+
+    if (vitals.spo2 !== undefined) {
+      measured++;
+      sources.push(`SpO2 ${vitals.spo2}%`);
+      if (vitals.spo2 <= 91) { selections.spo2 = 's3'; addPts(3); }
+      else if (vitals.spo2 <= 93) { selections.spo2 = 's2'; addPts(2); }
+      else if (vitals.spo2 <= 95) { selections.spo2 = 's1'; addPts(1); }
+      else { selections.spo2 = 's0'; }
+    }
+
+    if (vitals.onOxygen) {
+      measured++;
+      sources.push('Thở O2');
+      selections.o2 = 'o2';
+      addPts(2);
+    }
+
+    if (vitals.sbp !== undefined) {
+      measured++;
+      sources.push(`HATT ${vitals.sbp}`);
+      if (vitals.sbp <= 90) { selections.sbp = 'bp3l'; addPts(3); }
+      else if (vitals.sbp <= 100) { selections.sbp = 'bp2'; addPts(2); }
+      else if (vitals.sbp <= 110) { selections.sbp = 'bp1'; addPts(1); }
+      else if (vitals.sbp <= 219) { selections.sbp = 'bp0'; }
+      else { selections.sbp = 'bp3h'; addPts(3); }
+    }
+
+    if (vitals.hr !== undefined) {
+      measured++;
+      sources.push(`Mạch ${vitals.hr}`);
+      if (vitals.hr <= 40) { selections.hr = 'hr3l'; addPts(3); }
+      else if (vitals.hr <= 50) { selections.hr = 'hr1l'; addPts(1); }
+      else if (vitals.hr <= 90) { selections.hr = 'hr0'; }
+      else if (vitals.hr <= 110) { selections.hr = 'hr1h'; addPts(1); }
+      else if (vitals.hr <= 130) { selections.hr = 'hr2'; addPts(2); }
+      else { selections.hr = 'hr3h'; addPts(3); }
+    }
+
+    if (vitals.alteredMental !== undefined) {
+      measured++;
+      if (vitals.alteredMental) {
+        sources.push('RL tri giác');
+        selections.avpu = 'a3';
+        addPts(3);
+      } else {
+        selections.avpu = 'a0';
+      }
+    }
+
+    if (vitals.temp !== undefined) {
+      measured++;
+      sources.push(`T° ${vitals.temp}°C`);
+      if (vitals.temp <= 35.0) { selections.temp = 't3'; addPts(3); }
+      else if (vitals.temp <= 36.0) { selections.temp = 't1l'; addPts(1); }
+      else if (vitals.temp <= 38.0) { selections.temp = 't0'; }
+      else if (vitals.temp <= 39.0) { selections.temp = 't1h'; addPts(1); }
+      else { selections.temp = 't2'; addPts(2); }
+    }
+
+    return { total, measured, hasSingle3, selections, sources };
+  }
+
+  function computeMetrics(patient) {
+    if (!patient) return [];
+    const series = extractClsSeries(patient.cls_hien_co || '', {
+      dengueTrends: Array.isArray(patient.dengue_trends) ? patient.dengue_trends : []
+    });
+    const vitals = extractVitals(patient);
+    const age = parseAgeNumber(patient.nam_sinh_tuoi || '');
+    const diagFolded = foldVietnamese(patient.chan_doan || '');
+    const metrics = [];
+
+    // 1. ΔHct (Cô đặc máu Dengue)
+    if (series.hct && series.hct.length >= 2) {
+      const first = series.hct[0];
+      const prev = series.hct[series.hct.length - 2];
+      const latest = series.hct[series.hct.length - 1];
+      const minVal = Math.min(...series.hct);
+      if (minVal > 0) {
+        const deltaPct = ((latest - minVal) / minVal) * 100;
+        const deltaPrev = latest - prev;
+        const sign = deltaPct >= 0 ? '+' : '';
+        const prevSign = deltaPrev >= 0 ? '+' : '';
+        const level = deltaPct >= 20 ? 'danger' : (deltaPct >= 10 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'delta_hct',
+          toolId: 'tool_hct_concentrate',
+          short: `ΔHct ${sign}${deltaPct.toFixed(1)}%`,
+          note: `ΔHct ${sign}${deltaPct.toFixed(1)}% (${minVal}→${latest}%)`,
+          level,
+          tooltip: `Cô đặc máu từ đáy ${minVal}% → ${latest}% (mốc đầu ${first}%, so với lần trước ${prevSign}${deltaPrev.toFixed(1)}%)`
+        });
+      }
+    }
+
+    // 2. ΔPLT (Xu hướng Tiểu cầu — giảm/hồi phục)
+    if (series.plt && series.plt.length >= 2) {
+      const first = series.plt[0];
+      const prev = series.plt[series.plt.length - 2];
+      const latest = series.plt[series.plt.length - 1];
+      const maxVal = Math.max(...series.plt);
+      const minVal = Math.min(...series.plt);
+      // So với đỉnh nếu đang giảm, so với đáy nếu đang hồi phục tăng
+      const isDropping = latest <= prev;
+      const refVal = isDropping ? (maxVal > 0 ? maxVal : first) : (minVal > 0 ? minVal : prev);
+      if (refVal > 0) {
+        const deltaPct = ((latest - refVal) / refVal) * 100;
+        const deltaAbs = Math.round((latest - prev) * 10) / 10;
+        const sign = deltaPct >= 0 ? '+' : '';
+        const absSign = deltaAbs >= 0 ? '+' : '';
+        let level = 'ok';
+        if (latest < 50 || deltaPct <= -50) level = 'danger';
+        else if (latest < 100 || deltaPct <= -25) level = 'warn';
+        else if (deltaPct > 0 && latest > prev) level = 'ok';
+
+        metrics.push({
+          key: 'delta_plt',
+          toolId: 'tool_delta_plt',
+          short: `ΔPLT ${sign}${deltaPct.toFixed(0)}%`,
+          note: `ΔPLT ${sign}${deltaPct.toFixed(1)}% (${refVal}→${latest} K/uL)`,
+          level,
+          tooltip: `Tiểu cầu ${isDropping ? `từ đỉnh ${refVal}` : `từ đáy ${refVal}`} → ${latest} K/uL (${sign}${deltaPct.toFixed(1)}%, so với lần trước ${absSign}${deltaAbs} K/uL)`
+        });
+      }
+    }
+
+    // 3. qSOFA (0-3)
+    const hasQsofaInput = vitals.sbp !== undefined || vitals.rr !== undefined || vitals.alteredMental !== undefined;
+    if (hasQsofaInput) {
+      let qScore = 0;
+      const qParts = [];
+      if (vitals.rr !== undefined && vitals.rr >= 22) { qScore++; qParts.push(`NT ${vitals.rr}`); }
+      if (vitals.sbp !== undefined && vitals.sbp <= 100) { qScore++; qParts.push(`HATT ${vitals.sbp}`); }
+      if (vitals.alteredMental === true) { qScore++; qParts.push(vitals.gcs ? `GCS ${vitals.gcs}` : 'RL tri giác'); }
+      const level = qScore >= 2 ? 'danger' : (qScore === 1 ? 'warn' : 'ok');
+      metrics.push({
+        key: 'qsofa',
+        toolId: 'tool_qsofa',
+        short: `qSOFA ${qScore}/3`,
+        note: `qSOFA ${qScore}/3${qParts.length ? ` (${qParts.join(', ')})` : ''}`,
+        level,
+        tooltip: qParts.length ? `qSOFA ${qScore}/3: ${qParts.join(', ')}` : 'qSOFA 0/3 (chưa có tiêu chí nguy cơ)'
+      });
+    }
+
+    // 4. SOFA (6 cơ quan)
+    const sofa = computeSofaBreakdown(series, vitals);
+    if (sofa.measured > 0) {
+      const level = sofa.total >= 2 ? 'danger' : (sofa.total === 1 ? 'warn' : 'ok');
+      const detStr = sofa.details.length ? ` (${sofa.details.join(', ')})` : '';
+      metrics.push({
+        key: 'sofa',
+        toolId: 'tool_sofa',
+        short: `SOFA ${sofa.total}đ`,
+        note: `SOFA ${sofa.total}đ${detStr}`,
+        level,
+        tooltip: `SOFA ước tính ${sofa.total}đ từ ${sofa.measured} cơ quan${detStr} — Nhấn để mở bảng chấm đủ 6 cơ quan`
+      });
+    }
+
+    // 5. SIRS (0-4: T°, Mạch, Nhịp thở/PaCO2, WBC)
+    const latestWbc = series.wbc?.length ? series.wbc[series.wbc.length - 1] : undefined;
+    const latestPaco2 = series.paco2?.length ? series.paco2[series.paco2.length - 1] : undefined;
+    const sirsMeasured = [
+      vitals.temp !== undefined,
+      vitals.hr !== undefined,
+      vitals.rr !== undefined || latestPaco2 !== undefined,
+      latestWbc !== undefined
+    ].filter(Boolean).length;
+
+    if (sirsMeasured >= 2 || (latestWbc !== undefined && (latestWbc > 12 || latestWbc < 4))) {
+      let sirsScore = 0;
+      const sirsParts = [];
+      if (vitals.temp !== undefined && (vitals.temp > 38 || vitals.temp < 36)) {
+        sirsScore++; sirsParts.push(`T° ${vitals.temp}°C`);
+      }
+      if (vitals.hr !== undefined && vitals.hr > 90) {
+        sirsScore++; sirsParts.push(`Mạch ${vitals.hr}`);
+      }
+      if ((vitals.rr !== undefined && vitals.rr > 20) || (latestPaco2 !== undefined && latestPaco2 < 32)) {
+        sirsScore++; sirsParts.push(vitals.rr > 20 ? `NT ${vitals.rr}` : `PaCO2 ${latestPaco2}`);
+      }
+      if (latestWbc !== undefined && (latestWbc > 12 || latestWbc < 4)) {
+        sirsScore++; sirsParts.push(`WBC ${latestWbc}`);
+      }
+      if (sirsScore >= 2) {
+        const level = sirsScore >= 3 ? 'danger' : 'warn';
+        metrics.push({
+          key: 'sirs',
+          toolId: 'tool_sirs',
+          short: `SIRS ${sirsScore}/4`,
+          note: `SIRS ${sirsScore}/4 (${sirsParts.join(', ')})`,
+          level,
+          tooltip: `Đáp ứng viêm hệ thống SIRS ${sirsScore}/4: ${sirsParts.join(', ')}`
+        });
+      }
+    }
+
+    // 6. ΔWBC (Xu hướng bạch cầu khi có ≥ 2 mốc)
+    if (series.wbc && series.wbc.length >= 2) {
+      const prev = series.wbc[series.wbc.length - 2];
+      const latest = series.wbc[series.wbc.length - 1];
+      if (prev > 0) {
+        const pct = ((latest - prev) / prev) * 100;
+        if (Math.abs(pct) >= 20 || latest >= 15 || latest < 3.5) {
+          const sign = pct >= 0 ? '+' : '';
+          const level = (latest >= 15 || latest < 3 || (pct >= 30 && latest > 11))
+            ? 'danger'
+            : ((pct < -15 && latest <= 11 && latest >= 4) ? 'ok' : 'warn');
+          metrics.push({
+            key: 'delta_wbc',
+            toolId: 'tool_sirs',
+            short: `ΔWBC ${sign}${pct.toFixed(0)}%`,
+            note: `ΔWBC ${sign}${pct.toFixed(0)}% (${prev}→${latest} G/L)`,
+            level,
+            tooltip: `Bạch cầu thay đổi từ ${prev} → ${latest} G/L (${sign}${pct.toFixed(1)}%)`
+          });
+        }
+      }
+    }
+
+    // 7. CURB-65 (khi chẩn đoán viêm phổi hoặc có Ure > 7 / điểm ≥ 2)
+    const isPneumonia = /viem phoi|\bvp\b|vpcd|\bcap\b/.test(diagFolded);
+    const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
+    if (isPneumonia || latestUre !== undefined) {
+      let cScore = 0;
+      const cParts = [];
+      if (vitals.alteredMental === true) { cScore++; cParts.push('Lú lẫn'); }
+      if (latestUre !== undefined && latestUre > 7) { cScore++; cParts.push(`Ure ${latestUre}`); }
+      if (vitals.rr !== undefined && vitals.rr >= 30) { cScore++; cParts.push(`NT ${vitals.rr}`); }
+      if ((vitals.sbp !== undefined && vitals.sbp < 90) || (vitals.dbp !== undefined && vitals.dbp <= 60)) {
+        cScore++; cParts.push(`HA ${vitals.sbp || '?'}/${vitals.dbp || '?'}`);
+      }
+      if (age !== null && age >= 65) { cScore++; cParts.push(`${age}t`); }
+
+      if (isPneumonia || cScore >= 2) {
+        const level = cScore >= 3 ? 'danger' : (cScore === 2 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'curb65',
+          toolId: 'tool_curb65',
+          short: `CURB-65 ${cScore}/5`,
+          note: `CURB-65 ${cScore}/5${cParts.length ? ` (${cParts.join(', ')})` : ''}`,
+          level,
+          tooltip: `Thang điểm viêm phổi CURB-65: ${cScore}/5${cParts.length ? ` (${cParts.join(', ')})` : ''}`
+        });
+      }
+    }
+
+    // 8. NEWS2 (cảnh báo sớm khi đủ ≥ 3 sinh hiệu và điểm ≥ 5 hoặc có thông số = 3đ)
+    const news2 = computeNews2FromVitals(vitals);
+    if (news2.measured >= 3 && (news2.total >= 5 || news2.hasSingle3)) {
+      const level = news2.total >= 7 ? 'danger' : 'warn';
+      metrics.push({
+        key: 'news2',
+        toolId: 'tool_news2',
+        short: `NEWS2 ${news2.total}đ`,
+        note: `NEWS2 ${news2.total}đ${news2.hasSingle3 && news2.total < 5 ? ' (có mục 3đ)' : ''}`,
+        level,
+        tooltip: `Cảnh báo sớm NEWS2 = ${news2.total}đ (${news2.sources.join(', ')})`
+      });
+    }
+
+    // 9. MAP & Hiệu áp (HA kẹp)
+    if (vitals.map !== undefined && (vitals.map < 70 || vitals.pp <= 25)) {
+      if (vitals.pp <= 25) {
+        metrics.push({
+          key: 'pp',
+          toolId: 'tool_map_pf',
+          short: `Hiệu áp ${vitals.pp}`,
+          note: `Hiệu áp ${vitals.pp} mmHg (MAP ${vitals.map})`,
+          level: vitals.pp <= 20 ? 'danger' : 'warn',
+          tooltip: `Huyết áp ${vitals.sbp}/${vitals.dbp} mmHg — ${vitals.pp <= 20 ? 'KẸP HUYẾT ÁP!' : 'Hiệu áp hẹp'}`
+        });
+      } else {
+        metrics.push({
+          key: 'map',
+          toolId: 'tool_map_pf',
+          short: `MAP ${vitals.map}`,
+          note: `MAP ${vitals.map} mmHg`,
+          level: vitals.map < 65 ? 'danger' : 'warn',
+          tooltip: `Huyết áp trung bình từ ${vitals.sbp}/${vitals.dbp} mmHg`
+        });
+      }
+    }
+
+    // 10. P/F Ratio (ARDS)
+    if (series.pf?.length) {
+      const pf = series.pf[series.pf.length - 1];
+      if (pf <= 300) {
+        const level = pf <= 100 ? 'danger' : (pf <= 200 ? 'danger' : 'warn');
+        const stage = pf <= 100 ? 'ARDS nặng' : (pf <= 200 ? 'ARDS TB' : 'ARDS nhẹ');
+        metrics.push({
+          key: 'pf',
+          toolId: 'tool_map_pf',
+          short: `P/F ${pf}`,
+          note: `P/F ${pf} (${stage})`,
+          level,
+          tooltip: `Chỉ số PaO2/FiO2 = ${pf} mmHg (${stage})`
+        });
+      }
+    }
+
+    // 11. eGFR ước tính nhanh (CKD-EPI 2021)
+    if (series.cre?.vals?.length && age !== null && age >= 18) {
+      const creUmol = series.cre.vals[series.cre.vals.length - 1];
+      const creMg = creUmol / 88.4;
+      if (creMg > 0.2) {
+        const k = 0.8;
+        const minR = Math.min(creMg / k, 1);
+        const maxR = Math.max(creMg / k, 1);
+        const egfr = Math.round(142 * Math.pow(minR, -0.27) * Math.pow(maxR, -1.2) * Math.pow(0.9938, age));
+        if (egfr < 90) {
+          const level = egfr < 30 ? 'danger' : (egfr < 60 ? 'warn' : 'ok');
+          metrics.push({
+            key: 'egfr',
+            toolId: 'tool_egfr',
+            short: `eGFR ~${egfr}`,
+            note: `eGFR ~${egfr} ml/ph`,
+            level,
+            tooltip: `Ước tính eGFR từ Cre ${creUmol} µmol/L & tuổi (${age}t) — Nhấn mở máy tính CKD-EPI`
+          });
+        }
+      }
+    }
+
+    // 12. Na+ hiệu chỉnh theo Glucose (khi Glucose >= 11.1 mmol/L)
+    if (series.na?.length && series.glu?.length) {
+      const na = series.na[series.na.length - 1];
+      const gluMmol = series.glu[series.glu.length - 1];
+      if (gluMmol >= 11.1) {
+        const gluMg = gluMmol * 18.018;
+        const factor = gluMg > 400 ? 2.4 : 1.6;
+        const naCorr = Math.round((na + factor * ((gluMg - 100) / 100)) * 10) / 10;
+        const level = (naCorr < 125 || naCorr > 150) ? 'danger' : ((naCorr < 135 || naCorr > 145) ? 'warn' : 'ok');
+        metrics.push({
+          key: 'na_corr',
+          toolId: 'tool_electrolytes',
+          short: `Na* ${naCorr}`,
+          note: `Na+ hiệu chỉnh ${naCorr} mmol/L`,
+          level,
+          tooltip: `Na+ đo ${na} + Glucose ${gluMmol} mmol/L → Na+ hiệu chỉnh = ${naCorr} mmol/L`
+        });
+      }
+    }
+
+    // 13. Ca2+ hiệu chỉnh theo Albumin (khi Alb < 35 g/L)
+    if (series.ca?.length && series.alb?.length) {
+      const ca = series.ca[series.ca.length - 1];
+      const alb = series.alb[series.alb.length - 1];
+      if (alb < 35) {
+        const caCorr = Math.round((ca + 0.02 * (40 - alb)) * 100) / 100;
+        const level = (caCorr < 1.9 || caCorr > 2.8) ? 'danger' : ((caCorr < 2.1 || caCorr > 2.6) ? 'warn' : 'ok');
+        metrics.push({
+          key: 'ca_corr',
+          toolId: 'tool_electrolytes',
+          short: `Ca* ${caCorr}`,
+          note: `Ca2+ hiệu chỉnh ${caCorr} mmol/L`,
+          level,
+          tooltip: `Ca2+ đo ${ca} mmol/L + Albumin ${alb} g/L → Ca2+ hiệu chỉnh = ${caCorr} mmol/L`
+        });
+      }
+    }
+
+    // 14. Anion Gap (khi có Na, Cl, HCO3)
+    if (series.na?.length && series.cl?.length && series.hco3?.length) {
+      const na = series.na[series.na.length - 1];
+      const cl = series.cl[series.cl.length - 1];
+      const hco3 = series.hco3[series.hco3.length - 1];
+      const alb = series.alb?.length ? series.alb[series.alb.length - 1] : null;
+      const ag = Math.round((na - (cl + hco3)) * 10) / 10;
+      const agEff = alb !== null ? Math.round((ag + 0.25 * (40 - alb)) * 10) / 10 : ag;
+      if (agEff > 12 || agEff < 8) {
+        const level = agEff > 16 ? 'danger' : (agEff > 12 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'anion_gap',
+          toolId: 'tool_anion_gap',
+          short: `AG ${agEff}`,
+          note: `AG${alb !== null ? '*' : ''} ${agEff} mmol/L`,
+          level,
+          tooltip: `Anion Gap = ${ag}${alb !== null ? ` (hiệu chỉnh Alb ${alb} g/L: ${agEff})` : ''} mmol/L`
+        });
+      }
+    }
+
+    return metrics;
+  }
+
+  // Xuất API toàn cục + tương thích Node/ESM để kiểm thử tự động
+  const CLSParser = {
+    CLS_DICTIONARY,
+    COMPOSITE_PATTERNS,
+    CUSTOM_CLS_STORAGE_KEY,
+    foldVietnamese,
+    stripHtmlPreserveNumbers,
+    canonicalClsKey,
+    getClsInfo,
+    parseAgeNumber,
+    extractClsSeries,
+    extractVitals,
+    computeSofaBreakdown,
+    computeNews2FromVitals,
+    computeMetrics,
+    getCustomAliases: () => [...customAliases],
+    loadCustomAliases,
+    saveCustomAliases,
+    addCustomAlias,
+    removeCustomAlias
+  };
+
+  if (typeof globalScope !== 'undefined') {
+    globalScope.CLSParser = CLSParser;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = CLSParser;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
