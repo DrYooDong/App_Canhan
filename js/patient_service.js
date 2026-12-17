@@ -109,6 +109,13 @@ class PatientController {
 
     this.setupRealtimeListener();
     this.updateStorageHudUI();
+
+    // 5. Tự động dọn dữ liệu cũ trên Supabase (chỉ giữ Hôm nay & Hôm qua) sau khi đã nạp & chuyển ngày an toàn
+    if (window.authController?.isLoggedIn && window.supabaseService?.maybeAutoPurgeOldData) {
+      setTimeout(() => {
+        window.supabaseService.maybeAutoPurgeOldData().catch(() => {});
+      }, 1500);
+    }
   }
 
   loadSettings() {
@@ -201,8 +208,7 @@ class PatientController {
               const incTime = new Date(payload.new.updated_at || payload.new.client_updated_at || 0).getTime();
               const curTime = new Date(curP.updated_at || curP.client_updated_at || 0).getTime();
               if (incVer >= curVer || incTime > curTime) {
-                this.normalizePatientClsAndOrders(payload.new);
-                this.patientList[idx] = { ...curP, ...payload.new };
+                this.patientList[idx] = this.mergeCloudPatientWithLocalClinicalDates(curP, payload.new);
                 this.saveLocalCache();
                 this._pendingModalRender = true;
               }
@@ -262,6 +268,43 @@ class PatientController {
   async syncWithCloudOnResume(showToast = false) {
     if (!window.supabaseService || !window.supabaseService.isCloudEnabled) return;
 
+    // Chống chạy song song (visibilitychange + pageshow + online cùng kích hoạt) -> gộp vào 1 lần đồng bộ
+    if (this._resumeSyncPromise) {
+      if (showToast) this._resumeSyncWantToast = true;
+      return this._resumeSyncPromise;
+    }
+    this._resumeSyncWantToast = !!showToast;
+    this._resumeSyncPromise = (async () => {
+      try {
+        await this._syncWithCloudOnResumeImpl();
+      } finally {
+        this._resumeSyncPromise = null;
+      }
+    })();
+    return this._resumeSyncPromise;
+  }
+
+  // Lưu lại bản sửa offline bị thay bằng bản Cloud mới hơn (để bác sĩ có thể đối chiếu/khôi phục thủ công)
+  backupConflictedLocalPatient(localP, cloudP) {
+    if (!localP) return;
+    try {
+      const key = 'medward_sync_conflicts_v1';
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      list.unshift({
+        saved_at: new Date().toISOString(),
+        patient_id: localP.id,
+        ten: localP.ten || '',
+        phong_giuong: localP.phong_giuong || '',
+        cloud_version: cloudP?.version ?? null,
+        local: localP
+      });
+      localStorage.setItem(key, JSON.stringify(list.slice(0, 30)));
+    } catch (e) { }
+  }
+
+  async _syncWithCloudOnResumeImpl() {
+    if (!window.supabaseService || !window.supabaseService.isCloudEnabled) return;
+
     // 1. Kiểm tra & đảm bảo kênh Realtime hoạt động
     window.supabaseService.checkRealtimeHealth();
 
@@ -279,6 +322,7 @@ class PatientController {
     const deletedTombstones = window.supabaseService.getDeletedTombstoneIds();
 
     let changeCount = 0;
+    const conflictedNames = [];
     const localMap = new Map();
     this.patientList.forEach(p => localMap.set(p.id, p));
 
@@ -332,7 +376,7 @@ class PatientController {
         if (!isLocallyDirty) {
           // Không có thay đổi offline chưa lưu trên máy này -> ưu tiên bản mới nhất từ Cloud (ưu tiên version DB)
           if (cloudVer > localVer || cloudTime > localTime) {
-            mergedList.push({ ...localP, ...cloudP });
+            mergedList.push(this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP));
             changeCount++;
           } else {
             mergedList.push(localP);
@@ -340,7 +384,10 @@ class PatientController {
         } else {
           // Có chỉnh sửa offline trên máy này
           if (cloudVer > localVer && cloudTime > localTime) {
-            mergedList.push({ ...localP, ...cloudP });
+            // Cloud mới hơn -> dùng bản Cloud nhưng SAO LƯU bản sửa offline và báo cho bác sĩ (không bỏ âm thầm)
+            this.backupConflictedLocalPatient(localP, cloudP);
+            conflictedNames.push(localP.ten || cloudP.ten || 'Người bệnh');
+            mergedList.push(this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP));
             window.supabaseService.clearPendingSync(cloudP.id);
             changeCount++;
           } else {
@@ -386,6 +433,17 @@ class PatientController {
     }
 
     mergedList.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    const showToast = !!this._resumeSyncWantToast;
+
+    if (conflictedNames.length > 0 && window.showToast) {
+      window.showToast({
+        title: '⚠️ XUNG ĐỘT DỮ LIỆU ĐA THIẾT BỊ',
+        message: `${conflictedNames.length} ca (${conflictedNames.slice(0, 3).join(', ')}${conflictedNames.length > 3 ? '...' : ''}) đã được thiết bị khác sửa mới hơn trong lúc máy này offline. Đã dùng bản mới nhất từ Cloud; bản sửa offline được sao lưu trong máy (medward_sync_conflicts_v1).`,
+        type: 'critical',
+        icon: '⚠️',
+        duration: 9000
+      });
+    }
 
     if (changeCount > 0) {
       this.patientList = mergedList;
@@ -545,8 +603,7 @@ class PatientController {
             return;
           }
 
-          this.normalizePatientClsAndOrders(newRecord);
-          this.patientList[idx] = { ...this.patientList[idx], ...newRecord };
+          this.patientList[idx] = this.mergeCloudPatientWithLocalClinicalDates(this.patientList[idx], newRecord);
           this.saveLocalCache();
           this.render();
 
@@ -1018,6 +1075,844 @@ class PatientController {
     // Dọn sạch nếu Chẩn đoán bị dính Mã NB trước đây
     if (p.chan_doan && /^\[Mã\s*(?:NB|BN|BA|hồ\s*sơ):\s*[^\]]+\]$/i.test(p.chan_doan.trim())) {
       p.chan_doan = '';
+    }
+
+    // Chuẩn hóa ngày nhập viện, ngày khởi phát SXH Dengue & ngày bắt đầu kháng sinh
+    this.normalizeClinicalDatesOnPatient(p);
+  }
+
+  // ==============================================================================
+  // QUẢN LÝ NGÀY LÂM SÀNG TỰ ĐỘNG NHẢY NGÀY:
+  // 1) Ngày nhập viện  2) Ngày bệnh SXH Dengue  3) Ngày sử dụng Kháng sinh
+  // ==============================================================================
+
+  parseClinicalDateToIso(raw) {
+    if (raw === null || raw === undefined || raw === '') return '';
+    if (raw instanceof Date) {
+      if (isNaN(raw.getTime())) return '';
+      const y = raw.getFullYear();
+      const m = String(raw.getMonth() + 1).padStart(2, '0');
+      const d = String(raw.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 25000 && raw < 75000) {
+      // Excel serial date (epoch 1899-12-30)
+      const utcMs = Math.round((raw - 25569) * 86400 * 1000);
+      const dt = new Date(utcMs);
+      if (!isNaN(dt.getTime())) {
+        const y = dt.getUTCFullYear();
+        const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(dt.getUTCDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+    }
+    const str = String(raw).trim();
+    if (!str) return '';
+
+    // ISO YYYY-MM-DD (có thể kèm thời gian phía sau)
+    const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) {
+      const y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10);
+      const d = parseInt(isoMatch[3], 10);
+      if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    // VN DD/MM/YYYY hoặc DD-MM-YYYY hoặc DD.MM.YYYY (có thể có giờ trước/sau như "14/12/2026 08:30")
+    const dmyMatch = str.match(/(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      let y = parseInt(dmyMatch[3], 10);
+      if (y < 100) y += 2000;
+      if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    // Dạng gọn DD/MM (tự lấy năm hiện tại)
+    const dmMatch = str.match(/^(\d{1,2})[/.\-](\d{1,2})$/);
+    if (dmMatch) {
+      const d = parseInt(dmMatch[1], 10);
+      const m = parseInt(dmMatch[2], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const now = new Date();
+        let y = now.getFullYear();
+        const candidateUtc = Date.UTC(y, m - 1, d);
+        const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+        if (candidateUtc - todayUtc > 60 * 86400000) {
+          y -= 1;
+        }
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    return '';
+  }
+
+  formatClinicalIsoToDMY(iso, compact = false) {
+    const clean = this.parseClinicalDateToIso(iso);
+    if (!clean) return '';
+    const [y, m, d] = clean.split('-');
+    if (compact) {
+      const curYear = String(new Date().getFullYear());
+      return y === curYear ? `${d}/${m}` : `${d}/${m}/${y.slice(-2)}`;
+    }
+    return `${d}/${m}/${y}`;
+  }
+
+  shiftIsoDate(baseIso, deltaDays) {
+    const clean = this.parseClinicalDateToIso(baseIso) || this.getTodayIso();
+    const [y, m, d] = clean.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + Number(deltaDays || 0)));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  }
+
+  calcCalendarDayNumber(startIso, refIso = null) {
+    const startClean = this.parseClinicalDateToIso(startIso);
+    if (!startClean) return null;
+    const refClean = this.parseClinicalDateToIso(refIso) || this.getTodayIso();
+    const [sy, sm, sd] = startClean.split('-').map(Number);
+    const [ry, rm, rd] = refClean.split('-').map(Number);
+    const startUtc = Date.UTC(sy, sm - 1, sd);
+    const refUtc = Date.UTC(ry, rm - 1, rd);
+    const diffDays = Math.floor((refUtc - startUtc) / 86400000);
+    // Chuẩn lâm sàng VN: ngày khởi phát sốt / ngày bắt đầu KS / ngày nhập viện = Ngày 1 (N1)
+    return diffDays + 1;
+  }
+
+  normalizeClinicalDatesOnPatient(p) {
+    if (!p || typeof p !== 'object') return;
+    const cd = (p.clinical_dates && typeof p.clinical_dates === 'object' && !Array.isArray(p.clinical_dates))
+      ? p.clinical_dates
+      : {};
+
+    const ngayNhapVien = this.parseClinicalDateToIso(
+      p.ngay_nhap_vien !== undefined ? p.ngay_nhap_vien : cd.ngay_nhap_vien
+    );
+    const dengueOnsetDate = this.parseClinicalDateToIso(
+      p.dengue_onset_date !== undefined ? p.dengue_onset_date : cd.dengue_onset_date
+    );
+    const validSessions = new Set(['', 'sang', 'trua', 'chieu', 'toi']);
+    const rawSession = String(
+      p.dengue_onset_session !== undefined ? (p.dengue_onset_session || '') : (cd.dengue_onset_session || '')
+    ).trim().toLowerCase();
+    const dengueOnsetSession = validSessions.has(rawSession) ? rawSession : '';
+
+    const rawAbx = Array.isArray(p.antibiotic_courses)
+      ? p.antibiotic_courses
+      : (Array.isArray(cd.antibiotic_courses) ? cd.antibiotic_courses : []);
+
+    const antibioticCourses = [];
+    const seenIds = new Set();
+    rawAbx.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const startIso = this.parseClinicalDateToIso(item.start_date || item.startDate || item.date);
+      if (!startIso) return;
+      let id = String(item.id || `abx_${idx + 1}_${startIso}`).trim();
+      if (seenIds.has(id)) id = `${id}_${idx}`;
+      seenIds.add(id);
+      antibioticCourses.push({
+        id,
+        name: String(item.name || '').trim(),
+        start_date: startIso
+      });
+    });
+
+    p.ngay_nhap_vien = ngayNhapVien;
+    p.dengue_onset_date = dengueOnsetDate;
+    p.dengue_onset_session = dengueOnsetSession;
+    p.antibiotic_courses = antibioticCourses;
+    p.clinical_dates = {
+      ngay_nhap_vien: ngayNhapVien,
+      dengue_onset_date: dengueOnsetDate,
+      dengue_onset_session: dengueOnsetSession,
+      antibiotic_courses: antibioticCourses
+    };
+  }
+
+  mergeCloudPatientWithLocalClinicalDates(localP, cloudP) {
+    const cloudHasCol = cloudP && Object.prototype.hasOwnProperty.call(cloudP, 'clinical_dates');
+    const merged = { ...(localP || {}), ...(cloudP || {}) };
+    if (!cloudHasCol && localP) {
+      merged.clinical_dates = localP.clinical_dates;
+      merged.ngay_nhap_vien = localP.ngay_nhap_vien;
+      merged.dengue_onset_date = localP.dengue_onset_date;
+      merged.dengue_onset_session = localP.dengue_onset_session;
+      merged.antibiotic_courses = localP.antibiotic_courses;
+    } else if (cloudHasCol && cloudP.clinical_dates && typeof cloudP.clinical_dates === 'object') {
+      merged.ngay_nhap_vien = cloudP.clinical_dates.ngay_nhap_vien || '';
+      merged.dengue_onset_date = cloudP.clinical_dates.dengue_onset_date || '';
+      merged.dengue_onset_session = cloudP.clinical_dates.dengue_onset_session || '';
+      merged.antibiotic_courses = Array.isArray(cloudP.clinical_dates.antibiotic_courses)
+        ? cloudP.clinical_dates.antibiotic_courses
+        : [];
+    }
+    this.normalizePatientClsAndOrders(merged);
+    return merged;
+  }
+
+  getAdmissionDateInfo(p) {
+    if (!p) return null;
+    const iso = this.parseClinicalDateToIso(p.ngay_nhap_vien || p.clinical_dates?.ngay_nhap_vien);
+    if (!iso) return null;
+    const dmy = this.formatClinicalIsoToDMY(iso, false);
+    const shortDMY = this.formatClinicalIsoToDMY(iso, true);
+    const stayDays = this.calcCalendarDayNumber(iso);
+    const stayText = stayDays >= 1 ? `Ngày nằm viện thứ ${stayDays}` : `Chưa đến ngày nhập viện`;
+    return {
+      iso,
+      dmy,
+      shortDMY,
+      stayDays,
+      tooltip: `Ngày nhập viện: ${dmy} (${stayText})`
+    };
+  }
+
+  getDengueSessionLabel(session) {
+    const map = {
+      sang: 'Sáng',
+      trua: 'Trưa',
+      chieu: 'Chiều',
+      toi: 'Tối'
+    };
+    return map[String(session || '').toLowerCase()] || '';
+  }
+
+  getDengueDayInfo(p) {
+    if (!p) return null;
+    const onsetIso = this.parseClinicalDateToIso(p.dengue_onset_date || p.clinical_dates?.dengue_onset_date);
+    if (!onsetIso) return null;
+    const session = p.dengue_onset_session || p.clinical_dates?.dengue_onset_session || '';
+    const sessionLabel = this.getDengueSessionLabel(session);
+    const onsetDMY = this.formatClinicalIsoToDMY(onsetIso, false);
+    const onsetShort = this.formatClinicalIsoToDMY(onsetIso, true);
+    const todayDMY = this.formatClinicalIsoToDMY(this.getTodayIso(), false);
+    const dayNum = this.calcCalendarDayNumber(onsetIso);
+
+    let phase = 'febrile';
+    let phaseLabel = 'Giai đoạn sốt';
+    let level = 'febrile';
+    if (dayNum <= 0) {
+      phase = 'future';
+      phaseLabel = 'Ngày khởi phát ở tương lai';
+      level = 'neutral';
+    } else if (dayNum >= 4 && dayNum <= 6) {
+      phase = 'critical';
+      phaseLabel = 'Giai đoạn nguy hiểm (N4–N6)';
+      level = 'critical';
+    } else if (dayNum >= 7) {
+      phase = 'recovery';
+      phaseLabel = 'Giai đoạn hồi phục (≥N7)';
+      level = 'recovery';
+    }
+
+    const onsetDesc = sessionLabel ? `${sessionLabel} ${onsetDMY}` : onsetDMY;
+    const dayText = dayNum >= 1 ? `N${dayNum}` : `Chưa tới`;
+    const tooltip = dayNum >= 1
+      ? `SXH Dengue · Khởi phát sốt: ${onsetDesc} → Hôm nay (${todayDMY}): Ngày ${dayNum} · ${phaseLabel} (Tự động nhảy ngày khi qua 0h · Bấm để chỉnh)`
+      : `SXH Dengue · Ngày khởi phát: ${onsetDesc} (Bấm để chỉnh)`;
+
+    return {
+      onsetIso,
+      onsetDMY,
+      onsetShort,
+      session,
+      sessionLabel,
+      onsetDesc,
+      dayNum,
+      dayText,
+      phase,
+      phaseLabel,
+      level,
+      tooltip
+    };
+  }
+
+  getAntibioticCoursesInfo(p) {
+    if (!p) return [];
+    const list = Array.isArray(p.antibiotic_courses)
+      ? p.antibiotic_courses
+      : (Array.isArray(p.clinical_dates?.antibiotic_courses) ? p.clinical_dates.antibiotic_courses : []);
+    const todayDMY = this.formatClinicalIsoToDMY(this.getTodayIso(), false);
+
+    return list
+      .map(c => {
+        const startIso = this.parseClinicalDateToIso(c?.start_date);
+        if (!startIso) return null;
+        const name = String(c?.name || '').trim();
+        const displayName = name || 'KS';
+        const startDMY = this.formatClinicalIsoToDMY(startIso, false);
+        const startShort = this.formatClinicalIsoToDMY(startIso, true);
+        const dayNum = this.calcCalendarDayNumber(startIso);
+
+        let level = 'normal';
+        let note = '';
+        if (dayNum <= 0) {
+          level = 'neutral';
+          note = 'Dự kiến bắt đầu';
+        } else if (dayNum >= 14) {
+          level = 'danger';
+          note = 'KS kéo dài ≥14 ngày — cân nhắc đánh giá ngưng/hội chẩn';
+        } else if (dayNum >= 7) {
+          level = 'warn';
+          note = 'KS ≥7 ngày — nhắc đánh giá đáp ứng / xuống thang';
+        }
+
+        const dayText = dayNum >= 1 ? `N${dayNum}` : `(${startShort})`;
+        const tooltip = dayNum >= 1
+          ? `Kháng sinh: ${displayName} · Bắt đầu: ${startDMY} → Hôm nay (${todayDMY}): Ngày ${dayNum}${note ? ` · ${note}` : ''} (Tự động nhảy ngày · Bấm để chỉnh)`
+          : `Kháng sinh: ${displayName} · Dự kiến bắt đầu: ${startDMY} (Bấm để chỉnh)`;
+
+        return {
+          id: c.id || `abx_${startIso}`,
+          name,
+          displayName,
+          startIso,
+          startDMY,
+          startShort,
+          dayNum,
+          dayText,
+          level,
+          tooltip
+        };
+      })
+      .filter(Boolean);
+  }
+
+  renderAdminAdmissionHtml(p) {
+    const info = this.getAdmissionDateInfo(p);
+    if (info) {
+      return `
+        <button type="button" class="med-admin-admit"
+          title="${this.escape(info.tooltip)} · Bấm để đổi ngày"
+          onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">
+          <span class="med-admin-admit-lbl">NV:</span>
+          <span class="med-admin-admit-screen">${this.escape(info.shortDMY)}</span>
+          <span class="med-admin-admit-print">${this.escape(info.dmy)}</span>
+        </button>
+      `;
+    }
+    return `
+      <button type="button" class="med-admin-admit-add no-print"
+        title="Chọn ngày nhập viện"
+        onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">
+        + NV
+      </button>
+    `;
+  }
+
+  renderDengueDayBarHtml(p, context = 'table') {
+    const info = this.getDengueDayInfo(p);
+    if (info) {
+      const onsetMeta = info.sessionLabel ? `${info.sessionLabel} ${info.onsetShort}` : info.onsetShort;
+      const clsPrefix = context === 'mobile' ? 'card-clinical-pill' : 'med-clinical-pill';
+      return `
+        <div class="med-dengue-day-bar ${context === 'mobile' ? 'is-mobile' : ''}">
+          <button type="button" class="${clsPrefix} pill-dengue pill-dengue-${info.level}"
+            title="${this.escape(info.tooltip)}"
+            onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">
+            <span class="pill-ico" aria-hidden="true">🦟</span>
+            <span class="pill-main">SXH <strong>${this.escape(info.dayText)}</strong></span>
+            <span class="pill-sub">(${this.escape(onsetMeta)})</span>
+          </button>
+        </div>
+      `;
+    }
+    if (this.isDenguePatient(p)) {
+      return `
+        <div class="med-dengue-day-bar no-print ${context === 'mobile' ? 'is-mobile' : ''}">
+          <button type="button" class="med-clinical-pill-add pill-dengue-add"
+            title="Chọn ngày bắt đầu sốt SXH Dengue để tự động tính &amp; nhảy ngày bệnh"
+            onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">
+            🦟 + Chọn ngày SXH
+          </button>
+        </div>
+      `;
+    }
+    return '';
+  }
+
+  renderAntibioticBarHtml(p, context = 'table') {
+    const courses = this.getAntibioticCoursesInfo(p);
+    if (!courses.length) return '';
+    const clsPrefix = context === 'mobile' ? 'card-clinical-pill' : 'med-clinical-pill';
+    const pillsHtml = courses.map(c => `
+      <button type="button" class="${clsPrefix} pill-abx pill-abx-${c.level}"
+        title="${this.escape(c.tooltip)}"
+        onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic')">
+        <span class="pill-ico" aria-hidden="true">💊</span>
+        <span class="pill-main">${this.escape(c.displayName)} <strong>${this.escape(c.dayText)}</strong></span>
+        <span class="pill-sub">(${this.escape(c.startShort)})</span>
+      </button>
+    `).join('');
+    return `<div class="med-abx-day-bar ${context === 'mobile' ? 'is-mobile' : ''}">${pillsHtml}</div>`;
+  }
+
+  // ================= MODAL CHI TIẾT: NGÀY NHẬP VIỆN, SXH DENGUE & KHÁNG SINH =================
+
+  handleModalAdmissionDateChange() {
+    const input = document.getElementById('editAdmissionDate');
+    const badge = document.getElementById('calcAdmitBadge');
+    if (!input || !badge) return;
+    const iso = this.parseClinicalDateToIso(input.value);
+    if (!iso) {
+      badge.textContent = '';
+      return;
+    }
+    const days = this.calcCalendarDayNumber(iso);
+    badge.textContent = days >= 1 ? `(N${days} nằm viện)` : '(Chưa tới)';
+  }
+
+  setModalAdmissionToday() {
+    const input = document.getElementById('editAdmissionDate');
+    if (!input) return;
+    input.value = this.getTodayIso();
+    this.handleModalAdmissionDateChange();
+  }
+
+  handleModalDengueDateChange() {
+    const dateEl = document.getElementById('editDengueOnsetDate');
+    const sessEl = document.getElementById('editDengueOnsetSession');
+    const previewEl = document.getElementById('modalDengueDayPreview');
+    const quickBtns = document.querySelectorAll('#modalDengueQuickDays .btn-quick-day');
+    const iso = this.parseClinicalDateToIso(dateEl?.value || '');
+    const session = sessEl?.value || '';
+
+    quickBtns.forEach(btn => btn.classList.remove('active'));
+    if (!iso) {
+      if (previewEl) {
+        previewEl.innerHTML = `<span class="dengue-preview-empty">Chọn ngày khởi phát sốt hoặc bấm nhanh N1–N7 để tự động nhảy ngày mỗi 0h.</span>`;
+      }
+      return;
+    }
+
+    const info = this.getDengueDayInfo({ dengue_onset_date: iso, dengue_onset_session: session });
+    if (!info) return;
+
+    quickBtns.forEach(btn => {
+      if (Number(btn.dataset.day) === info.dayNum) btn.classList.add('active');
+    });
+
+    if (previewEl) {
+      const todayShort = this.formatClinicalIsoToDMY(this.getTodayIso(), true);
+      const nextDayNum = info.dayNum >= 1 ? info.dayNum + 1 : 1;
+      previewEl.innerHTML = info.dayNum >= 1
+        ? `<span class="dengue-preview-pill pill-dengue-${info.level}">🦟 Hôm nay (${todayShort}): <strong>Ngày ${info.dayNum}</strong> · ${this.escape(info.phaseLabel)}</span><span class="dengue-preview-hint">Qua ngày mới tự nhảy N${nextDayNum}</span>`
+        : `<span class="dengue-preview-pill pill-dengue-neutral">📅 Ngày khởi phát: ${this.escape(info.onsetDMY)}</span>`;
+    }
+  }
+
+  setModalDengueDayNumber(dayNum) {
+    const n = parseInt(dayNum, 10);
+    if (!Number.isFinite(n) || n < 1) return;
+    const onsetIso = this.shiftIsoDate(this.getTodayIso(), -(n - 1));
+    const dateEl = document.getElementById('editDengueOnsetDate');
+    if (dateEl) dateEl.value = onsetIso;
+    this.handleModalDengueDateChange();
+  }
+
+  clearModalDengueDate() {
+    const dateEl = document.getElementById('editDengueOnsetDate');
+    const sessEl = document.getElementById('editDengueOnsetSession');
+    if (dateEl) dateEl.value = '';
+    if (sessEl) sessEl.value = '';
+    this.handleModalDengueDateChange();
+  }
+
+  renderModalAntibioticRows(courses = []) {
+    const listEl = document.getElementById('editAntibioticList');
+    if (!listEl) return;
+    const normalized = Array.isArray(courses) ? courses : [];
+    if (normalized.length === 0) {
+      listEl.innerHTML = `<div class="abx-empty-hint">Chưa chọn kháng sinh theo dõi ngày. Bấm <strong>+ Thêm KS</strong> để tự động tính ngày dùng KS.</div>`;
+      return;
+    }
+    listEl.innerHTML = normalized.map((c, idx) => this._buildModalAntibioticRowHtml(c, idx)).join('');
+  }
+
+  _buildModalAntibioticRowHtml(course = {}, idx = 0) {
+    const id = this.escape(course.id || `abx_${Date.now()}_${idx}`);
+    const name = this.escape(course.name || '');
+    const startIso = this.parseClinicalDateToIso(course.start_date) || this.getTodayIso();
+    const dayNum = this.calcCalendarDayNumber(startIso);
+    const level = dayNum >= 14 ? 'danger' : (dayNum >= 7 ? 'warn' : (dayNum >= 1 ? 'normal' : 'neutral'));
+    const dayLabel = dayNum >= 1 ? `N${dayNum}` : 'Dự kiến';
+    return `
+      <div class="abx-edit-row" data-abx-id="${id}">
+        <input type="text" class="form-control abx-name-input" list="commonAntibioticsDatalist"
+          value="${name}" placeholder="Tên KS (VD: Ceftriaxone... để trống = KS)">
+        <input type="date" class="form-control abx-date-input" value="${this.escape(startIso)}"
+          onchange="window.patientController.updateModalAntibioticRowBadge(this)">
+        <span class="abx-day-live-badge pill-abx-${level}">${this.escape(dayLabel)}</span>
+        <button type="button" class="btn-abx-remove" title="Xóa kháng sinh này"
+          onclick="window.patientController.removeModalAntibioticRow(this)">&times;</button>
+      </div>
+    `;
+  }
+
+  addModalAntibioticRow(presetName = '', presetDate = '') {
+    const listEl = document.getElementById('editAntibioticList');
+    if (!listEl) return;
+    const emptyHint = listEl.querySelector('.abx-empty-hint');
+    if (emptyHint) emptyHint.remove();
+    const rowWrap = document.createElement('div');
+    rowWrap.innerHTML = this._buildModalAntibioticRowHtml({
+      id: `abx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: presetName,
+      start_date: presetDate || this.getTodayIso()
+    }, listEl.children.length);
+    const newRow = rowWrap.firstElementChild;
+    if (newRow) {
+      listEl.appendChild(newRow);
+      newRow.querySelector('.abx-name-input')?.focus();
+    }
+  }
+
+  removeModalAntibioticRow(btnEl) {
+    const row = btnEl?.closest('.abx-edit-row');
+    const listEl = document.getElementById('editAntibioticList');
+    if (row) row.remove();
+    if (listEl && !listEl.querySelector('.abx-edit-row')) {
+      this.renderModalAntibioticRows([]);
+    }
+  }
+
+  updateModalAntibioticRowBadge(dateInputEl) {
+    const row = dateInputEl?.closest('.abx-edit-row');
+    const badge = row?.querySelector('.abx-day-live-badge');
+    if (!badge) return;
+    const startIso = this.parseClinicalDateToIso(dateInputEl.value);
+    badge.className = 'abx-day-live-badge';
+    if (!startIso) {
+      badge.classList.add('pill-abx-neutral');
+      badge.textContent = '—';
+      return;
+    }
+    const dayNum = this.calcCalendarDayNumber(startIso);
+    const level = dayNum >= 14 ? 'danger' : (dayNum >= 7 ? 'warn' : (dayNum >= 1 ? 'normal' : 'neutral'));
+    badge.classList.add(`pill-abx-${level}`);
+    badge.textContent = dayNum >= 1 ? `N${dayNum}` : 'Dự kiến';
+  }
+
+  collectModalAntibioticCourses() {
+    const listEl = document.getElementById('editAntibioticList');
+    if (!listEl) return [];
+    const rows = Array.from(listEl.querySelectorAll('.abx-edit-row'));
+    const courses = [];
+    rows.forEach((row, idx) => {
+      const startIso = this.parseClinicalDateToIso(row.querySelector('.abx-date-input')?.value || '');
+      if (!startIso) return;
+      const name = String(row.querySelector('.abx-name-input')?.value || '').trim();
+      const id = row.dataset.abxId || `abx_${Date.now()}_${idx}`;
+      courses.push({ id, name, start_date: startIso });
+    });
+    return courses;
+  }
+
+  // ================= POPOVER CHỈNH NHANH NGAY TRÊN BẢNG / THẺ =================
+
+  closeClinicalDatePopover() {
+    const existing = document.getElementById('clinicalDatePopover');
+    if (existing) existing.remove();
+    if (this._clinicalPopoverOutsideHandler) {
+      document.removeEventListener('mousedown', this._clinicalPopoverOutsideHandler, true);
+      this._clinicalPopoverOutsideHandler = null;
+    }
+    if (this._clinicalPopoverKeyHandler) {
+      document.removeEventListener('keydown', this._clinicalPopoverKeyHandler, true);
+      this._clinicalPopoverKeyHandler = null;
+    }
+  }
+
+  openClinicalDatePopover(anchorEl, patientId, mode = 'admission') {
+    this.closeClinicalDatePopover();
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) return;
+    this.normalizeClinicalDatesOnPatient(p);
+
+    const pop = document.createElement('div');
+    pop.id = 'clinicalDatePopover';
+    pop.className = 'clinical-date-popover no-print';
+    pop.dataset.patientId = patientId;
+    pop.dataset.mode = mode;
+
+    const todayIso = this.getTodayIso();
+    const yesterdayIso = this.shiftIsoDate(todayIso, -1);
+
+    if (mode === 'admission') {
+      const curVal = p.ngay_nhap_vien || '';
+      const info = this.getAdmissionDateInfo(p);
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span>📅 Ngày nhập viện</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeClinicalDatePopover()">&times;</button>
+        </div>
+        <div class="cdp-patient-sub">${this.escape(p.ten || '')} ${p.phong_giuong ? `· ${this.escape(p.phong_giuong)}` : ''}</div>
+        <div class="cdp-body">
+          <input type="date" id="cdpAdmissionInput" class="form-control cdp-date-input" value="${this.escape(curVal)}">
+          <div class="cdp-quick-row">
+            <button type="button" class="cdp-chip-btn" onclick="document.getElementById('cdpAdmissionInput').value='${todayIso}'; window.patientController.updatePopoverPreview();">Hôm nay</button>
+            <button type="button" class="cdp-chip-btn" onclick="document.getElementById('cdpAdmissionInput').value='${yesterdayIso}'; window.patientController.updatePopoverPreview();">Hôm qua</button>
+            <button type="button" class="cdp-chip-btn cdp-chip-danger" onclick="document.getElementById('cdpAdmissionInput').value=''; window.patientController.updatePopoverPreview();">Xóa</button>
+          </div>
+          <div id="cdpPreviewBox" class="cdp-preview">${info ? this.escape(info.tooltip) : 'Chưa đặt ngày nhập viện'}</div>
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeClinicalDatePopover()">Đóng</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveClinicalDatePopover()">Lưu</button>
+        </div>
+      `;
+    } else if (mode === 'dengue') {
+      const curVal = p.dengue_onset_date || '';
+      const curSess = p.dengue_onset_session || '';
+      const quickDayBtns = [1, 2, 3, 4, 5, 6, 7].map(n => `
+        <button type="button" class="cdp-day-btn" data-day="${n}"
+          onclick="window.patientController.setPopoverDengueDay(${n})">N${n}</button>
+      `).join('');
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span>🦟 Ngày bệnh SXH Dengue</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeClinicalDatePopover()">&times;</button>
+        </div>
+        <div class="cdp-patient-sub">${this.escape(p.ten || '')} ${p.phong_giuong ? `· ${this.escape(p.phong_giuong)}` : ''}</div>
+        <div class="cdp-body">
+          <label class="cdp-label">Ngày bắt đầu sốt:</label>
+          <div class="cdp-inline-inputs">
+            <input type="date" id="cdpDengueDateInput" class="form-control cdp-date-input" value="${this.escape(curVal)}"
+              onchange="window.patientController.updatePopoverPreview()">
+            <select id="cdpDengueSessionSelect" class="form-control cdp-session-select"
+              onchange="window.patientController.updatePopoverPreview()">
+              <option value="" ${curSess === '' ? 'selected' : ''}>Buổi...</option>
+              <option value="sang" ${curSess === 'sang' ? 'selected' : ''}>Sáng</option>
+              <option value="trua" ${curSess === 'trua' ? 'selected' : ''}>Trưa</option>
+              <option value="chieu" ${curSess === 'chieu' ? 'selected' : ''}>Chiều</option>
+              <option value="toi" ${curSess === 'toi' ? 'selected' : ''}>Tối</option>
+            </select>
+          </div>
+          <div class="cdp-label" style="margin-top:6px;">Hoặc chọn nhanh hôm nay là:</div>
+          <div class="cdp-quick-days" id="cdpQuickDays">${quickDayBtns}</div>
+          <div id="cdpPreviewBox" class="cdp-preview"></div>
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-subtle btn-sm" style="color:#dc2626;" onclick="window.patientController.clearPopoverDengue()">Xóa ngày</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeClinicalDatePopover()">Đóng</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveClinicalDatePopover()">Lưu</button>
+          </div>
+        </div>
+      `;
+    } else if (mode === 'antibiotic') {
+      const courses = Array.isArray(p.antibiotic_courses) && p.antibiotic_courses.length > 0
+        ? p.antibiotic_courses
+        : [{ id: `abx_${Date.now()}`, name: '', start_date: todayIso }];
+      const rowsHtml = courses.map((c, idx) => this._buildPopoverAbxRowHtml(c, idx)).join('');
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span>💊 Theo dõi ngày Kháng sinh</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeClinicalDatePopover()">&times;</button>
+        </div>
+        <div class="cdp-patient-sub">${this.escape(p.ten || '')} ${p.phong_giuong ? `· ${this.escape(p.phong_giuong)}` : ''}</div>
+        <div class="cdp-body">
+          <div id="cdpAbxList" class="cdp-abx-list">${rowsHtml}</div>
+          <button type="button" class="cdp-add-abx-btn" onclick="window.patientController.addPopoverAbxRow()">+ Thêm kháng sinh</button>
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeClinicalDatePopover()">Đóng</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveClinicalDatePopover()">Lưu</button>
+        </div>
+      `;
+    }
+
+    document.body.appendChild(pop);
+
+    // Định vị thông minh cạnh phần tử vừa bấm (không tràn viewport)
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const popRect = pop.getBoundingClientRect();
+    let top = rect ? (rect.bottom + 6) : 120;
+    let left = rect ? rect.left : Math.max(12, (window.innerWidth - popRect.width) / 2);
+
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, window.innerWidth - popRect.width - 12);
+    }
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, (rect ? rect.top - popRect.height - 6 : window.innerHeight - popRect.height - 12));
+    }
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.left = `${Math.round(left)}px`;
+
+    if (mode === 'admission') {
+      const inp = document.getElementById('cdpAdmissionInput');
+      inp?.addEventListener('change', () => this.updatePopoverPreview());
+      this.updatePopoverPreview();
+    } else if (mode === 'dengue') {
+      this.updatePopoverPreview();
+    }
+
+    this._clinicalPopoverOutsideHandler = (ev) => {
+      if (!pop.contains(ev.target) && (!anchorEl || !anchorEl.contains(ev.target))) {
+        this.closeClinicalDatePopover();
+      }
+    };
+    this._clinicalPopoverKeyHandler = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        this.closeClinicalDatePopover();
+      } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        this.saveClinicalDatePopover();
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener('mousedown', this._clinicalPopoverOutsideHandler, true);
+      document.addEventListener('keydown', this._clinicalPopoverKeyHandler, true);
+    }, 0);
+  }
+
+  _buildPopoverAbxRowHtml(course = {}, idx = 0) {
+    const id = this.escape(course.id || `abx_${Date.now()}_${idx}`);
+    const name = this.escape(course.name || '');
+    const startIso = this.parseClinicalDateToIso(course.start_date) || this.getTodayIso();
+    const dayNum = this.calcCalendarDayNumber(startIso);
+    const level = dayNum >= 14 ? 'danger' : (dayNum >= 7 ? 'warn' : (dayNum >= 1 ? 'normal' : 'neutral'));
+    const dayLabel = dayNum >= 1 ? `N${dayNum}` : 'Dự kiến';
+    return `
+      <div class="cdp-abx-row" data-abx-id="${id}">
+        <input type="text" class="form-control cdp-abx-name" list="commonAntibioticsDatalist"
+          value="${name}" placeholder="Tên KS (tùy chọn)">
+        <input type="date" class="form-control cdp-abx-date" value="${this.escape(startIso)}"
+          onchange="window.patientController.updatePopoverAbxBadge(this)">
+        <span class="abx-day-live-badge pill-abx-${level}">${this.escape(dayLabel)}</span>
+        <button type="button" class="btn-abx-remove" title="Xóa"
+          onclick="this.closest('.cdp-abx-row')?.remove()">&times;</button>
+      </div>
+    `;
+  }
+
+  addPopoverAbxRow() {
+    const listEl = document.getElementById('cdpAbxList');
+    if (!listEl) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = this._buildPopoverAbxRowHtml({
+      id: `abx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: '',
+      start_date: this.getTodayIso()
+    }, listEl.children.length);
+    const row = wrap.firstElementChild;
+    if (row) {
+      listEl.appendChild(row);
+      row.querySelector('.cdp-abx-name')?.focus();
+    }
+  }
+
+  updatePopoverAbxBadge(dateEl) {
+    const row = dateEl?.closest('.cdp-abx-row');
+    const badge = row?.querySelector('.abx-day-live-badge');
+    if (!badge) return;
+    const startIso = this.parseClinicalDateToIso(dateEl.value);
+    badge.className = 'abx-day-live-badge';
+    if (!startIso) {
+      badge.classList.add('pill-abx-neutral');
+      badge.textContent = '—';
+      return;
+    }
+    const dayNum = this.calcCalendarDayNumber(startIso);
+    const level = dayNum >= 14 ? 'danger' : (dayNum >= 7 ? 'warn' : (dayNum >= 1 ? 'normal' : 'neutral'));
+    badge.classList.add(`pill-abx-${level}`);
+    badge.textContent = dayNum >= 1 ? `N${dayNum}` : 'Dự kiến';
+  }
+
+  setPopoverDengueDay(dayNum) {
+    const n = parseInt(dayNum, 10);
+    if (!Number.isFinite(n) || n < 1) return;
+    const dateEl = document.getElementById('cdpDengueDateInput');
+    if (dateEl) dateEl.value = this.shiftIsoDate(this.getTodayIso(), -(n - 1));
+    this.updatePopoverPreview();
+  }
+
+  clearPopoverDengue() {
+    const dateEl = document.getElementById('cdpDengueDateInput');
+    const sessEl = document.getElementById('cdpDengueSessionSelect');
+    if (dateEl) dateEl.value = '';
+    if (sessEl) sessEl.value = '';
+    this.updatePopoverPreview();
+  }
+
+  updatePopoverPreview() {
+    const pop = document.getElementById('clinicalDatePopover');
+    const preview = document.getElementById('cdpPreviewBox');
+    if (!pop || !preview) return;
+    const mode = pop.dataset.mode;
+
+    if (mode === 'admission') {
+      const iso = this.parseClinicalDateToIso(document.getElementById('cdpAdmissionInput')?.value || '');
+      if (!iso) {
+        preview.textContent = 'Chưa đặt ngày nhập viện';
+        return;
+      }
+      const info = this.getAdmissionDateInfo({ ngay_nhap_vien: iso });
+      preview.textContent = info ? info.tooltip : '';
+    } else if (mode === 'dengue') {
+      const iso = this.parseClinicalDateToIso(document.getElementById('cdpDengueDateInput')?.value || '');
+      const sess = document.getElementById('cdpDengueSessionSelect')?.value || '';
+      const btns = pop.querySelectorAll('#cdpQuickDays .cdp-day-btn');
+      btns.forEach(b => b.classList.remove('active'));
+      if (!iso) {
+        preview.innerHTML = 'Chưa chọn ngày khởi phát sốt SXH';
+        return;
+      }
+      const info = this.getDengueDayInfo({ dengue_onset_date: iso, dengue_onset_session: sess });
+      if (!info) return;
+      btns.forEach(b => {
+        if (Number(b.dataset.day) === info.dayNum) b.classList.add('active');
+      });
+      const todayShort = this.formatClinicalIsoToDMY(this.getTodayIso(), true);
+      preview.innerHTML = info.dayNum >= 1
+        ? `<span class="dengue-preview-pill pill-dengue-${info.level}">🦟 Hôm nay (${todayShort}): <strong>Ngày ${info.dayNum}</strong> · ${this.escape(info.phaseLabel)}</span>`
+        : `Ngày khởi phát: ${this.escape(info.onsetDMY)}`;
+    }
+  }
+
+  async saveClinicalDatePopover() {
+    const pop = document.getElementById('clinicalDatePopover');
+    if (!pop) return;
+    const patientId = pop.dataset.patientId;
+    const mode = pop.dataset.mode;
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) {
+      this.closeClinicalDatePopover();
+      return;
+    }
+
+    const patch = {};
+    if (mode === 'admission') {
+      patch.ngay_nhap_vien = this.parseClinicalDateToIso(document.getElementById('cdpAdmissionInput')?.value || '');
+    } else if (mode === 'dengue') {
+      patch.dengue_onset_date = this.parseClinicalDateToIso(document.getElementById('cdpDengueDateInput')?.value || '');
+      patch.dengue_onset_session = document.getElementById('cdpDengueSessionSelect')?.value || '';
+    } else if (mode === 'antibiotic') {
+      const rows = Array.from(pop.querySelectorAll('#cdpAbxList .cdp-abx-row'));
+      const courses = [];
+      rows.forEach((row, idx) => {
+        const startIso = this.parseClinicalDateToIso(row.querySelector('.cdp-abx-date')?.value || '');
+        if (!startIso) return;
+        const name = String(row.querySelector('.cdp-abx-name')?.value || '').trim();
+        courses.push({
+          id: row.dataset.abxId || `abx_${Date.now()}_${idx}`,
+          name,
+          start_date: startIso
+        });
+      });
+      patch.antibiotic_courses = courses;
+    }
+
+    this.closeClinicalDatePopover();
+    await this.updatePatient(patientId, patch);
+    if (window.updateSaveStatus) {
+      const label = mode === 'admission' ? 'ngày nhập viện' : (mode === 'dengue' ? 'ngày bệnh SXH Dengue' : 'ngày sử dụng kháng sinh');
+      window.updateSaveStatus(`✓ Đã cập nhật ${label}`);
     }
   }
 
@@ -4252,9 +5147,45 @@ class PatientController {
   // TÍNH NĂNG CHUYỂN ĐỔI NGÀY MỚI (BẢO TOÀN DỮ LIỆU - KHÔNG XÓA - KHÔNG THAY ĐỔI)
   // ==============================================================================
   
-  // 1. BẢO TOÀN DỮ LIỆU LỊCH SỬ CỤC BỘ (KHÔNG TỰ Ý XÓA STORAGE NGÀY CŨ)
+  // 1. DỌN CACHE NGÀY CŨ TRONG LOCALSTORAGE (CHỈ XÓA CÁC NGÀY < cutoffIso, GIỮ HÔM NAY & HÔM QUA)
   cleanupLegacyOldDateStorage() {
-    // Bảo toàn dữ liệu: Tuyệt đối không xóa bất kỳ key lưu trữ ngày cũ nào trong localStorage
+    // Chỉ dọn cục bộ khi được gọi tường minh qua cleanupOldLocalDateCache(cutoffIso)
+  }
+
+  cleanupOldLocalDateCache(cutoffIso) {
+    if (!cutoffIso || !/^\d{4}-\d{2}-\d{2}$/.test(cutoffIso)) return 0;
+    const prefix = CONFIG.STORAGE_KEYS.DOCTOR_SPACE_PREFIX || 'medward_doc_space_';
+    const keysToDelete = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(prefix)) continue;
+
+        let keyIso = null;
+        const dmyMatch = key.match(/_(\d{2})_(\d{2})_(\d{4})$/);
+        const ymdMatch = key.match(/_(\d{4})_(\d{2})_(\d{2})$/);
+        if (dmyMatch) {
+          keyIso = `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+        } else if (ymdMatch) {
+          keyIso = `${ymdMatch[1]}-${ymdMatch[2]}-${ymdMatch[3]}`;
+        }
+
+        if (keyIso && keyIso < cutoffIso) {
+          keysToDelete.push(key);
+        }
+      }
+
+      keysToDelete.forEach(k => {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+
+      if (keysToDelete.length > 0) {
+        this.updateStorageHudUI();
+      }
+    } catch (e) {
+      console.warn('Lưu ý dọn cache ngày cũ cục bộ:', e);
+    }
+    return keysToDelete.length;
   }
 
   // 2. NHẬN DIỆN NGƯỜI BỆNH ĐÃ XUẤT VIỆN / RA VIỆN / XIN VỀ / CHUYỂN VIỆN
@@ -4301,20 +5232,36 @@ class PatientController {
       sourceList = sourceList.filter(p => selectedIds.has(p.id));
     }
 
+    const useDateSnapshot = !!window.supabaseService?.supportsPatientUidCol;
+    const nowIso = new Date().toISOString();
+
     const activePatients = sourceList.map((p) => {
-      // Bảo toàn 100% dữ liệu lâm sàng: Giữ nguyên chẩn đoán, y lệnh, cận lâm sàng và toàn bộ trạng thái/nội dung giao ban
+      const prevDateIso = p.report_date && window.supabaseService?.formatDateToISO
+        ? window.supabaseService.formatDateToISO(p.report_date)
+        : p.report_date;
+      const shouldCloneRow = useDateSnapshot && prevDateIso !== todayIso;
+      const stableUid = p.patient_uid || p.id;
+      // Bảo toàn 100% dữ liệu lâm sàng: Tạo dòng mới cho ngày hôm nay (giữ nguyên dòng ngày cũ trên Cloud)
       return {
         ...p,
+        id: shouldCloneRow ? (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()) : p.id,
+        patient_uid: stableUid,
         report_date: todayIso,
+        version: shouldCloneRow ? 1 : (p.version || 1),
+        created_at: shouldCloneRow ? nowIso : (p.created_at || nowIso),
         chan_doan: p.chan_doan || '',
         y_lenh: p.y_lenh || '',
         them_thuoc: p.them_thuoc || '',
         handover_status: p.handover_status || 'none',
         handover_issues: p.handover_issues || '',
         handover_actions: p.handover_actions || '',
-        updated_at: new Date().toISOString()
+        updated_at: nowIso
       };
     });
+
+    // Cập nhật mốc ngày hoạt động trước khi lưu cache cục bộ để không ghi đè cache ngày cũ
+    localStorage.setItem('medward_last_active_date', todayIso);
+    this.currentDate = todayDMY;
 
     // Cập nhật danh sách ngày hôm nay
     this.patientList = activePatients;
@@ -4333,10 +5280,6 @@ class PatientController {
       });
       window.supabaseService.setWorkDayStatus(todayIso, 'active', this.patientList.length);
     }
-
-    // Cập nhật mốc ngày hoạt động
-    localStorage.setItem('medward_last_active_date', todayIso);
-    this.currentDate = todayDMY;
 
     // Cập nhật DOM
     const repDateInput = document.getElementById('reportDate');
@@ -4394,7 +5337,18 @@ class PatientController {
       const d2 = new Date(todayIso);
       let diffDays = Math.round((d2 - d1) / (1000 * 60 * 60 * 24));
       if (isNaN(diffDays) || diffDays < 1) diffDays = 1;
-      this.performSmartDailyRollover(diffDays, lastActive, todayIso, false);
+      this.performSmartDailyRollover(diffDays, lastActive, todayIso, false).then(() => {
+        if (window.authController?.isLoggedIn && window.supabaseService?.maybeAutoPurgeOldData) {
+          setTimeout(() => {
+            window.supabaseService.maybeAutoPurgeOldData().catch(() => {});
+          }, 2000);
+        }
+      }).catch(() => {});
+      return;
+    }
+    // Kể cả khi chưa cần rollover, nếu đã sang ngày dương lịch mới -> tự động re-render để nhảy ngày SXH & Kháng sinh
+    if (this._lastRenderedIsoDate && this._lastRenderedIsoDate !== todayIso) {
+      this.render();
     }
   }
 
@@ -4524,6 +5478,17 @@ class PatientController {
       const badge = document.getElementById('calcAgeBadge');
       if (badge) badge.innerText = '';
     }
+    const admitInput = document.getElementById('editAdmissionDate');
+    if (admitInput) {
+      admitInput.value = this.getTodayIso();
+      this.handleModalAdmissionDateChange();
+    }
+    const dengueDateEl = document.getElementById('editDengueOnsetDate');
+    if (dengueDateEl) dengueDateEl.value = '';
+    const dengueSessEl = document.getElementById('editDengueOnsetSession');
+    if (dengueSessEl) dengueSessEl.value = '';
+    this.handleModalDengueDateChange();
+    this.renderModalAntibioticRows([]);
     const docInput = document.getElementById('editDoctorName');
     if (docInput) docInput.value = myDocName;
     if (document.getElementById('editTrieuChung')) document.getElementById('editTrieuChung').value = '';
@@ -4569,6 +5534,12 @@ class PatientController {
       phong_giuong: this.cleanRoomBedString(patientData.phong_giuong || 'D1.14-1'),
       ten: (patientData.ten || 'BỆNH NHÂN MỚI').trim(),
       nam_sinh_tuoi: (patientData.nam_sinh_tuoi || '').trim(),
+      ngay_nhap_vien: this.parseClinicalDateToIso(patientData.ngay_nhap_vien || ''),
+      dengue_onset_date: this.parseClinicalDateToIso(patientData.dengue_onset_date || ''),
+      dengue_onset_session: String(patientData.dengue_onset_session || '').trim(),
+      antibiotic_courses: Array.isArray(patientData.antibiotic_courses) ? patientData.antibiotic_courses : [],
+      trieu_chung: (patientData.trieu_chung || '').trim(),
+      kham_lam_sang: (patientData.kham_lam_sang || '').trim(),
       chan_doan: (patientData.chan_doan || '').trim(),
       cls: (patientData.cls || '').trim(),
       cls_hien_co: (patientData.cls_hien_co || patientData.cls || '').trim(),
@@ -4585,6 +5556,8 @@ class PatientController {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
+
+    this.normalizeClinicalDatesOnPatient(newPatient);
 
     this.patientList.push(newPatient);
     this.saveLocalCache();
@@ -4673,6 +5646,7 @@ class PatientController {
       report_date: this.patientList[idx].report_date || (window.supabaseService ? window.supabaseService.formatDateToISO(this.currentDate) : this.currentDate),
       updated_at: new Date().toISOString()
     };
+    this.normalizeClinicalDatesOnPatient(updated);
 
     this.patientList[idx] = updated;
     if (this.pendingRealtimePatches && this.pendingRealtimePatches.length > 0) {
@@ -4838,6 +5812,19 @@ class PatientController {
       tuoi: headerRow.findIndex(c => c === 'tuổi' || c === 'age' || (c.includes('tuổi') && !c.includes('năm sinh') && !c.includes('ngày sinh'))),
       nam_sinh_tuoi: headerRow.findIndex(c => c.includes('năm sinh / tuổi') || c.includes('năm sinh/tuổi') || c.includes('ns (tuổi)') || c.includes('ns/tuổi') || ((c.includes('năm sinh') || c.includes('ns')) && c.includes('tuổi'))),
       nam_sinh: headerRow.findIndex(c => c === 'năm sinh' || (c.includes('năm sinh') && !c.includes('tuổi'))),
+      ngay_nhap_vien: headerRow.findIndex(c =>
+        c === 'ngày nhập viện' || c === 'ngay nhap vien' || c === 'ngày vào viện' || c === 'ngay vao vien' ||
+        c === 'ngày vv' || c === 'ngày nv' || c === 'nhập viện' || c === 'vào viện' ||
+        c.includes('ngày nhập viện') || c.includes('ngày vào viện') ||
+        c.includes('ngày giờ vào viện') || c.includes('ngày giờ nhập viện') ||
+        c.includes('admission')
+      ),
+      dengue_onset_date: headerRow.findIndex(c =>
+        c.includes('ngày sốt sxh') || c.includes('ngày khởi phát sxh') || c.includes('ngày bệnh sxh')
+      ),
+      antibiotic_courses: headerRow.findIndex(c =>
+        c.includes('kháng sinh & ngày dùng') || c.includes('kháng sinh (ngày bắt đầu)')
+      ),
       chan_doan: (() => {
         let idx = headerRow.findIndex(c =>
           c === 'chẩn đoán' || c === 'chan doan' || c === 'chẩn đoán xác định' || c === 'chẩn đoán hiện tại' ||
@@ -5010,11 +5997,49 @@ class PatientController {
       let trieuChungVal = mapping.trieu_chung !== -1 ? String(row[mapping.trieu_chung] || '').trim() : '';
       let khamLsVal = mapping.kham_lam_sang !== -1 ? String(row[mapping.kham_lam_sang] || '').trim() : '';
 
-      results.push({
+      // 9. Ngày nhập viện, Ngày khởi phát SXH Dengue & Kháng sinh
+      const ngayNhapVienVal = mapping.ngay_nhap_vien !== -1
+        ? this.parseClinicalDateToIso(row[mapping.ngay_nhap_vien])
+        : '';
+      let dengueOnsetVal = '';
+      let dengueSessionVal = '';
+      if (mapping.dengue_onset_date !== -1 && row[mapping.dengue_onset_date]) {
+        const rawDengue = String(row[mapping.dengue_onset_date]).trim();
+        dengueOnsetVal = this.parseClinicalDateToIso(rawDengue);
+        const lowD = rawDengue.toLowerCase();
+        if (lowD.includes('sáng')) dengueSessionVal = 'sang';
+        else if (lowD.includes('trưa')) dengueSessionVal = 'trua';
+        else if (lowD.includes('chiều')) dengueSessionVal = 'chieu';
+        else if (lowD.includes('tối')) dengueSessionVal = 'toi';
+      }
+      const antibioticCoursesVal = [];
+      if (mapping.antibiotic_courses !== -1 && row[mapping.antibiotic_courses]) {
+        const rawAbxStr = String(row[mapping.antibiotic_courses]).trim();
+        rawAbxStr.split(/[;\n]+/).forEach((part, aIdx) => {
+          const seg = part.trim();
+          if (!seg) return;
+          const dateIso = this.parseClinicalDateToIso(seg);
+          if (!dateIso) return;
+          const colonIdx = seg.indexOf(':');
+          let abxName = colonIdx > 0 ? seg.slice(0, colonIdx).trim() : '';
+          if (abxName.toUpperCase() === 'KS') abxName = '';
+          antibioticCoursesVal.push({
+            id: `abx_imp_${r}_${aIdx}`,
+            name: abxName,
+            start_date: dateIso
+          });
+        });
+      }
+
+      const parsedItem = {
         id: (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()),
         phong_giuong: phongGiuongVal,
         ten: tenVal,
         nam_sinh_tuoi: namSinhTuoiVal,
+        ngay_nhap_vien: ngayNhapVienVal,
+        dengue_onset_date: dengueOnsetVal,
+        dengue_onset_session: dengueSessionVal,
+        antibiotic_courses: antibioticCoursesVal,
         trieu_chung: trieuChungVal,
         kham_lam_sang: khamLsVal,
         chan_doan: cdVal,
@@ -5031,7 +6056,9 @@ class PatientController {
         sort_order: r,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
-      });
+      };
+      this.normalizeClinicalDatesOnPatient(parsedItem);
+      results.push(parsedItem);
     }
 
     return results;
@@ -5149,6 +6176,9 @@ class PatientController {
 
     // Cập nhật Mobile Filter Chips
     this.renderMobileFilterChips();
+
+    // Ghi nhận ngày dương lịch vừa render để tự động nhảy ngày qua 0h
+    this._lastRenderedIsoDate = this.getTodayIso();
 
     // Render Bảng Desktop
     this.renderDesktopTable(filtered);
@@ -5486,12 +6516,13 @@ class PatientController {
       tr.innerHTML = `
         <td class="col-stt">${idx + 1}</td>
         
-        <!-- CỘT 2: HÀNH CHÍNH (P/G, HỌ TÊN, NS) -->
+        <!-- CỘT 2: HÀNH CHÍNH (P/G, HỌ TÊN, NS, NGÀY NHẬP VIỆN) -->
         <td class="col-admin" style="border-left: 3.5px solid ${roomTheme.accent};">
           <div class="med-admin-cell">
             <span class="med-admin-room" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};" title="Buồng - Giường">${this.escape(p.phong_giuong || 'Chưa xếp')}</span>
             <span class="med-admin-name" title="Họ và tên người bệnh">${this.escape(p.ten || '')}</span>
             <span class="med-admin-age" title="Năm sinh / Tuổi">${this.escape(p.nam_sinh_tuoi || '')}</span>
+            ${this.renderAdminAdmissionHtml(p)}
           </div>
         </td>
 
@@ -5574,6 +6605,7 @@ class PatientController {
         <td class="col-a col-cd-wrap med-cell-has-float-tools">
           <div class="med-cd-cell">
             <div class="med-cell-tools med-cell-tools-float no-print">
+              <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">🦟</button>
               <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
               ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
               <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
@@ -5585,6 +6617,7 @@ class PatientController {
                  oninput="window.patientController.handleCellInput('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)"
                  onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'chan_doan', this)"
                  onblur="window.patientController.handleCellBlur('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.chan_doan || '')}</div>
+            ${this.renderDengueDayBarHtml(p, 'table')}
             <div class="med-a-metrics-slot">${this.renderDiagnosisMetricsFooter(p, false)}</div>
           </div>
         </td>
@@ -5594,6 +6627,7 @@ class PatientController {
           <div class="med-dual-cell">
             <div class="med-tier tier-orders med-cell-has-float-tools" onclick="this.querySelector('.med-cell-editor')?.focus()">
               <div class="med-cell-tools med-cell-tools-float no-print">
+                <button type="button" class="btn-micro-tool btn-micro-abx" title="Chọn ngày bắt đầu Kháng sinh (tự tính ngày lên)" aria-label="Theo dõi ngày kháng sinh" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic')">💊</button>
                 <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'y_lenh')">${this.renderMicroSvg('number')}</button>
                 ${this.renderBulletMicroBtn(p.id, 'y_lenh', '.med-tier')}
                 <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'y_lenh')">${this.renderMicroSvg('highlight')}</button>
@@ -5605,6 +6639,7 @@ class PatientController {
                    oninput="window.patientController.handleCellInput('${p.id}', 'y_lenh', window.patientController.getClinicalCellContent(this), this)"
                    onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'y_lenh', this)"
                    onblur="window.patientController.handleCellBlur('${p.id}', 'y_lenh', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.y_lenh || '')}</div>
+              ${this.renderAntibioticBarHtml(p, 'table')}
             </div>
             <div class="med-tier-divider"></div>
             <div class="med-tier tier-rx ${p.them_thuoc ? 'has-content' : 'is-empty-tier'}" onclick="this.querySelector('.med-cell-editor')?.focus()">
@@ -5779,12 +6814,21 @@ class PatientController {
         <div class="card-body" onclick="window.patientController.openPatientDetailModal('${p.id}')">
           <div class="card-name-row">
             <h3 class="patient-name">${this.escape(p.ten || 'BỆNH NHÂN CHƯA TÊN')}</h3>
-            <span class="patient-age">${this.escape(p.nam_sinh_tuoi || '')}</span>
+            <div class="card-meta-right">
+              <span class="patient-age">${this.escape(p.nam_sinh_tuoi || '')}</span>
+              ${(() => {
+                const adm = this.getAdmissionDateInfo(p);
+                return adm
+                  ? `<button type="button" class="card-admit-badge" title="${this.escape(adm.tooltip)}" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">NV: ${this.escape(adm.shortDMY)}</button>`
+                  : '';
+              })()}
+            </div>
           </div>
 
           <div class="card-diagnosis-box">
             <strong>(A) Chẩn đoán &amp; Vấn đề:</strong>
             <div>${this.formatClinicalDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
+            ${this.renderDengueDayBarHtml(p, 'mobile')}
             ${this.renderDiagnosisMetricsFooter(p, false)}
           </div>
 
@@ -5824,6 +6868,7 @@ class PatientController {
               </div>
               <div class="card-tier-content">
                 <div>${this.formatClinicalDisplay(p.y_lenh || '—')}</div>
+                ${this.renderAntibioticBarHtml(p, 'mobile')}
                 ${p.them_thuoc ? `
                   <div class="card-tier-highlight" style="color: #b45309;">
                     <span>💊 Thêm thuốc:</span> ${this.formatClinicalDisplay(p.them_thuoc)}
@@ -6009,6 +7054,17 @@ class PatientController {
       ageInput.value = p.nam_sinh_tuoi || '';
       this.handleAgeYearInput(ageInput);
     }
+    const admitInput = document.getElementById('editAdmissionDate');
+    if (admitInput) {
+      admitInput.value = p.ngay_nhap_vien || '';
+      this.handleModalAdmissionDateChange();
+    }
+    const dengueDateEl = document.getElementById('editDengueOnsetDate');
+    if (dengueDateEl) dengueDateEl.value = p.dengue_onset_date || '';
+    const dengueSessEl = document.getElementById('editDengueOnsetSession');
+    if (dengueSessEl) dengueSessEl.value = p.dengue_onset_session || '';
+    this.handleModalDengueDateChange();
+    this.renderModalAntibioticRows(p.antibiotic_courses || []);
     const docInput = document.getElementById('editDoctorName');
     if (docInput) docInput.value = p.doctor_name || p.handover_by || '';
 
@@ -6223,10 +7279,19 @@ class PatientController {
       finalStatus = CONFIG.HANDOVER_STATUS.NONE;
     }
 
+    const admitDateVal = this.parseClinicalDateToIso(document.getElementById('editAdmissionDate')?.value || '');
+    const dengueOnsetVal = this.parseClinicalDateToIso(document.getElementById('editDengueOnsetDate')?.value || '');
+    const dengueSessionVal = String(document.getElementById('editDengueOnsetSession')?.value || '').trim();
+    const antibioticCoursesVal = this.collectModalAntibioticCourses();
+
     const updateData = {
       phong_giuong: this.cleanRoomBedString(document.getElementById('editRoomBed').value.trim()),
       ten: document.getElementById('editFullName').value.trim(),
       nam_sinh_tuoi: formattedAgeYear,
+      ngay_nhap_vien: admitDateVal,
+      dengue_onset_date: dengueOnsetVal,
+      dengue_onset_session: dengueOnsetVal ? dengueSessionVal : '',
+      antibiotic_courses: antibioticCoursesVal,
       doctor_name: docVal,
       trieu_chung: trieuChungVal,
       kham_lam_sang: khamLsVal,
@@ -7181,18 +8246,30 @@ class PatientController {
 
     return this.patientList.map((p, idx) => {
       const trangThaiGiao = HANDOVER_STATUS_LABEL[p.handover_status] || 'Bình thường';
+      const admitInfo = this.getAdmissionDateInfo(p);
+      const dengueInfo = this.getDengueDayInfo(p);
+      const abxList = this.getAntibioticCoursesInfo(p);
+      const dengueExport = dengueInfo
+        ? `${dengueInfo.onsetDMY}${dengueInfo.sessionLabel ? ` (${dengueInfo.sessionLabel})` : ''} - ${dengueInfo.dayText}`
+        : '';
+      const abxExport = abxList
+        .map(c => `${c.displayName}: ${c.startDMY} (${c.dayText})`)
+        .join('; ');
 
       return {
         'STT': idx + 1,
         'Buồng - Giường': p.phong_giuong || '',
         'Họ và tên': p.ten || '',
         'Năm sinh / Tuổi': p.nam_sinh_tuoi || '',
+        'Ngày nhập viện': admitInfo ? admitInfo.dmy : '',
         'Triệu chứng': this.stripHtmlPreserveNumbers(p.trieu_chung || ''),
         'Khám lâm sàng': this.stripHtmlPreserveNumbers(p.kham_lam_sang || ''),
         'Chẩn đoán': this.stripHtmlPreserveNumbers(p.chan_doan || ''),
+        'Ngày sốt SXH': dengueExport,
         'CLS Hiện có': this.stripHtmlPreserveNumbers(p.cls_hien_co || p.cls || ''),
         'CLS Cần làm': this.stripHtmlPreserveNumbers(p.cls_can_lam || ''),
         'Y lệnh điều trị': this.stripHtmlPreserveNumbers(p.y_lenh || ''),
+        'Kháng sinh & Ngày dùng': abxExport,
         'Thêm thuốc': this.stripHtmlPreserveNumbers(p.them_thuoc || ''),
         'Trạng thái bàn giao': trangThaiGiao,
         'Vấn đề tồn đọng': p.handover_issues || '',
@@ -7221,12 +8298,15 @@ class PatientController {
           { wch: 16 }, // Buồng - Giường
           { wch: 25 }, // Họ và tên
           { wch: 16 }, // Năm sinh / Tuổi
+          { wch: 15 }, // Ngày nhập viện
           { wch: 28 }, // Triệu chứng
           { wch: 28 }, // Khám lâm sàng
           { wch: 38 }, // Chẩn đoán
+          { wch: 24 }, // Ngày sốt SXH
           { wch: 32 }, // CLS Hiện có
           { wch: 24 }, // CLS Cần làm
           { wch: 36 }, // Y lệnh điều trị
+          { wch: 30 }, // Kháng sinh & Ngày dùng
           { wch: 22 }, // Thêm thuốc
           { wch: 24 }, // Trạng thái bàn giao
           { wch: 32 }, // Vấn đề tồn đọng
@@ -7733,6 +8813,25 @@ class PatientController {
     if (ylOld && !ylKeep.includes(ylOld)) {
       keepPatient.y_lenh = ylKeep ? `${ylKeep}\n[Y lệnh ca trùng]: ${ylOld}` : ylOld;
     }
+
+    // Kế thừa ngày nhập viện, ngày SXH Dengue & kháng sinh nếu ca giữ lại chưa có
+    if (!keepPatient.ngay_nhap_vien && removePatient.ngay_nhap_vien) {
+      keepPatient.ngay_nhap_vien = removePatient.ngay_nhap_vien;
+    }
+    if (!keepPatient.dengue_onset_date && removePatient.dengue_onset_date) {
+      keepPatient.dengue_onset_date = removePatient.dengue_onset_date;
+      keepPatient.dengue_onset_session = removePatient.dengue_onset_session || '';
+    }
+    if (Array.isArray(removePatient.antibiotic_courses) && removePatient.antibiotic_courses.length > 0) {
+      const existing = Array.isArray(keepPatient.antibiotic_courses) ? [...keepPatient.antibiotic_courses] : [];
+      removePatient.antibiotic_courses.forEach(rc => {
+        if (!rc?.start_date) return;
+        const dup = existing.some(ec => (ec.name || '').toLowerCase() === (rc.name || '').toLowerCase() && ec.start_date === rc.start_date);
+        if (!dup) existing.push(rc);
+      });
+      keepPatient.antibiotic_courses = existing;
+    }
+    this.normalizeClinicalDatesOnPatient(keepPatient);
 
     // Kế thừa báo động đỏ nếu ca bị xóa có báo động đỏ mà ca giữ lại chưa có
     if (removePatient.handover_status === CONFIG.HANDOVER_STATUS.CRITICAL && keepPatient.handover_status !== CONFIG.HANDOVER_STATUS.CRITICAL) {

@@ -19,8 +19,12 @@ const CONFIG = {
     ACTIVE_WORKSPACE: 'medward_active_workspace_v2',
     DOCTOR_SPACE_PREFIX: 'medward_doc_space_',
     CUSTOM_ABBREVIATIONS: 'medward_custom_abbreviations_v2',
-    AUTO_LOCK_MINUTES: 'medward_auto_lock_minutes_v2'
+    AUTO_LOCK_MINUTES: 'medward_auto_lock_minutes_v2',
+    CLOUD_RETENTION: 'medward_cloud_retention_v2'
   },
+
+  // CHÍNH SÁCH GIỮ DỮ LIỆU TRÊN SUPABASE (MẶC ĐỊNH GIỮ HÔM NAY + 1 NGÀY TRƯỚC ĐÓ = 2 NGÀY)
+  CLOUD_RETENTION_KEEP_DAYS: 1,
 
   // TỰ ĐỘNG KHÓA MÀN HÌNH KHI KHÔNG TƯƠNG TÁC (MẶC ĐỊNH 5 PHÚT)
   AUTO_LOCK_DEFAULT_MINUTES: 5,

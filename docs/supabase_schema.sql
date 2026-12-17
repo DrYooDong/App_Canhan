@@ -6,6 +6,7 @@
 
 -- 1. BẬT EXTENSION CẦN THIẾT
 create extension if not exists "uuid-ossp";
+create extension if not exists "pgcrypto";
 
 -- ==============================================================================
 -- 2. BẢNG HỒ SƠ BÁC SĨ (PROFILES)
@@ -20,7 +21,8 @@ create table if not exists public.profiles (
   hospital text default 'Bệnh viện Đa khoa Khu vực Thủ Đức',
   phone text default '',
   role text default 'doctor',            -- 'admin' (BS. Đông) | 'doctor' | 'nurse'
-  pin text default '123456',             -- Mã PIN mở khóa nhanh 6 số
+  pin text,                              -- Cột cũ (đã thay bằng pin_hash, giữ null để tương thích)
+  pin_hash text,                         -- Mã PIN đã băm bcrypt trên server (không trả ra client)
   is_active boolean default true,
   storage_limit_mb integer default 100,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null,
@@ -54,6 +56,7 @@ create index if not exists idx_work_days_status on public.work_days(status);
 -- ==============================================================================
 create table if not exists public.patients (
   id uuid default gen_random_uuid() primary key,
+  patient_uid uuid not null default gen_random_uuid(), -- ĐỊNH DANH NGƯỜI BỆNH XUYÊN SUỐT CÁC NGÀY
   report_date date not null default current_date,  -- PHÂN VÙNG THEO NGÀY (CỐT LÕI)
   user_id uuid,
   department text default 'Khoa Nhiễm',
@@ -73,6 +76,7 @@ create table if not exists public.patients (
   y_lenh text default '',               -- (P) Y lệnh điều trị chính
   them_thuoc text default '',           -- Thuốc bổ sung trong ngày
   dengue_trends jsonb default '[]'::jsonb, -- Theo dõi diễn tiến Hct & Tiểu cầu (SXH)
+  clinical_dates jsonb default '{}'::jsonb, -- Ngày nhập viện, ngày khởi phát sốt SXH Dengue, lịch dùng kháng sinh
   
   -- BÁC SĨ PHỤ TRÁCH
   doctor_id text default 'doc_dongnh',
@@ -103,9 +107,16 @@ create table if not exists public.patients (
 );
 
 -- Bổ sung cột mới cho bảng đã tồn tại từ phiên bản trước
+alter table public.patients add column if not exists patient_uid uuid;
+update public.patients set patient_uid = id where patient_uid is null;
+alter table public.patients alter column patient_uid set default gen_random_uuid();
+alter table public.patients alter column patient_uid set not null;
 alter table public.patients add column if not exists dengue_trends jsonb default '[]'::jsonb;
+alter table public.patients add column if not exists clinical_dates jsonb default '{}'::jsonb;
 
 -- INDEXES TỐI ƯU TRUY VẤN THEO NGÀY VÀ BÁC SĨ
+create index if not exists idx_patients_patient_uid on public.patients(patient_uid);
+create unique index if not exists idx_patients_uid_report_date on public.patients(patient_uid, report_date);
 create index if not exists idx_patients_report_date on public.patients(report_date);
 create index if not exists idx_patients_date_doctor on public.patients(report_date, doctor_id);
 create index if not exists idx_patients_date_deleted on public.patients(report_date, is_deleted);
@@ -149,15 +160,21 @@ create table if not exists public.department_settings (
 );
 
 -- ==============================================================================
--- 7. CẤP QUYỀN TRUY CẬP (GRANTS) CHO ANON VÀ AUTHENTICATED
--- Cần thiết để các truy vấn API từ client không bị lỗi 403 / 42501 Permission Denied
+-- 7. CẤP QUYỀN TRUY CẬP (GRANTS) — CHẶN ANON TRUY CẬP TRỰC TIẾP BẢNG LÂM SÀNG
 -- ==============================================================================
 grant usage on schema public to anon, authenticated;
-grant all on all tables in schema public to anon, authenticated;
-grant all on all sequences in schema public to anon, authenticated;
+revoke all on all tables in schema public from anon;
+grant select, insert, update, delete on public.patients to authenticated;
+grant select, insert, update, delete on public.work_days to authenticated;
+grant select, insert, update, delete on public.handover_logs to authenticated;
+grant select, insert, update, delete on public.department_settings to authenticated;
+grant select (id, email, username, full_name, title, department, hospital, phone, role, is_active, storage_limit_mb, created_at, updated_at),
+      insert, update, delete on public.profiles to authenticated;
+revoke select (pin, pin_hash) on public.profiles from public, anon, authenticated;
+grant all on all sequences in schema public to authenticated;
 
 -- ==============================================================================
--- 8. THIẾT LẬP BẢO MẬT ROW LEVEL SECURITY (RLS)
+-- 8. THIẾT LẬP BẢO MẬT ROW LEVEL SECURITY (RLS) — CHỈ CHO PHÉP AUTHENTICATED
 -- ==============================================================================
 alter table public.profiles enable row level security;
 alter table public.work_days enable row level security;
@@ -165,44 +182,58 @@ alter table public.patients enable row level security;
 alter table public.handover_logs enable row level security;
 alter table public.department_settings enable row level security;
 
--- Policies: Cho phép đọc ghi thông suốt phục vụ cả tài khoản Supabase Auth và anon key
 drop policy if exists "Profiles access policy" on public.profiles;
-create policy "Profiles access policy" on public.profiles for all using (true) with check (true);
+drop policy if exists "Profiles authenticated policy" on public.profiles;
+create policy "Profiles authenticated policy" on public.profiles
+  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 drop policy if exists "Work days access policy" on public.work_days;
-create policy "Work days access policy" on public.work_days for all using (true) with check (true);
+drop policy if exists "Work days authenticated policy" on public.work_days;
+create policy "Work days authenticated policy" on public.work_days
+  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 drop policy if exists "Patients access policy" on public.patients;
-create policy "Patients access policy" on public.patients for all using (true) with check (true);
+drop policy if exists "Patients authenticated policy" on public.patients;
+create policy "Patients authenticated policy" on public.patients
+  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 drop policy if exists "Handover logs access policy" on public.handover_logs;
-create policy "Handover logs access policy" on public.handover_logs for all using (true) with check (true);
+drop policy if exists "Handover logs authenticated policy" on public.handover_logs;
+create policy "Handover logs authenticated policy" on public.handover_logs
+  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 drop policy if exists "Department settings access policy" on public.department_settings;
-create policy "Department settings access policy" on public.department_settings for all using (true) with check (true);
+drop policy if exists "Department settings authenticated policy" on public.department_settings;
+create policy "Department settings authenticated policy" on public.department_settings
+  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 -- ==============================================================================
 -- 9. KÍCH HOẠT REPLICA IDENTITY FULL & SUPABASE REALTIME AN TOÀN
--- Bắt buộc có REPLICA IDENTITY FULL để nhận đầy đủ payload cũ khi UPDATE / DELETE
+-- KHÔNG đưa bảng profiles vào Realtime để tránh lộ thông tin tài khoản
 -- ==============================================================================
 alter table public.patients replica identity full;
 alter table public.work_days replica identity full;
 alter table public.handover_logs replica identity full;
 alter table public.department_settings replica identity full;
-alter table public.profiles replica identity full;
 
--- Đăng ký bảng vào publication supabase_realtime an toàn (idempotent, không drop làm ngắt kết nối replication)
+-- Đăng ký bảng vào publication supabase_realtime an toàn (idempotent)
 do $$
 declare
   tbl text;
-  tables text[] := array['patients', 'work_days', 'handover_logs', 'department_settings', 'profiles'];
+  tables text[] := array['patients', 'work_days', 'handover_logs', 'department_settings'];
 begin
-  -- Tạo publication supabase_realtime nếu chưa tồn tại
   if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     create publication supabase_realtime;
   end if;
 
-  -- Thêm từng bảng vào publication nếu chưa có
+  -- Gỡ profiles khỏi realtime nếu từng đăng ký trước đây
+  if exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'profiles'
+  ) then
+    alter publication supabase_realtime drop table public.profiles;
+  end if;
+
   foreach tbl in array tables loop
     if not exists (
       select 1 from pg_publication_tables 
@@ -256,23 +287,54 @@ create trigger set_department_settings_updated_at
   for each row execute function public.handle_general_updated_at();
 
 -- ==============================================================================
--- 11. BẢO TOÀN DỮ LIỆU LÂM SÀNG & LỊCH SỬ GIAO BAN TRÊN SUPABASE
--- Tuyệt đối KHÔNG xóa các ca cũ khi qua ngày mới. Toàn bộ hồ sơ bệnh nhân,
--- ca trực và nhật ký giao ban được bảo toàn nguyên vẹn phục vụ tra cứu lâm sàng.
+-- 11. DỌN DỮ LIỆU CŨ TRÊN SUPABASE (GIỮ LẠI HÔM NAY & 1 NGÀY TRƯỚC ĐÓ)
+-- VD: Hôm nay 17/12 (giờ Việt Nam) -> Giữ 17/12 & 16/12, xóa dữ liệu <= 15/12
+-- Không ảnh hưởng đến bảng profiles (bác sĩ) và department_settings (khoa phòng)
 -- ==============================================================================
 
--- Gỡ bỏ trigger tự động cũ nếu trước đây đã lỡ tạo (để khôi phục hoạt động đồng bộ)
+-- Gỡ bỏ trigger tự động cũ nếu trước đây đã tạo
 drop trigger if exists trg_auto_purge_patients on public.patients;
 drop function if exists public.trigger_auto_purge_old_data();
+drop function if exists public.purge_old_medical_data();
 
--- Hàm bảo toàn dữ liệu (No-op: không xóa dữ liệu)
-create or replace function public.purge_old_medical_data()
-returns void
+-- Hàm xóa dữ liệu cũ theo số ngày giữ lại trước hôm nay (mặc định keep_previous_days = 1)
+create or replace function public.purge_old_medical_data(keep_previous_days integer default 1)
+returns jsonb
 language plpgsql
 security definer
 as $$
+declare
+  v_today date := (now() at time zone 'Asia/Ho_Chi_Minh')::date;
+  v_keep integer := greatest(0, coalesce(keep_previous_days, 1));
+  v_cutoff date := (v_today - v_keep);
+  v_deleted_logs integer := 0;
+  v_deleted_patients integer := 0;
+  v_deleted_work_days integer := 0;
 begin
-  -- Dữ liệu được bảo toàn vĩnh viễn - Không thực hiện xóa
-  null;
+  delete from public.handover_logs where report_date < v_cutoff;
+  get diagnostics v_deleted_logs = row_count;
+
+  -- Chỉ xóa ca đã xóa mềm hoặc đã ra viện; ca đang điều trị nằm ở ngày cũ (chưa chuyển ngày) được giữ nguyên
+  delete from public.patients
+  where report_date < v_cutoff
+    and (is_deleted = true or is_discharged = true);
+  get diagnostics v_deleted_patients = row_count;
+
+  delete from public.work_days where report_date < v_cutoff;
+  get diagnostics v_deleted_work_days = row_count;
+
+  return jsonb_build_object(
+    'today', v_today,
+    'cutoff_date', v_cutoff,
+    'handover_logs_deleted', v_deleted_logs,
+    'patients_deleted', v_deleted_patients,
+    'work_days_deleted', v_deleted_work_days
+  );
 end;
 $$;
+
+revoke execute on function public.purge_old_medical_data(integer) from public, anon;
+grant execute on function public.purge_old_medical_data(integer) to authenticated;
+
+-- (Tùy chọn) Nếu bật extension pg_cron trên Supabase để tự động chạy 00:05 giờ VN (17:05 UTC):
+-- select cron.schedule('medward_daily_purge_old_data', '5 17 * * *', $$select public.purge_old_medical_data(1);$$);

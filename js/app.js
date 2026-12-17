@@ -28,6 +28,7 @@ class MedWardApp {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         setTimeout(() => {
+          window.patientController?.checkMidnightRollover?.();
           window.patientController?.syncWithCloudOnResume?.(false);
         }, 150);
       }
@@ -1372,7 +1373,7 @@ class MedWardApp {
 
     try {
       const targetDate = pCtrl.currentDate || null;
-      const syncRes = await window.supabaseService.syncBatchPatients(pCtrl.patientList, targetDate, { isFullReplace: false, doctor, isAll });
+      const syncRes = await window.supabaseService.syncBatchPatients(pCtrl.patientList, targetDate, { isFullReplace: false, doctor, isAll, preferLocal: true });
       const toastMsg = newAddedCount > 0
         ? `✓ Đã thêm ${newAddedCount} người bệnh mới` + (mergedCount > 0 ? ` (hợp nhất ${mergedCount} ca đã có, không trùng lặp)` : '') + '!'
         : `✓ Đã rà soát & cập nhật ${mergedCount} người bệnh đã có (không có ca mới phát sinh)!`;

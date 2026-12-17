@@ -35,7 +35,7 @@
     </script>
 
     <!-- Thư viện Supabase JS Client cho Cloud Database & Realtime Sync -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1"></script>
 
     <!-- Google Fonts: Be Vietnam Pro (Vietnamese Clinical UI), Plus Jakarta Sans & JetBrains Mono (Tabular Data) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -922,6 +922,12 @@
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="15" y2="12"></line><line x1="3" y1="18" x2="9" y2="18"></line></svg>
                             <span class="dropdown-item-text">Sắp xếp theo Buồng &amp; Giường</span>
                         </button>
+                        <div class="dropdown-divider"></div>
+                        <button type="button" class="dropdown-item dropdown-item-danger" id="btnOpenCloudPurge" role="menuitem"
+                            onclick="window.medWardApp?.closeAllToolbarDropdowns?.(); window.authController.openCloudSettingsModal('purge')">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                            <span class="dropdown-item-text">Dọn dữ liệu cũ Supabase (giữ 2 ngày)</span>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -1058,7 +1064,7 @@
                 <thead>
                     <tr>
                         <th class="col-stt" data-tooltip="Số thứ tự"><span class="th-title">STT</span></th>
-                        <th class="col-admin" data-tooltip="Hành chính: Buồng-Giường, Họ tên, Năm sinh &amp; Tuổi"><span
+                        <th class="col-admin" data-tooltip="Hành chính: Buồng-Giường, Họ tên, Năm sinh &amp; Ngày nhập viện"><span
                                 class="th-title">Hành Chính</span></th>
                         <th class="col-s"
                             data-tooltip="(S) - Subjective: Triệu chứng cơ năng, bệnh sử, cảm giác người bệnh"><span
@@ -1241,7 +1247,7 @@
                 <input type="hidden" id="editPatientId">
                 <div id="modalRemoteUpdateAlert" class="modal-remote-update-alert" style="display: none;"></div>
 
-                <div class="form-row">
+                <div class="form-row form-row-admin-3">
                     <div class="form-group">
                         <label>Buồng - Giường (P/G):</label>
                         <input type="text" id="editRoomBed" class="form-control" placeholder="P/G (VD: D1.14-3)">
@@ -1253,6 +1259,17 @@
                             oninput="window.patientController.handleAgeYearInput(this)"
                             onblur="window.patientController.handleAgeYearBlur(this)"
                             onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
+                    </div>
+                    <div class="form-group">
+                        <label><span>Ngày nhập viện:</span><span id="calcAdmitBadge"
+                                class="calc-age-badge"></span></label>
+                        <div class="input-with-quick-btn">
+                            <input type="date" id="editAdmissionDate" class="form-control"
+                                onchange="window.patientController.handleModalAdmissionDateChange()">
+                            <button type="button" class="btn-inline-today"
+                                onclick="window.patientController.setModalAdmissionToday()"
+                                title="Đặt ngày nhập viện là hôm nay">Hôm nay</button>
+                        </div>
                     </div>
                 </div>
 
@@ -1428,6 +1445,41 @@
                     <div id="editDiagnosisRich" class="form-control modal-rich-editor modal-rich-rows-2"
                         contenteditable="true" data-textarea-id="editDiagnosis" data-field="chan_doan"
                         data-placeholder="Chẩn đoán xác định / kèm theo / các vấn đề lâm sàng..."></div>
+                    <!-- THEO DÕI NGÀY BỆNH SXH DENGUE (TỰ ĐỘNG NHẢY NGÀY) -->
+                    <div class="modal-clinical-tracker tracker-dengue" id="modalDengueTracker">
+                        <div class="tracker-header-row">
+                            <span class="tracker-title">🦟 Ngày bệnh SXH Dengue <small>(tự nhảy ngày qua 0h)</small></span>
+                            <button type="button" class="btn-tracker-clear"
+                                onclick="window.patientController.clearModalDengueDate()"
+                                title="Xóa ngày bệnh SXH">Xóa</button>
+                        </div>
+                        <div class="tracker-dengue-controls">
+                            <div class="tracker-date-pair">
+                                <input type="date" id="editDengueOnsetDate" class="form-control tracker-date-input"
+                                    title="Ngày bắt đầu sốt"
+                                    onchange="window.patientController.handleModalDengueDateChange()">
+                                <select id="editDengueOnsetSession" class="form-control tracker-session-select"
+                                    title="Buổi bắt đầu sốt (tùy chọn)"
+                                    onchange="window.patientController.handleModalDengueDateChange()">
+                                    <option value="">Buổi...</option>
+                                    <option value="sang">Sáng</option>
+                                    <option value="trua">Trưa</option>
+                                    <option value="chieu">Chiều</option>
+                                    <option value="toi">Tối</option>
+                                </select>
+                            </div>
+                            <div class="tracker-quick-days" id="modalDengueQuickDays" title="Chọn nhanh hôm nay là ngày thứ mấy">
+                                <button type="button" class="btn-quick-day" data-day="1" onclick="window.patientController.setModalDengueDayNumber(1)">N1</button>
+                                <button type="button" class="btn-quick-day" data-day="2" onclick="window.patientController.setModalDengueDayNumber(2)">N2</button>
+                                <button type="button" class="btn-quick-day" data-day="3" onclick="window.patientController.setModalDengueDayNumber(3)">N3</button>
+                                <button type="button" class="btn-quick-day" data-day="4" onclick="window.patientController.setModalDengueDayNumber(4)">N4</button>
+                                <button type="button" class="btn-quick-day" data-day="5" onclick="window.patientController.setModalDengueDayNumber(5)">N5</button>
+                                <button type="button" class="btn-quick-day" data-day="6" onclick="window.patientController.setModalDengueDayNumber(6)">N6</button>
+                                <button type="button" class="btn-quick-day" data-day="7" onclick="window.patientController.setModalDengueDayNumber(7)">N7</button>
+                            </div>
+                        </div>
+                        <div id="modalDengueDayPreview" class="tracker-dengue-preview"></div>
+                    </div>
                     <div id="modalDiagnosisMetricsBar" class="modal-a-metrics-slot"></div>
                 </div>
 
@@ -1464,6 +1516,45 @@
                     <div id="editOrdersRich" class="form-control modal-rich-editor modal-rich-rows-3"
                         contenteditable="true" data-textarea-id="editOrders" data-field="y_lenh"
                         data-placeholder="Thuốc, dịch truyền, chăm sóc theo dõi..."></div>
+                    <!-- THEO DÕI NGÀY SỬ DỤNG KHÁNG SINH (TỰ ĐỘNG TÍNH NGÀY LÊN) -->
+                    <div class="modal-clinical-tracker tracker-antibiotic" id="modalAntibioticTracker">
+                        <div class="tracker-header-row">
+                            <span class="tracker-title">💊 Theo dõi ngày Kháng sinh <small>(tự tính ngày lên mỗi ngày)</small></span>
+                            <button type="button" class="btn-tracker-add"
+                                onclick="window.patientController.addModalAntibioticRow()">+ Thêm KS</button>
+                        </div>
+                        <div id="editAntibioticList" class="abx-edit-list"></div>
+                        <datalist id="commonAntibioticsDatalist">
+                            <option value="Ceftriaxone"></option>
+                            <option value="Cefotaxime"></option>
+                            <option value="Ceftazidime"></option>
+                            <option value="Cefepime"></option>
+                            <option value="Cefoperazone/Sulbactam"></option>
+                            <option value="Meropenem"></option>
+                            <option value="Imipenem/Cilastatin"></option>
+                            <option value="Ertapenem"></option>
+                            <option value="Piperacillin/Tazobactam"></option>
+                            <option value="Amoxicillin/Clavulanate"></option>
+                            <option value="Ampicillin/Sulbactam"></option>
+                            <option value="Levofloxacin"></option>
+                            <option value="Ciprofloxacin"></option>
+                            <option value="Moxifloxacin"></option>
+                            <option value="Azithromycin"></option>
+                            <option value="Clarithromycin"></option>
+                            <option value="Doxycycline"></option>
+                            <option value="Vancomycin"></option>
+                            <option value="Teicoplanin"></option>
+                            <option value="Linezolid"></option>
+                            <option value="Metronidazole"></option>
+                            <option value="Clindamycin"></option>
+                            <option value="Gentamicin"></option>
+                            <option value="Amikacin"></option>
+                            <option value="Colistin"></option>
+                            <option value="Trimethoprim/Sulfamethoxazole"></option>
+                            <option value="Acyclovir"></option>
+                            <option value="Oseltamivir"></option>
+                        </datalist>
+                    </div>
                 </div>
 
                 <!-- PHẦN THÊM THUỐC CHO ĐIỀU DƯỠNG -->
@@ -2244,6 +2335,58 @@
                     <button type="submit" class="btn btn-primary" style="width: 100%;">Lưu & Kiểm Tra Kết Nối
                         Cloud</button>
                 </form>
+
+                <!-- KHU VỰC DỌN DỮ LIỆU CŨ TRÊN SUPABASE (CHỈ GIỮ HÔM NAY & 1 NGÀY TRƯỚC ĐÓ) -->
+                <div class="cloud-retention-panel" id="cloudRetentionPanel">
+                    <div class="cloud-retention-header">
+                        <div class="cloud-retention-title">
+                            <span>🧹</span>
+                            <span>Dọn Dữ Liệu Cũ Trên Supabase</span>
+                        </div>
+                        <span class="cloud-retention-badge">Giữ 2 ngày gần nhất</span>
+                    </div>
+
+                    <div class="cloud-retention-policy">
+                        <div class="cloud-retention-row">
+                            <span class="cloud-policy-dot dot-keep"></span>
+                            <span><strong>Giữ lại:</strong> <span id="cloudKeepDatesText">Hôm nay &amp; Hôm qua</span></span>
+                        </div>
+                        <div class="cloud-retention-row">
+                            <span class="cloud-policy-dot dot-delete"></span>
+                            <span><strong>Xóa vĩnh viễn:</strong> <span id="cloudDeleteBeforeText">Trước ngày hôm qua</span></span>
+                        </div>
+                    </div>
+
+                    <div id="cloudPurgePreviewBox" class="cloud-purge-preview is-muted">
+                        <span>Nhấn "Kiểm tra" để xem số lượng dữ liệu cũ trên Supabase.</span>
+                    </div>
+
+                    <div class="cloud-retention-options">
+                        <label class="cloud-retention-check">
+                            <input type="checkbox" id="chkAutoPurgeCloud" checked
+                                onchange="window.authController.handleToggleAutoPurge(this.checked)">
+                            <span>Tự động xóa dữ liệu cũ hơn 1 ngày mỗi ngày khi mở ứng dụng</span>
+                        </label>
+                        <label class="cloud-retention-check">
+                            <input type="checkbox" id="chkPurgeLocalCache" checked
+                                onchange="window.authController.handleToggleCleanLocalCache(this.checked)">
+                            <span>Đồng thời dọn bộ nhớ đệm (cache) ngày cũ trên thiết bị này</span>
+                        </label>
+                    </div>
+
+                    <div class="cloud-retention-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnInspectOldCloudData"
+                            onclick="window.authController.handleInspectOldCloudData(false)">
+                            🔍 Kiểm tra dữ liệu cũ
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm" id="btnPurgeOldCloudData"
+                            onclick="window.authController.handlePurgeOldCloudData()">
+                            🗑️ Xóa dữ liệu cũ trên Supabase
+                        </button>
+                    </div>
+
+                    <div id="cloudLastPurgeInfo" class="cloud-last-purge-info" style="display: none;"></div>
+                </div>
             </div>
         </div>
     </div>

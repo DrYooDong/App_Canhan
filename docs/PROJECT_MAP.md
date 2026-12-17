@@ -14,6 +14,11 @@ Tài liệu này tra cứu nhanh các ID giao diện trong `index.html` và các
 | `editRoomBed` | `<input type="text">` | Buồng - Giường (P/G) | Gán `p.phong_giuong` | `savePatientFromDetailModal()` |
 | `editAgeYear` | `<input type="text">` | Năm sinh / Tuổi (NS) | Gán `p.nam_sinh_tuoi` | `formatBirthYearAge()` |
 | `calcAgeBadge` | `<span>` | Huy hiệu tính tuổi nhanh | `handleAgeYearInput()` | Hiển thị `(X tuổi)` |
+| `editAdmissionDate` | `<input type="date">` | Ngày nhập viện (hiển thị cột Hành Chính) | Gán `p.ngay_nhap_vien` | `savePatientFromDetailModal()` |
+| `calcAdmitBadge` | `<span>` | Số ngày nằm viện | `handleModalAdmissionDateChange()` | Hiển thị `(NX nằm viện)` |
+| `editDengueOnsetDate` | `<input type="date">` | Ngày bắt đầu sốt SXH Dengue (tự nhảy ngày) | Gán `p.dengue_onset_date` | `savePatientFromDetailModal()` |
+| `editDengueOnsetSession` | `<select>` | Buổi khởi phát sốt SXH (Sáng/Trưa/Chiều/Tối) | Gán `p.dengue_onset_session` | `savePatientFromDetailModal()` |
+| `editAntibioticList` | `<div>` | Danh sách kháng sinh & ngày bắt đầu (tự tính ngày) | `renderModalAntibioticRows()` | `collectModalAntibioticCourses()` |
 | `editFullName` | `<input type="text">` | Họ và tên người bệnh | Gán `p.ten` (in hoa) | `savePatientFromDetailModal()` |
 | `editDoctorName` | `<input type="hidden">` | Bác sĩ điều trị / phụ trách | Gán `p.doctor_name` ngầm | Lưu bảo toàn thông tin BS |
 | `editDiagnosis` | `<textarea>` | Chẩn đoán xác định / kèm theo | Gán `p.chan_doan` | Tự động bung từ viết tắt y khoa |

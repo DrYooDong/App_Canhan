@@ -304,6 +304,41 @@
     font-size: 7.5pt !important;
     color: #222222 !important;
   }
+  .med-admin-admit {
+    border: none !important;
+    background: transparent !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin-top: 1px !important;
+    font-size: 7.2pt !important;
+    font-weight: 700 !important;
+  }
+  .med-admin-admit-screen {
+    display: none !important;
+  }
+  .med-admin-admit-print {
+    display: inline !important;
+  }
+  .med-dengue-day-bar,
+  .med-abx-day-bar {
+    margin-top: 2px !important;
+    gap: 2px !important;
+  }
+  .med-clinical-pill {
+    border: 0.6pt solid #000000 !important;
+    background: transparent !important;
+    color: #000000 !important;
+    padding: 0.5px 3.5px !important;
+    font-size: 7.2pt !important;
+    font-weight: 700 !important;
+    box-shadow: none !important;
+  }
+  .med-clinical-pill .pill-ico {
+    display: none !important;
+  }
+  .clinical-date-popover {
+    display: none !important;
+  }
   table.med-table td.col-a {
     background: #fafafa !important;
     -webkit-print-color-adjust: exact !important;

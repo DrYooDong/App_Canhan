@@ -739,8 +739,9 @@ class AuthController {
     }
 
     const doc = this.getSelectedDoctor();
-    if (this.verifyDoctorPin(doc, pin)) {
-      this.unlockSession(doc);
+    const ok = await this.verifyDoctorPinAsync(doc, pin);
+    if (ok) {
+      await this.unlockSession(doc, pin);
     } else {
       this.showMsg(msgEl, `Mã PIN không đúng cho tài khoản "${doc.full_name}"!`, 'error');
       if (pinInput) {
@@ -748,6 +749,18 @@ class AuthController {
         pinInput.focus();
       }
     }
+  }
+
+  async verifyDoctorPinAsync(doc, inputPin) {
+    if (!doc || !inputPin) return false;
+    const cleanPin = String(inputPin).trim();
+    if (window.supabaseService?.isCloudEnabled && doc.username && typeof window.supabaseService.verifyDoctorPinOnCloud === 'function') {
+      const cloudCheck = await window.supabaseService.verifyDoctorPinOnCloud(doc.username, cleanPin);
+      if (cloudCheck && cloudCheck.supported) {
+        return !!cloudCheck.verified;
+      }
+    }
+    return this.verifyDoctorPin(doc, cleanPin);
   }
 
   verifyDoctorPin(doc, inputPin) {
@@ -963,7 +976,12 @@ class AuthController {
     this.saveKnownDoctors();
     this.selectedDoctor = newDoctor;
 
-    // Đồng bộ hồ sơ Bác sĩ mới lên Supabase Cloud (bảng profiles)
+    // Thiết lập phiên Supabase Auth trước khi đồng bộ hồ sơ (đáp ứng RLS chỉ cho phép authenticated)
+    if (window.supabaseService?.ensureAuthenticatedSession) {
+      await window.supabaseService.ensureAuthenticatedSession(newDoctor, pin).catch(() => {});
+    }
+
+    // Đồng bộ hồ sơ Bác sĩ mới lên Supabase Cloud (bảng profiles - băm PIN trên server)
     if (window.supabaseService?.upsertDoctorProfile) {
       window.supabaseService.upsertDoctorProfile(newDoctor).then(() => {
         this.saveKnownDoctors();
@@ -973,11 +991,11 @@ class AuthController {
     this.showMsg(msgEl, `✓ Đăng ký thành công! Đang chuyển vào không gian điều trị của ${fullName}...`, 'success');
 
     setTimeout(() => {
-      this.unlockSession(newDoctor);
+      this.unlockSession(newDoctor, pin);
     }, 550);
   }
 
-  async unlockSession(doctor = null) {
+  async unlockSession(doctor = null, verifiedPin = null) {
     sessionStorage.setItem('medward_session_unlocked', 'true');
     this.isLoggedIn = true;
     this.lockReason = null;
@@ -992,6 +1010,11 @@ class AuthController {
       this.activeDoctor = { ...CONFIG.DEFAULT_DEMO_DOCTOR };
     }
 
+    // Đảm bảo có phiên Supabase Auth (JWT authenticated) trước khi tải dữ liệu bệnh nhân
+    if (window.supabaseService?.isCloudEnabled && typeof window.supabaseService.ensureAuthenticatedSession === 'function') {
+      await window.supabaseService.ensureAuthenticatedSession(this.activeDoctor, verifiedPin).catch(() => {});
+    }
+
     this.saveActiveDoctor();
     this.updateUserUI();
     this.checkLoginGate();
@@ -999,6 +1022,13 @@ class AuthController {
 
     if (window.patientController) {
       await window.patientController.switchWorkspaceDoctor(this.activeDoctor.id);
+    }
+
+    // Tự động dọn dữ liệu cũ trên Supabase (chỉ giữ Hôm nay & Hôm qua) sau khi mở khóa & nạp dữ liệu an toàn
+    if (window.supabaseService?.maybeAutoPurgeOldData) {
+      setTimeout(() => {
+        window.supabaseService.maybeAutoPurgeOldData().catch(() => {});
+      }, 1500);
     }
 
     if (window.showToast) {
@@ -1482,6 +1512,11 @@ class AuthController {
           </button>
         </div>
 
+        <button type="button" class="btn btn-secondary" onclick="window.authController.closeAuthModal(); window.authController.openCloudSettingsModal('purge');" style="width: 100%; justify-content: center; gap: 6px; margin-top: 8px; font-size: 12.5px; font-weight: 600;">
+          <span>☁️</span>
+          <span>Supabase Cloud &amp; Dọn Dữ Liệu Cũ (Giữ 2 Ngày)</span>
+        </button>
+
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
           <button type="button" class="btn btn-primary" onclick="window.authController.enterMyWorkspace()" style="width: 100%; justify-content: center; height: 38px; font-weight: 700;">
             🩺 Vào Bảng Theo Dõi &amp; Y Lệnh
@@ -1578,7 +1613,7 @@ class AuthController {
     this.showMsg(msgEl, '✓ Đã cập nhật hồ sơ cá nhân thành công!', 'success');
   }
 
-  handleGateOtherLogin() {
+  async handleGateOtherLogin() {
     const userVal = document.getElementById('gateOtherUser')?.value?.trim().toLowerCase() || '';
     const passVal = document.getElementById('gateOtherPass')?.value?.trim() || '';
     const msgEl = document.getElementById('gateOtherLoginMsg');
@@ -1600,8 +1635,9 @@ class AuthController {
       return;
     }
 
-    if (this.verifyDoctorPin(found, passVal)) {
-      this.unlockSession(found);
+    const ok = await this.verifyDoctorPinAsync(found, passVal);
+    if (ok) {
+      await this.unlockSession(found, passVal);
     } else {
       this.showMsg(msgEl, `Mã PIN không đúng cho tài khoản "${found.full_name}"!`, 'error');
     }
@@ -1819,7 +1855,7 @@ class AuthController {
     });
   }
 
-  openCloudSettingsModal() {
+  openCloudSettingsModal(focusSection = null) {
     const modal = document.getElementById('cloudSettingsModal');
     if (!modal) return;
     const conf = window.supabaseService?.getConfig?.() || {};
@@ -1850,7 +1886,191 @@ class AuthController {
       devInfo.innerText = `Thiết bị này: ${devName} · Mã phiên: ${status.clientId}`;
     }
 
+    // Cập nhật giao diện Dọn dữ liệu cũ Supabase (giữ Hôm nay & 1 ngày trước)
+    this.renderCloudRetentionSection();
+    this.handleInspectOldCloudData(true);
+
     modal.classList.add('active');
+
+    if (focusSection === 'purge') {
+      setTimeout(() => {
+        const purgePanel = document.getElementById('cloudRetentionPanel');
+        if (purgePanel) {
+          purgePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, 120);
+    }
+  }
+
+  renderCloudRetentionSection() {
+    const svc = window.supabaseService;
+    if (!svc || typeof svc.getRetentionConfig !== 'function') return;
+
+    const cfg = svc.getRetentionConfig();
+    const cutoff = svc.getRetentionCutoffDate(cfg.keepPreviousDays);
+
+    const keepRangeEl = document.getElementById('cloudKeepDatesText');
+    const deleteRangeEl = document.getElementById('cloudDeleteBeforeText');
+    const autoChk = document.getElementById('chkAutoPurgeCloud');
+    const localChk = document.getElementById('chkPurgeLocalCache');
+    const lastInfoEl = document.getElementById('cloudLastPurgeInfo');
+
+    if (keepRangeEl) {
+      keepRangeEl.innerText = cfg.keepPreviousDays > 0
+        ? `${cutoff.todayDMY} & ${cutoff.cutoffDMY}`
+        : `${cutoff.todayDMY}`;
+    }
+    if (deleteRangeEl) {
+      deleteRangeEl.innerText = `Từ ${cutoff.deleteUpToDMY} trở về trước (< ${cutoff.cutoffDMY})`;
+    }
+    if (autoChk) autoChk.checked = !!cfg.autoPurgeEnabled;
+    if (localChk) localChk.checked = !!cfg.cleanLocalCache;
+
+    if (lastInfoEl) {
+      if (cfg.lastPurgeAt && cfg.lastPurgeSummary) {
+        const timeStr = new Date(cfg.lastPurgeAt).toLocaleString('vi-VN');
+        const s = cfg.lastPurgeSummary;
+        const modeLbl = s.isAuto ? 'Tự động' : 'Thủ công';
+        lastInfoEl.innerText = `Lần dọn gần nhất (${modeLbl} · ${timeStr}): đã xóa ${s.patients || 0} ca bệnh, ${s.handoverLogs || 0} nhật ký bàn giao, ${s.workDays || 0} ngày làm việc.`;
+        lastInfoEl.style.display = 'block';
+      } else {
+        lastInfoEl.style.display = 'none';
+      }
+    }
+  }
+
+  handleToggleAutoPurge(enabled) {
+    if (!window.supabaseService?.setRetentionConfig) return;
+    window.supabaseService.setRetentionConfig({ autoPurgeEnabled: !!enabled });
+    if (window.showToast) {
+      window.showToast(enabled
+        ? '✅ Đã bật tự động dọn dữ liệu Supabase cũ hơn 1 ngày mỗi ngày'
+        : '⏸️ Đã tắt tự động dọn dữ liệu cũ trên Supabase');
+    }
+  }
+
+  handleToggleCleanLocalCache(enabled) {
+    if (!window.supabaseService?.setRetentionConfig) return;
+    window.supabaseService.setRetentionConfig({ cleanLocalCache: !!enabled });
+  }
+
+  async handleInspectOldCloudData(silent = false) {
+    const svc = window.supabaseService;
+    const previewEl = document.getElementById('cloudPurgePreviewBox');
+    const purgeBtn = document.getElementById('btnPurgeOldCloudData');
+    const inspectBtn = document.getElementById('btnInspectOldCloudData');
+    if (!svc || !previewEl) return;
+
+    this.renderCloudRetentionSection();
+
+    if (!svc.isCloudEnabled || !svc.client) {
+      previewEl.className = 'cloud-purge-preview is-muted';
+      previewEl.innerHTML = '<span>📡 Chưa kết nối Supabase Cloud. Hãy lưu cấu hình Cloud trước khi kiểm tra dữ liệu cũ.</span>';
+      if (purgeBtn) purgeBtn.disabled = true;
+      return;
+    }
+
+    if (inspectBtn) inspectBtn.disabled = true;
+    previewEl.className = 'cloud-purge-preview is-loading';
+    previewEl.innerHTML = '<span>⏳ Đang quét dữ liệu cũ trên Supabase...</span>';
+
+    const res = await svc.inspectOldCloudData();
+    if (inspectBtn) inspectBtn.disabled = false;
+
+    if (!res?.success) {
+      previewEl.className = 'cloud-purge-preview is-error';
+      previewEl.innerHTML = `<span>⚠️ Không thể kiểm tra dữ liệu cũ: ${this.escape(res?.error?.message || 'Lỗi kết nối Cloud')}</span>`;
+      if (purgeBtn) purgeBtn.disabled = false;
+      return;
+    }
+
+    const { counts, cutoffInfo, oldDatesDMY } = res;
+    if (counts.total === 0) {
+      previewEl.className = 'cloud-purge-preview is-clean';
+      previewEl.innerHTML = `
+        <div class="cloud-purge-summary-line">
+          <strong>✅ Supabase đã gọn gàng!</strong>
+          <span>Không có dữ liệu nào cũ hơn ngày <strong>${this.escape(cutoffInfo.cutoffDMY)}</strong>.</span>
+        </div>
+      `;
+      if (purgeBtn) purgeBtn.disabled = true;
+    } else {
+      previewEl.className = 'cloud-purge-preview is-has-old';
+      const datesPreview = oldDatesDMY.length > 0
+        ? `${oldDatesDMY.slice(0, 6).join(', ')}${oldDatesDMY.length > 6 ? ` (+${oldDatesDMY.length - 6} ngày khác)` : ''}`
+        : `≤ ${cutoffInfo.deleteUpToDMY}`;
+      previewEl.innerHTML = `
+        <div class="cloud-purge-summary-line">
+          <strong>🗂️ Tìm thấy ${counts.total} bản ghi cũ cần xóa (≤ ${this.escape(cutoffInfo.deleteUpToDMY)}):</strong>
+        </div>
+        <div class="cloud-purge-metrics">
+          <span>👤 Bệnh nhân: <strong>${counts.patients}</strong></span>
+          <span>📋 Nhật ký bàn giao: <strong>${counts.handoverLogs}</strong></span>
+          <span>📅 Ngày trực: <strong>${counts.workDays}</strong></span>
+        </div>
+        <div class="cloud-purge-dates">Các ngày cũ trên Cloud: <strong>${this.escape(datesPreview)}</strong></div>
+      `;
+      if (purgeBtn) purgeBtn.disabled = false;
+    }
+
+    if (!silent && window.showToast) {
+      window.showToast(counts.total > 0
+        ? `🔍 Tìm thấy ${counts.total} bản ghi cũ (≤ ${cutoffInfo.deleteUpToDMY}) trên Supabase`
+        : `✅ Không có dữ liệu cũ hơn ${cutoffInfo.cutoffDMY} trên Supabase`);
+    }
+  }
+
+  async handlePurgeOldCloudData() {
+    const svc = window.supabaseService;
+    if (!svc) return;
+
+    const cfg = svc.getRetentionConfig();
+    const cutoff = svc.getRetentionCutoffDate(cfg.keepPreviousDays);
+
+    const confirmed = confirm(
+      `Xác nhận xóa vĩnh viễn dữ liệu cũ trên Supabase?\n\n` +
+      `• Giữ lại: Hôm nay (${cutoff.todayDMY}) và Hôm qua (${cutoff.cutoffDMY})\n` +
+      `• Sẽ xóa vĩnh viễn: Toàn bộ hồ sơ bệnh nhân, nhật ký bàn giao và ngày trực từ ${cutoff.deleteUpToDMY} trở về trước.\n\n` +
+      `Thao tác này không thể hoàn tác. Bạn có muốn tiếp tục?`
+    );
+    if (!confirmed) return;
+
+    const purgeBtn = document.getElementById('btnPurgeOldCloudData');
+    const msgEl = document.getElementById('cloudConfigMessage');
+    const origText = purgeBtn ? purgeBtn.innerHTML : '';
+
+    if (purgeBtn) {
+      purgeBtn.disabled = true;
+      purgeBtn.innerText = '⏳ Đang xóa dữ liệu cũ...';
+    }
+
+    const res = await svc.purgeOldData({
+      keepPreviousDays: cfg.keepPreviousDays,
+      cleanLocalCache: cfg.cleanLocalCache,
+      isAuto: false
+    });
+
+    if (purgeBtn) {
+      purgeBtn.innerHTML = origText;
+    }
+
+    if (res?.success) {
+      this.showMsg(msgEl, `✓ ${res.message}`, 'success');
+      if (window.showToast) {
+        window.showToast({
+          title: '🧹 ĐÃ XÓA DỮ LIỆU CŨ SUPABASE',
+          message: res.message,
+          type: 'success',
+          icon: '☁️',
+          duration: 5000
+        });
+      }
+      this.renderCloudRetentionSection();
+      await this.handleInspectOldCloudData(true);
+    } else {
+      this.showMsg(msgEl, res?.message || 'Không thể xóa dữ liệu cũ trên Supabase', 'error');
+      if (purgeBtn) purgeBtn.disabled = false;
+    }
   }
 
   closeCloudSettingsModal() {
