@@ -19,6 +19,7 @@ Tài liệu này tra cứu nhanh các ID giao diện trong `index.html` và các
 | `editDengueOnsetDate` | `<input type="date">` | Ngày bắt đầu sốt SXH Dengue (tự nhảy ngày) | Gán `p.dengue_onset_date` | `savePatientFromDetailModal()` |
 | `editDengueOnsetSession` | `<select>` | Buổi khởi phát sốt SXH (Sáng/Trưa/Chiều/Tối) | Gán `p.dengue_onset_session` | `savePatientFromDetailModal()` |
 | `editAntibioticList` | `<div>` | Danh sách kháng sinh & ngày bắt đầu (tự tính ngày) | `renderModalAntibioticRows()` | `collectModalAntibioticCourses()` |
+| `modalVitalsTracker` | `<div>` | Bảng ghi nhận sinh hiệu nhanh (`editVitalHr`, `editVitalSbp`/`Dbp`, `editVitalRr`, `editVitalTemp`, `editVitalSpo2`, `editVitalAvpu`/`Gcs`) | `populateModalVitals()` | `collectModalVitals()`, `applyModalVitalsToLsText()` |
 | `editFullName` | `<input type="text">` | Họ và tên người bệnh | Gán `p.ten` (in hoa) | `savePatientFromDetailModal()` |
 | `editDoctorName` | `<input type="hidden">` | Bác sĩ điều trị / phụ trách | Gán `p.doctor_name` ngầm | Lưu bảo toàn thông tin BS |
 | `editDiagnosis` | `<textarea>` | Chẩn đoán xác định / kèm theo | Gán `p.chan_doan` | Tự động bung từ viết tắt y khoa |

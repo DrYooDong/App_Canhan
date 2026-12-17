@@ -1343,6 +1343,90 @@
                     <div id="editKhamLamSangRich" class="form-control modal-rich-editor modal-rich-rows-3"
                         contenteditable="true" data-textarea-id="editKhamLamSang" data-field="kham_lam_sang"
                         data-placeholder="Mạch, HA, Nhiệt, SpO2; Tri giác, Da niêm, Tim, Phổi, Bụng mềm..."></div>
+                    <!-- BẢNG GHI NHẬN SINH HIỆU NHANH & TỰ ĐỘNG TÍNH THANG ĐIỂM -->
+                    <div class="modal-clinical-tracker tracker-vitals" id="modalVitalsTracker">
+                        <div class="tracker-header-row">
+                            <span class="tracker-title">❤️ Sinh hiệu nhanh <small>(tự tính NEWS2, qSOFA, SIRS, SOFA, CURB-65, MAP, SI)</small></span>
+                            <div class="tracker-header-btns">
+                                <button type="button" class="btn-tracker-add"
+                                    onclick="window.patientController.applyModalVitalsToLsText()"
+                                    title="Ghi/Cập nhật khối Sinh hiệu vào văn bản (O) Khám thực thể">📥 Ghi vào LS</button>
+                                <button type="button" class="btn-tracker-clear"
+                                    onclick="window.patientController.clearModalVitals()"
+                                    title="Xóa các ô sinh hiệu">Xóa</button>
+                            </div>
+                        </div>
+                        <div class="modal-vitals-grid">
+                            <div class="vp-field">
+                                <label>Mạch <small>(l/p)</small></label>
+                                <input type="number" id="editVitalHr" class="form-control vp-input" min="30" max="240" step="1"
+                                    placeholder="80" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                            <div class="vp-field vp-field-bp">
+                                <label>Huyết áp <small>(mmHg)</small></label>
+                                <div class="vp-bp-pair">
+                                    <input type="number" id="editVitalSbp" class="form-control vp-input" min="50" max="260" step="1"
+                                        placeholder="120" oninput="window.patientController.handleModalVitalsInput()">
+                                    <span class="vp-bp-slash">/</span>
+                                    <input type="number" id="editVitalDbp" class="form-control vp-input" min="20" max="200" step="1"
+                                        placeholder="70" oninput="window.patientController.handleModalVitalsInput()">
+                                </div>
+                            </div>
+                            <div class="vp-field">
+                                <label>Nhịp thở <small>(l/p)</small></label>
+                                <input type="number" id="editVitalRr" class="form-control vp-input" min="6" max="60" step="1"
+                                    placeholder="18" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                            <div class="vp-field">
+                                <label>Nhiệt độ <small>(°C)</small></label>
+                                <input type="number" id="editVitalTemp" class="form-control vp-input" min="34" max="42.5" step="0.1"
+                                    placeholder="37.0" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                            <div class="vp-field">
+                                <label>SpO₂ <small>(%)</small></label>
+                                <input type="number" id="editVitalSpo2" class="form-control vp-input" min="50" max="100" step="1"
+                                    placeholder="98" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                            <div class="vp-field">
+                                <label>Oxy</label>
+                                <div class="vp-o2-wrap">
+                                    <select id="editVitalO2Mode" class="form-control vp-input"
+                                        onchange="window.patientController.handleModalVitalsInput()">
+                                        <option value="air">Khí trời</option>
+                                        <option value="o2">Thở O₂</option>
+                                    </select>
+                                    <input type="number" id="editVitalO2Flow" class="form-control vp-input vp-o2-flow" min="0.5" max="60" step="0.5"
+                                        placeholder="L/p" style="display:none;" oninput="window.patientController.handleModalVitalsInput()">
+                                </div>
+                            </div>
+                            <div class="vp-field vp-field-span2">
+                                <label>Tri giác &amp; GCS</label>
+                                <div class="vp-mental-pair">
+                                    <select id="editVitalAvpu" class="form-control vp-input"
+                                        onchange="window.patientController.handleModalVitalsInput()">
+                                        <option value="A">Tỉnh táo (A)</option>
+                                        <option value="C">Lú lẫn / Lơ mơ (C)</option>
+                                        <option value="V">Đáp ứng lời nói (V)</option>
+                                        <option value="P">Đáp ứng đau (P)</option>
+                                        <option value="U">Hôn mê (U)</option>
+                                    </select>
+                                    <input type="number" id="editVitalGcs" class="form-control vp-input vp-gcs-input" min="3" max="15" step="1"
+                                        placeholder="GCS" oninput="window.patientController.handleModalVitalsInput()">
+                                </div>
+                            </div>
+                            <div class="vp-field">
+                                <label>CN <small>(kg)</small></label>
+                                <input type="number" id="editVitalWeight" class="form-control vp-input" min="10" max="250" step="0.5"
+                                    placeholder="60" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                            <div class="vp-field">
+                                <label>CC <small>(cm)</small></label>
+                                <input type="number" id="editVitalHeight" class="form-control vp-input" min="100" max="220" step="1"
+                                    placeholder="165" oninput="window.patientController.handleModalVitalsInput()">
+                            </div>
+                        </div>
+                        <div id="modalVitalsScoresBar" class="vp-scores-pills modal-vitals-scores"></div>
+                    </div>
                 </div>
 
                 <!-- (O) PHẦN 2: CẬN LÂM SÀNG (HIỆN CÓ & CẦN LÀM) -->
@@ -1468,7 +1552,7 @@
                                     <option value="toi">Tối</option>
                                 </select>
                             </div>
-                            <div class="tracker-quick-days" id="modalDengueQuickDays" title="Chọn nhanh hôm nay là ngày thứ mấy">
+                            <div class="tracker-quick-days" id="modalDengueQuickDays" title="Chọn nhanh hôm nay là ngày thứ mấy (hỗ trợ cả trên 7 ngày: N8, N9, N10...)">
                                 <button type="button" class="btn-quick-day" data-day="1" onclick="window.patientController.setModalDengueDayNumber(1)">N1</button>
                                 <button type="button" class="btn-quick-day" data-day="2" onclick="window.patientController.setModalDengueDayNumber(2)">N2</button>
                                 <button type="button" class="btn-quick-day" data-day="3" onclick="window.patientController.setModalDengueDayNumber(3)">N3</button>
@@ -1476,6 +1560,14 @@
                                 <button type="button" class="btn-quick-day" data-day="5" onclick="window.patientController.setModalDengueDayNumber(5)">N5</button>
                                 <button type="button" class="btn-quick-day" data-day="6" onclick="window.patientController.setModalDengueDayNumber(6)">N6</button>
                                 <button type="button" class="btn-quick-day" data-day="7" onclick="window.patientController.setModalDengueDayNumber(7)">N7</button>
+                                <button type="button" class="btn-quick-day" data-day="8" onclick="window.patientController.setModalDengueDayNumber(8)">N8</button>
+                                <button type="button" class="btn-quick-day" data-day="9" onclick="window.patientController.setModalDengueDayNumber(9)">N9</button>
+                                <button type="button" class="btn-quick-day" data-day="10" onclick="window.patientController.setModalDengueDayNumber(10)">N10</button>
+                                <label class="dengue-custom-day-wrap" id="modalDengueCustomDayWrap" title="Nhập số ngày bất kỳ (VD: 8, 9, 11, 12...)">
+                                    <span class="dengue-custom-day-prefix">N</span>
+                                    <input type="number" id="editDengueCustomDay" class="dengue-custom-day-input" min="1" max="60" inputmode="numeric" placeholder=">10"
+                                        oninput="window.patientController.handleModalDengueCustomDayInput(this.value)">
+                                </label>
                             </div>
                         </div>
                         <div id="modalDengueDayPreview" class="tracker-dengue-preview"></div>

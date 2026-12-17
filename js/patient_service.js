@@ -1221,16 +1221,592 @@ class PatientController {
       });
     });
 
+    const rawVitals = (p.vitals && typeof p.vitals === 'object' && !Array.isArray(p.vitals))
+      ? p.vitals
+      : ((cd.vitals && typeof cd.vitals === 'object' && !Array.isArray(cd.vitals)) ? cd.vitals : null);
+    const cleanVitals = this.sanitizeStructuredVitals(rawVitals);
+
     p.ngay_nhap_vien = ngayNhapVien;
     p.dengue_onset_date = dengueOnsetDate;
     p.dengue_onset_session = dengueOnsetSession;
     p.antibiotic_courses = antibioticCourses;
+    p.vitals = cleanVitals;
     p.clinical_dates = {
       ngay_nhap_vien: ngayNhapVien,
       dengue_onset_date: dengueOnsetDate,
       dengue_onset_session: dengueOnsetSession,
       antibiotic_courses: antibioticCourses
     };
+    if (cleanVitals && Object.keys(cleanVitals).length > 0) {
+      p.clinical_dates.vitals = cleanVitals;
+    }
+  }
+
+  sanitizeStructuredVitals(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    const parseNum = (val, min, max, decimals = 0) => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Number(String(val).replace(',', '.'));
+      if (!Number.isFinite(n) || n < min || n > max) return null;
+      const factor = Math.pow(10, decimals);
+      return Math.round(n * factor) / factor;
+    };
+    const hr = parseNum(raw.hr, 30, 240, 0);
+    const sbp = parseNum(raw.sbp, 50, 260, 0);
+    const dbp = parseNum(raw.dbp, 20, 200, 0);
+    const rr = parseNum(raw.rr, 6, 60, 0);
+    const temp = parseNum(raw.temp, 34, 42.5, 1);
+    const spo2 = parseNum(raw.spo2, 50, 100, 0);
+    const o2Flow = parseNum(raw.o2Flow, 0.5, 60, 1);
+    const gcs = parseNum(raw.gcs, 3, 15, 0);
+    const weight = parseNum(raw.weight, 10, 250, 1);
+    const height = parseNum(raw.height, 100, 220, 0);
+
+    if (hr !== null) out.hr = hr;
+    if (sbp !== null) out.sbp = sbp;
+    if (dbp !== null && (sbp === null || dbp < sbp)) out.dbp = dbp;
+    if (rr !== null) out.rr = rr;
+    if (temp !== null) out.temp = temp;
+    if (spo2 !== null) out.spo2 = spo2;
+    if (typeof raw.onOxygen === 'boolean') out.onOxygen = raw.onOxygen;
+    if (out.onOxygen && o2Flow !== null) out.o2Flow = o2Flow;
+    if (raw.avpu && ['A', 'C', 'V', 'P', 'U'].includes(String(raw.avpu).toUpperCase())) {
+      out.avpu = String(raw.avpu).toUpperCase();
+    }
+    if (gcs !== null) out.gcs = gcs;
+    if (weight !== null) out.weight = weight;
+    if (height !== null) out.height = height;
+    if (raw.updated_at && typeof raw.updated_at === 'string' && Object.keys(out).length > 0) {
+      out.updated_at = raw.updated_at;
+    }
+    return out;
+  }
+
+  syncStructuredVitalsFromLsText(p) {
+    if (!p || !window.CLSParser?.parseVitalsFromText) return;
+    if (!p.vitals || Object.keys(p.vitals).length === 0) return;
+    const textV = window.CLSParser.parseVitalsFromText(p);
+    const next = { ...p.vitals };
+    ['hr', 'sbp', 'dbp', 'rr', 'temp', 'spo2', 'onOxygen', 'o2Flow', 'gcs', 'avpu', 'weight', 'height'].forEach(k => {
+      if (textV[k] !== undefined) next[k] = textV[k];
+    });
+    p.vitals = this.sanitizeStructuredVitals(next);
+    if (p.clinical_dates && typeof p.clinical_dates === 'object') {
+      if (Object.keys(p.vitals).length > 0) p.clinical_dates.vitals = p.vitals;
+      else delete p.clinical_dates.vitals;
+    }
+  }
+
+  formatVitalsBlockText(v) {
+    if (!v || typeof v !== 'object') return '';
+    const lines = [];
+    if (v.hr !== undefined) lines.push(`+ M: ${v.hr} lần/phút;`);
+    if (v.sbp !== undefined && v.dbp !== undefined) lines.push(`+ Huyết áp: ${v.sbp}/${v.dbp} mmHg`);
+    else if (v.sbp !== undefined) lines.push(`+ Huyết áp tâm thu: ${v.sbp} mmHg`);
+    if (v.rr !== undefined) lines.push(`+ NT: ${v.rr} lần/phút;`);
+    if (v.temp !== undefined) lines.push(`+ T: ${v.temp} độ C`);
+    if (v.spo2 !== undefined) {
+      const o2Suffix = v.onOxygen
+        ? (v.o2Flow ? ` (O2 ${v.o2Flow} l/p)` : ' (thở O2)')
+        : '/KT';
+      lines.push(`SpO2: ${v.spo2}%${o2Suffix}`);
+    } else if (v.onOxygen) {
+      lines.push(v.o2Flow ? `+ Thở O2 ${v.o2Flow} l/p` : '+ Thở oxy hỗ trợ');
+    }
+    if (v.gcs !== undefined && v.gcs < 15) {
+      lines.push(`+ GCS: ${v.gcs}/15`);
+    }
+    if (v.weight !== undefined || v.height !== undefined) {
+      const hw = [];
+      if (v.weight !== undefined) hw.push(`CN: ${v.weight} kg`);
+      if (v.height !== undefined) hw.push(`CC: ${v.height} cm`);
+      lines.push(`+ ${hw.join(', ')}`);
+    }
+    if (!lines.length) return '';
+    return `Sinh hiệu:\n${lines.join('\n')}`;
+  }
+
+  mergeVitalsIntoLsText(existingLs, v) {
+    const block = this.formatVitalsBlockText(v);
+    const plain = this.stripHtmlPreserveNumbers(existingLs || '').trim();
+    if (!block) return existingLs || '';
+    if (!plain) return block;
+
+    const lines = plain.split('\n');
+    const isVitalHeader = (l) => /^\s*(?:[-+*•]\s*)?(?:sinh\s*hiệu|dhst|dấu\s*hiệu\s*sinh\s*tồn)\s*:?\s*$/i.test(l);
+    const isVitalLine = (l) => /^\s*(?:[-+*•]\s*)?(?:mạch|mach|m\s*[:=]|hr\s*[:=]|huyết\s*áp|huyet\s*ap|ha\s*[:=]|bp\s*[:=]|nhịp\s*thở|nhip\s*tho|nt\s*[:=]|rr\s*[:=]|nhiệt\s*độ|nhiệt|temp|t\s*[°º:]|spo2\s*[:=]|gcs\s*[:=]|glasgow\s*[:=]|thở\s*o2|thở\s*oxy|cn\s*[:=]|cân\s*nặng\s*[:=])/i.test(l);
+
+    let startIdx = -1;
+    let endIdx = -1;
+
+    for (let i = 0; i < lines.length; i++) {
+      if (isVitalHeader(lines[i])) {
+        startIdx = i;
+        endIdx = i;
+        let j = i + 1;
+        while (j < lines.length && (isVitalLine(lines[j]) || !lines[j].trim())) {
+          if (isVitalLine(lines[j])) endIdx = j;
+          j++;
+        }
+        break;
+      }
+    }
+
+    if (startIdx === -1) {
+      // Nếu không có dòng tiêu đề "Sinh hiệu:" nhưng có các dòng chỉ số sinh hiệu liên tiếp
+      for (let i = 0; i < lines.length; i++) {
+        if (isVitalLine(lines[i])) {
+          startIdx = i;
+          endIdx = i;
+          let j = i + 1;
+          while (j < lines.length && isVitalLine(lines[j])) {
+            endIdx = j;
+            j++;
+          }
+          break;
+        }
+      }
+    }
+
+    if (startIdx !== -1) {
+      const before = lines.slice(0, startIdx);
+      const after = lines.slice(endIdx + 1);
+      return [...before, block, ...after].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    // Chưa có khối sinh hiệu: chèn ngay đầu (hoặc sau dòng tri giác/da niêm nếu có)
+    let insertAt = 0;
+    while (insertAt < Math.min(lines.length, 2) && /(?:tỉnh|lơ\s*mơ|da\s*niêm|chi\s*ấm|tiếp\s*xúc)/i.test(lines[insertAt])) {
+      insertAt++;
+    }
+    const before = lines.slice(0, insertAt);
+    const after = lines.slice(insertAt);
+    return [...before, block, ...after].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  evaluateVitalChipLevel(key, val, vitals = {}) {
+    if (val === undefined || val === null) return 'ok';
+    switch (key) {
+      case 'hr':
+        if (val <= 40 || val >= 131) return 'danger';
+        if (val <= 50 || val >= 91) return 'warn';
+        return 'ok';
+      case 'bp': {
+        const sbp = vitals.sbp;
+        const pp = vitals.pp;
+        if ((sbp !== undefined && (sbp <= 90 || sbp >= 220)) || (pp !== undefined && pp <= 20)) return 'danger';
+        if ((sbp !== undefined && (sbp <= 100 || sbp >= 160)) || (pp !== undefined && pp <= 25)) return 'warn';
+        return 'ok';
+      }
+      case 'rr':
+        if (val <= 8 || val >= 25) return 'danger';
+        if (val <= 11 || val >= 21) return 'warn';
+        return 'ok';
+      case 'temp':
+        if (val <= 35.0 || val >= 39.1) return 'danger';
+        if (val <= 36.0 || val >= 38.1) return 'warn';
+        return 'ok';
+      case 'spo2':
+        if (val <= 91) return 'danger';
+        if (val <= 95 || vitals.onOxygen) return 'warn';
+        return 'ok';
+      case 'gcs':
+        if (val <= 12) return 'danger';
+        if (val < 15) return 'warn';
+        return 'ok';
+      default:
+        return 'ok';
+    }
+  }
+
+  renderVitalsStripHtml(p, context = 'table') {
+    const vitals = window.CLSParser?.extractVitals ? window.CLSParser.extractVitals(p) : {};
+    const chips = [];
+    const pushChip = (label, lvl, title) => {
+      chips.push(`<span class="vital-chip vital-${lvl}" title="${this.escape(title)}">${this.escape(label)}</span>`);
+    };
+
+    if (vitals.hr !== undefined) {
+      pushChip(`M ${vitals.hr}`, this.evaluateVitalChipLevel('hr', vitals.hr, vitals), `Mạch: ${vitals.hr} lần/phút`);
+    }
+    if (vitals.sbp !== undefined && vitals.dbp !== undefined) {
+      pushChip(`HA ${vitals.sbp}/${vitals.dbp}`, this.evaluateVitalChipLevel('bp', vitals.sbp, vitals), `Huyết áp: ${vitals.sbp}/${vitals.dbp} mmHg (MAP ${vitals.map}, Hiệu áp ${vitals.pp})`);
+    }
+    if (vitals.rr !== undefined) {
+      pushChip(`NT ${vitals.rr}`, this.evaluateVitalChipLevel('rr', vitals.rr, vitals), `Nhịp thở: ${vitals.rr} lần/phút`);
+    }
+    if (vitals.temp !== undefined) {
+      pushChip(`${vitals.temp}°C`, this.evaluateVitalChipLevel('temp', vitals.temp, vitals), `Nhiệt độ: ${vitals.temp} °C`);
+    }
+    if (vitals.spo2 !== undefined) {
+      const o2Txt = vitals.onOxygen ? (vitals.o2Flow ? ` O₂ ${vitals.o2Flow}L` : ' O₂') : '';
+      pushChip(`SpO₂ ${vitals.spo2}%${o2Txt}`, this.evaluateVitalChipLevel('spo2', vitals.spo2, vitals), `SpO₂: ${vitals.spo2}%${vitals.onOxygen ? ' (đang thở O₂)' : ' (khí trời)'}`);
+    }
+    if (vitals.gcs !== undefined && vitals.gcs < 15) {
+      pushChip(`GCS ${vitals.gcs}`, this.evaluateVitalChipLevel('gcs', vitals.gcs, vitals), `Glasgow: ${vitals.gcs}/15`);
+    } else if (vitals.alteredMental === true) {
+      pushChip(`RL tri giác`, 'danger', 'Có rối loạn tri giác');
+    }
+
+    if (chips.length === 0) {
+      if (context === 'mobile') return '';
+      return `
+        <div class="med-vitals-strip is-empty no-print">
+          <button type="button" class="btn-vitals-quick-add"
+            title="Ghi nhận sinh hiệu (Mạch, HA, NT, T°, SpO₂, Tri giác) để tự động tính NEWS2, qSOFA, SIRS, SOFA, MAP, SI"
+            onclick="event.stopPropagation(); window.patientController.openVitalsPopover(this, '${p.id}')">
+            ❤️ + Sinh hiệu
+          </button>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="med-vitals-strip ${context === 'mobile' ? 'is-mobile' : ''} no-print"
+        title="Sinh hiệu đã ghi nhận — Bấm để cập nhật nhanh &amp; xem toàn bộ thang điểm"
+        onclick="event.stopPropagation(); window.patientController.openVitalsPopover(this, '${p.id}')">
+        ${chips.join('')}
+      </div>
+    `;
+  }
+
+  refreshRowVitalsStrip(patientId) {
+    const p = this.patientList.find(x => x.id === patientId);
+    const row = document.querySelector(`#patientTableBody tr.patient-row[data-id="${patientId}"]`);
+    if (!p || !row) return;
+    const slot = row.querySelector('.med-vitals-strip-slot');
+    if (slot) {
+      slot.innerHTML = this.renderVitalsStripHtml(p, 'table');
+    }
+  }
+
+  // ================= POPOVER GHI NHẬN SINH HIỆU NHANH NGAY TẠI Ô LS =================
+
+  openVitalsPopover(anchorEl, patientId) {
+    this.closeClinicalDatePopover();
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) return;
+    this.normalizeClinicalDatesOnPatient(p);
+
+    const v = window.CLSParser?.extractVitals ? window.CLSParser.extractVitals(p) : (p.vitals || {});
+    const avpuVal = v.avpu || (v.alteredMental === true ? 'C' : 'A');
+
+    const pop = document.createElement('div');
+    pop.id = 'clinicalDatePopover';
+    pop.className = 'clinical-date-popover vitals-popover no-print';
+    pop.dataset.patientId = patientId;
+    pop.dataset.mode = 'vitals';
+
+    pop.innerHTML = `
+      <div class="cdp-header">
+        <span>❤️ Ghi nhận Sinh hiệu &amp; Tự tính thang điểm</span>
+        <button type="button" class="cdp-close" onclick="window.patientController.closeClinicalDatePopover()">&times;</button>
+      </div>
+      <div class="cdp-patient-sub">${this.escape(p.ten || '')} ${p.phong_giuong ? `· ${this.escape(p.phong_giuong)}` : ''}</div>
+      <div class="cdp-body vp-body">
+        <div class="vp-grid">
+          <div class="vp-field">
+            <label>Mạch <small>(l/p)</small></label>
+            <input type="number" id="vpHr" class="form-control vp-input" min="30" max="240" step="1" placeholder="80"
+              value="${v.hr !== undefined ? v.hr : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+          <div class="vp-field vp-field-bp">
+            <label>Huyết áp <small>(mmHg)</small></label>
+            <div class="vp-bp-pair">
+              <input type="number" id="vpSbp" class="form-control vp-input" min="50" max="260" step="1" placeholder="120"
+                value="${v.sbp !== undefined ? v.sbp : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+              <span class="vp-bp-slash">/</span>
+              <input type="number" id="vpDbp" class="form-control vp-input" min="20" max="200" step="1" placeholder="70"
+                value="${v.dbp !== undefined ? v.dbp : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+            </div>
+          </div>
+          <div class="vp-field">
+            <label>Nhịp thở <small>(l/p)</small></label>
+            <input type="number" id="vpRr" class="form-control vp-input" min="6" max="60" step="1" placeholder="18"
+              value="${v.rr !== undefined ? v.rr : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+          <div class="vp-field">
+            <label>Nhiệt độ <small>(°C)</small></label>
+            <input type="number" id="vpTemp" class="form-control vp-input" min="34" max="42.5" step="0.1" placeholder="37.0"
+              value="${v.temp !== undefined ? v.temp : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+          <div class="vp-field">
+            <label>SpO₂ <small>(%)</small></label>
+            <input type="number" id="vpSpo2" class="form-control vp-input" min="50" max="100" step="1" placeholder="98"
+              value="${v.spo2 !== undefined ? v.spo2 : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+          <div class="vp-field">
+            <label>Hô hấp / Oxy</label>
+            <div class="vp-o2-wrap">
+              <select id="vpO2Mode" class="form-control vp-input" onchange="window.patientController.updateVitalsPopoverPreview()">
+                <option value="air" ${!v.onOxygen ? 'selected' : ''}>Khí trời</option>
+                <option value="o2" ${v.onOxygen ? 'selected' : ''}>Thở O₂</option>
+              </select>
+              <input type="number" id="vpO2Flow" class="form-control vp-input vp-o2-flow" min="0.5" max="60" step="0.5" placeholder="L/p"
+                style="display:${v.onOxygen ? 'block' : 'none'};"
+                value="${v.o2Flow !== undefined ? v.o2Flow : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+            </div>
+          </div>
+          <div class="vp-field vp-field-span2">
+            <label>Tri giác (AVPU) &amp; GCS</label>
+            <div class="vp-mental-pair">
+              <select id="vpAvpu" class="form-control vp-input" onchange="window.patientController.updateVitalsPopoverPreview()">
+                <option value="A" ${avpuVal === 'A' ? 'selected' : ''}>Tỉnh táo (A)</option>
+                <option value="C" ${avpuVal === 'C' ? 'selected' : ''}>Lú lẫn / Lơ mơ (C)</option>
+                <option value="V" ${avpuVal === 'V' ? 'selected' : ''}>Đáp ứng lời nói (V)</option>
+                <option value="P" ${avpuVal === 'P' ? 'selected' : ''}>Đáp ứng đau (P)</option>
+                <option value="U" ${avpuVal === 'U' ? 'selected' : ''}>Hôn mê (U)</option>
+              </select>
+              <input type="number" id="vpGcs" class="form-control vp-input vp-gcs-input" min="3" max="15" step="1" placeholder="GCS 15"
+                value="${v.gcs !== undefined ? v.gcs : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+            </div>
+          </div>
+          <div class="vp-field">
+            <label>CN <small>(kg)</small></label>
+            <input type="number" id="vpWeight" class="form-control vp-input" min="10" max="250" step="0.5" placeholder="60"
+              value="${v.weight !== undefined ? v.weight : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+          <div class="vp-field">
+            <label>CC <small>(cm)</small></label>
+            <input type="number" id="vpHeight" class="form-control vp-input" min="100" max="220" step="1" placeholder="165"
+              value="${v.height !== undefined ? v.height : ''}" oninput="window.patientController.updateVitalsPopoverPreview()">
+          </div>
+        </div>
+
+        <div class="vp-scores-box">
+          <div class="vp-scores-title">⚡ Thang điểm tự động tính (bấm để mở chi tiết):</div>
+          <div id="vpScoresPreview" class="vp-scores-pills"></div>
+        </div>
+
+        <label class="vp-sync-check">
+          <input type="checkbox" id="vpSyncLsText" checked>
+          <span>Cập nhật khối <strong>Sinh hiệu:</strong> vào ô LS (giữ nguyên phần khám khác)</span>
+        </label>
+      </div>
+      <div class="cdp-footer">
+        <button type="button" class="btn btn-subtle btn-sm" style="color:#dc2626;" onclick="window.patientController.clearVitalsPopover()">Xóa SH</button>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeClinicalDatePopover()">Đóng</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveVitalsPopover()">Lưu sinh hiệu</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(pop);
+
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const popRect = pop.getBoundingClientRect();
+    let top = rect ? (rect.bottom + 6) : 80;
+    let left = rect ? rect.left : Math.max(12, (window.innerWidth - popRect.width) / 2);
+
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, window.innerWidth - popRect.width - 12);
+    }
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, window.innerHeight - popRect.height - 12);
+    }
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.left = `${Math.round(left)}px`;
+
+    this.updateVitalsPopoverPreview();
+    setTimeout(() => document.getElementById('vpHr')?.focus(), 30);
+
+    this._clinicalPopoverOutsideHandler = (ev) => {
+      if (!pop.contains(ev.target) && (!anchorEl || !anchorEl.contains(ev.target))) {
+        this.closeClinicalDatePopover();
+      }
+    };
+    this._clinicalPopoverKeyHandler = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        this.closeClinicalDatePopover();
+      } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        this.saveVitalsPopover();
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener('mousedown', this._clinicalPopoverOutsideHandler, true);
+      document.addEventListener('keydown', this._clinicalPopoverKeyHandler, true);
+    }, 0);
+  }
+
+  _readVitalsFromInputs(prefix) {
+    const o2Mode = document.getElementById(`${prefix}O2Mode`)?.value || 'air';
+    const onOxygen = o2Mode === 'o2';
+    const flowEl = document.getElementById(`${prefix}O2Flow`);
+    if (flowEl) flowEl.style.display = onOxygen ? 'block' : 'none';
+
+    const raw = {
+      hr: document.getElementById(`${prefix}Hr`)?.value,
+      sbp: document.getElementById(`${prefix}Sbp`)?.value,
+      dbp: document.getElementById(`${prefix}Dbp`)?.value,
+      rr: document.getElementById(`${prefix}Rr`)?.value,
+      temp: document.getElementById(`${prefix}Temp`)?.value,
+      spo2: document.getElementById(`${prefix}Spo2`)?.value,
+      onOxygen,
+      o2Flow: onOxygen ? document.getElementById(`${prefix}O2Flow`)?.value : '',
+      avpu: document.getElementById(`${prefix}Avpu`)?.value || 'A',
+      gcs: document.getElementById(`${prefix}Gcs`)?.value,
+      weight: document.getElementById(`${prefix}Weight`)?.value,
+      height: document.getElementById(`${prefix}Height`)?.value
+    };
+
+    // Chỉ lưu onOxygen/avpu nếu đã nhập ít nhất 1 chỉ số hoặc khác mặc định
+    const hasNumeric = [raw.hr, raw.sbp, raw.dbp, raw.rr, raw.temp, raw.spo2, raw.gcs, raw.weight, raw.height]
+      .some(x => x !== undefined && x !== null && String(x).trim() !== '');
+    if (!hasNumeric && !onOxygen && raw.avpu === 'A') {
+      return {};
+    }
+    return this.sanitizeStructuredVitals({ ...raw, updated_at: new Date().toISOString() });
+  }
+
+  _renderVitalScorePillsHtml(patientDraft, patientId = '', closePopoverOnClick = false) {
+    if (!window.CLSParser?.computeVitalScoreSummary) return '';
+    const { scores } = window.CLSParser.computeVitalScoreSummary(patientDraft);
+    if (!scores.length) {
+      return `<span class="vp-scores-empty">Nhập Mạch, HA, Nhịp thở, Nhiệt độ, SpO₂ để tự tính NEWS2, qSOFA, SIRS, SOFA, MAP, SI...</span>`;
+    }
+    return scores.map(sc => {
+      const clickJs = closePopoverOnClick
+        ? `event.stopPropagation(); window.patientController.closeClinicalDatePopover(); window.clinicalHub?.openModal?.('${sc.toolId}', '${patientId}');`
+        : `event.stopPropagation(); window.clinicalHub?.openModal?.('${sc.toolId}', '${patientId}');`;
+      return `
+        <button type="button" class="vp-score-pill a-metric-${sc.level}" title="${this.escape(sc.tooltip)}" onclick="${clickJs}">
+          <strong>${this.escape(sc.label)}</strong>
+          <span>${this.escape(sc.sub)}</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  updateVitalsPopoverPreview() {
+    const pop = document.getElementById('clinicalDatePopover');
+    const slot = document.getElementById('vpScoresPreview');
+    if (!pop || !slot) return;
+    const pid = pop.dataset.patientId;
+    const base = this.patientList.find(x => x.id === pid) || {};
+    const draftVitals = this._readVitalsFromInputs('vp');
+    const draftPatient = {
+      ...base,
+      kham_lam_sang: Object.keys(draftVitals).length ? this.mergeVitalsIntoLsText(base.kham_lam_sang || '', draftVitals) : (base.kham_lam_sang || ''),
+      vitals: draftVitals
+    };
+    slot.innerHTML = this._renderVitalScorePillsHtml(draftPatient, pid, true);
+  }
+
+  clearVitalsPopover() {
+    ['vpHr', 'vpSbp', 'vpDbp', 'vpRr', 'vpTemp', 'vpSpo2', 'vpO2Flow', 'vpGcs', 'vpWeight', 'vpHeight'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const o2 = document.getElementById('vpO2Mode');
+    if (o2) o2.value = 'air';
+    const avpu = document.getElementById('vpAvpu');
+    if (avpu) avpu.value = 'A';
+    this.updateVitalsPopoverPreview();
+  }
+
+  async saveVitalsPopover() {
+    const pop = document.getElementById('clinicalDatePopover');
+    if (!pop) return;
+    const pid = pop.dataset.patientId;
+    const p = this.patientList.find(x => x.id === pid);
+    if (!p) {
+      this.closeClinicalDatePopover();
+      return;
+    }
+
+    const vitals = this._readVitalsFromInputs('vp');
+    const shouldSyncLs = !!document.getElementById('vpSyncLsText')?.checked;
+    const patch = { vitals };
+    if (shouldSyncLs && Object.keys(vitals).length > 0) {
+      patch.kham_lam_sang = this.mergeVitalsIntoLsText(p.kham_lam_sang || '', vitals);
+    }
+
+    this.closeClinicalDatePopover();
+    await this.updatePatient(pid, patch);
+    if (window.updateSaveStatus) {
+      window.updateSaveStatus('✓ Đã ghi nhận sinh hiệu & cập nhật thang điểm');
+    }
+  }
+
+  // ================= MODAL CHI TIẾT: BẢNG GHI NHẬN SINH HIỆU =================
+
+  populateModalVitals(p) {
+    const v = p && window.CLSParser?.extractVitals ? window.CLSParser.extractVitals(p) : {};
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = (val !== undefined && val !== null) ? String(val) : '';
+    };
+    setVal('editVitalHr', v.hr);
+    setVal('editVitalSbp', v.sbp);
+    setVal('editVitalDbp', v.dbp);
+    setVal('editVitalRr', v.rr);
+    setVal('editVitalTemp', v.temp);
+    setVal('editVitalSpo2', v.spo2);
+    setVal('editVitalO2Flow', v.o2Flow);
+    setVal('editVitalGcs', v.gcs);
+    setVal('editVitalWeight', v.weight);
+    setVal('editVitalHeight', v.height);
+
+    const o2El = document.getElementById('editVitalO2Mode');
+    if (o2El) o2El.value = v.onOxygen ? 'o2' : 'air';
+    const flowEl = document.getElementById('editVitalO2Flow');
+    if (flowEl) flowEl.style.display = v.onOxygen ? 'block' : 'none';
+    const avpuEl = document.getElementById('editVitalAvpu');
+    if (avpuEl) avpuEl.value = v.avpu || (v.alteredMental === true ? 'C' : 'A');
+
+    this.updateModalVitalsScorePreview();
+  }
+
+  collectModalVitals() {
+    return this._readVitalsFromInputs('editVital');
+  }
+
+  handleModalVitalsInput() {
+    this.updateModalVitalsScorePreview();
+    this.updateModalDiagnosisMetricsPreview();
+  }
+
+  updateModalVitalsScorePreview() {
+    const slot = document.getElementById('modalVitalsScoresBar');
+    if (!slot) return;
+    const draft = this.getModalDraftPatient();
+    slot.innerHTML = this._renderVitalScorePillsHtml(draft, draft.id || '', false);
+  }
+
+  applyModalVitalsToLsText() {
+    this.syncAllTextareasFromModalRichEditors();
+    const vitals = this.collectModalVitals();
+    if (!Object.keys(vitals).length) {
+      if (window.showToast) window.showToast('⚠️ Chưa nhập chỉ số sinh hiệu nào để chèn vào LS!');
+      return;
+    }
+    const ta = document.getElementById('editKhamLamSang');
+    const rich = document.getElementById('editKhamLamSangRich');
+    if (!ta) return;
+    const nextLs = this.mergeVitalsIntoLsText(ta.value || '', vitals);
+    ta.value = nextLs;
+    if (rich) rich.innerHTML = this.formatClinicalDisplay(nextLs);
+    this.updateModalVitalsScorePreview();
+    this.updateModalDiagnosisMetricsPreview();
+    if (window.showToast) {
+      window.showToast('✓ Đã cập nhật khối Sinh hiệu vào phần (O) Khám thực thể');
+    }
+  }
+
+  clearModalVitals() {
+    ['editVitalHr', 'editVitalSbp', 'editVitalDbp', 'editVitalRr', 'editVitalTemp', 'editVitalSpo2', 'editVitalO2Flow', 'editVitalGcs', 'editVitalWeight', 'editVitalHeight'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const o2 = document.getElementById('editVitalO2Mode');
+    if (o2) o2.value = 'air';
+    const avpu = document.getElementById('editVitalAvpu');
+    if (avpu) avpu.value = 'A';
+    this.handleModalVitalsInput();
   }
 
   mergeCloudPatientWithLocalClinicalDates(localP, cloudP) {
@@ -1242,6 +1818,7 @@ class PatientController {
       merged.dengue_onset_date = localP.dengue_onset_date;
       merged.dengue_onset_session = localP.dengue_onset_session;
       merged.antibiotic_courses = localP.antibiotic_courses;
+      merged.vitals = localP.vitals;
     } else if (cloudHasCol && cloudP.clinical_dates && typeof cloudP.clinical_dates === 'object') {
       merged.ngay_nhap_vien = cloudP.clinical_dates.ngay_nhap_vien || '';
       merged.dengue_onset_date = cloudP.clinical_dates.dengue_onset_date || '';
@@ -1249,6 +1826,9 @@ class PatientController {
       merged.antibiotic_courses = Array.isArray(cloudP.clinical_dates.antibiotic_courses)
         ? cloudP.clinical_dates.antibiotic_courses
         : [];
+      merged.vitals = (cloudP.clinical_dates.vitals && typeof cloudP.clinical_dates.vitals === 'object')
+        ? cloudP.clinical_dates.vitals
+        : {};
     }
     this.normalizePatientClsAndOrders(merged);
     return merged;
@@ -1478,13 +2058,17 @@ class PatientController {
     const sessEl = document.getElementById('editDengueOnsetSession');
     const previewEl = document.getElementById('modalDengueDayPreview');
     const quickBtns = document.querySelectorAll('#modalDengueQuickDays .btn-quick-day');
+    const customInput = document.getElementById('editDengueCustomDay');
+    const customWrap = document.getElementById('modalDengueCustomDayWrap');
     const iso = this.parseClinicalDateToIso(dateEl?.value || '');
     const session = sessEl?.value || '';
 
     quickBtns.forEach(btn => btn.classList.remove('active'));
+    if (customWrap) customWrap.classList.remove('active');
     if (!iso) {
+      if (customInput && document.activeElement !== customInput) customInput.value = '';
       if (previewEl) {
-        previewEl.innerHTML = `<span class="dengue-preview-empty">Chọn ngày khởi phát sốt hoặc bấm nhanh N1–N7 để tự động nhảy ngày mỗi 0h.</span>`;
+        previewEl.innerHTML = `<span class="dengue-preview-empty">Chọn ngày khởi phát sốt, bấm nhanh N1–N10 hoặc nhập số ngày (VD: N8, N9, N11...) để tự động nhảy ngày mỗi 0h.</span>`;
       }
       return;
     }
@@ -1492,9 +2076,22 @@ class PatientController {
     const info = this.getDengueDayInfo({ dengue_onset_date: iso, dengue_onset_session: session });
     if (!info) return;
 
+    let matchedBtn = false;
     quickBtns.forEach(btn => {
-      if (Number(btn.dataset.day) === info.dayNum) btn.classList.add('active');
+      if (Number(btn.dataset.day) === info.dayNum) {
+        btn.classList.add('active');
+        matchedBtn = true;
+      }
     });
+
+    if (customInput) {
+      if (!matchedBtn && info.dayNum >= 1) {
+        if (document.activeElement !== customInput) customInput.value = String(info.dayNum);
+        if (customWrap) customWrap.classList.add('active');
+      } else if (document.activeElement !== customInput) {
+        customInput.value = '';
+      }
+    }
 
     if (previewEl) {
       const todayShort = this.formatClinicalIsoToDMY(this.getTodayIso(), true);
@@ -1511,14 +2108,28 @@ class PatientController {
     const onsetIso = this.shiftIsoDate(this.getTodayIso(), -(n - 1));
     const dateEl = document.getElementById('editDengueOnsetDate');
     if (dateEl) dateEl.value = onsetIso;
+    const customInput = document.getElementById('editDengueCustomDay');
+    if (customInput && n <= 10 && document.activeElement !== customInput) {
+      customInput.value = '';
+    }
     this.handleModalDengueDateChange();
+  }
+
+  handleModalDengueCustomDayInput(rawVal) {
+    const clean = String(rawVal || '').trim();
+    if (!clean) return;
+    const n = parseInt(clean, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 60) return;
+    this.setModalDengueDayNumber(n);
   }
 
   clearModalDengueDate() {
     const dateEl = document.getElementById('editDengueOnsetDate');
     const sessEl = document.getElementById('editDengueOnsetSession');
+    const customInput = document.getElementById('editDengueCustomDay');
     if (dateEl) dateEl.value = '';
     if (sessEl) sessEl.value = '';
+    if (customInput) customInput.value = '';
     this.handleModalDengueDateChange();
   }
 
@@ -1668,7 +2279,7 @@ class PatientController {
     } else if (mode === 'dengue') {
       const curVal = p.dengue_onset_date || '';
       const curSess = p.dengue_onset_session || '';
-      const quickDayBtns = [1, 2, 3, 4, 5, 6, 7].map(n => `
+      const quickDayBtns = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `
         <button type="button" class="cdp-day-btn" data-day="${n}"
           onclick="window.patientController.setPopoverDengueDay(${n})">N${n}</button>
       `).join('');
@@ -1692,8 +2303,15 @@ class PatientController {
               <option value="toi" ${curSess === 'toi' ? 'selected' : ''}>Tối</option>
             </select>
           </div>
-          <div class="cdp-label" style="margin-top:6px;">Hoặc chọn nhanh hôm nay là:</div>
-          <div class="cdp-quick-days" id="cdpQuickDays">${quickDayBtns}</div>
+          <div class="cdp-label" style="margin-top:6px;">Hoặc chọn nhanh / nhập ngày hôm nay (VD: N8, N9...):</div>
+          <div class="cdp-quick-days" id="cdpQuickDays">
+            ${quickDayBtns}
+            <label class="dengue-custom-day-wrap" id="cdpDengueCustomDayWrap" title="Nhập số ngày bất kỳ (VD: 8, 9, 11, 12...)">
+              <span class="dengue-custom-day-prefix">N</span>
+              <input type="number" id="cdpDengueCustomDay" class="dengue-custom-day-input" min="1" max="60" inputmode="numeric" placeholder=">10"
+                oninput="window.patientController.handlePopoverDengueCustomDayInput(this.value)">
+            </label>
+          </div>
           <div id="cdpPreviewBox" class="cdp-preview"></div>
         </div>
         <div class="cdp-footer">
@@ -1829,14 +2447,28 @@ class PatientController {
     if (!Number.isFinite(n) || n < 1) return;
     const dateEl = document.getElementById('cdpDengueDateInput');
     if (dateEl) dateEl.value = this.shiftIsoDate(this.getTodayIso(), -(n - 1));
+    const customInput = document.getElementById('cdpDengueCustomDay');
+    if (customInput && n <= 10 && document.activeElement !== customInput) {
+      customInput.value = '';
+    }
     this.updatePopoverPreview();
+  }
+
+  handlePopoverDengueCustomDayInput(rawVal) {
+    const clean = String(rawVal || '').trim();
+    if (!clean) return;
+    const n = parseInt(clean, 10);
+    if (!Number.isFinite(n) || n < 1 || n > 60) return;
+    this.setPopoverDengueDay(n);
   }
 
   clearPopoverDengue() {
     const dateEl = document.getElementById('cdpDengueDateInput');
     const sessEl = document.getElementById('cdpDengueSessionSelect');
+    const customInput = document.getElementById('cdpDengueCustomDay');
     if (dateEl) dateEl.value = '';
     if (sessEl) sessEl.value = '';
+    if (customInput) customInput.value = '';
     this.updatePopoverPreview();
   }
 
@@ -1858,16 +2490,32 @@ class PatientController {
       const iso = this.parseClinicalDateToIso(document.getElementById('cdpDengueDateInput')?.value || '');
       const sess = document.getElementById('cdpDengueSessionSelect')?.value || '';
       const btns = pop.querySelectorAll('#cdpQuickDays .cdp-day-btn');
+      const customInput = document.getElementById('cdpDengueCustomDay');
+      const customWrap = document.getElementById('cdpDengueCustomDayWrap');
       btns.forEach(b => b.classList.remove('active'));
+      if (customWrap) customWrap.classList.remove('active');
       if (!iso) {
+        if (customInput && document.activeElement !== customInput) customInput.value = '';
         preview.innerHTML = 'Chưa chọn ngày khởi phát sốt SXH';
         return;
       }
       const info = this.getDengueDayInfo({ dengue_onset_date: iso, dengue_onset_session: sess });
       if (!info) return;
+      let matchedBtn = false;
       btns.forEach(b => {
-        if (Number(b.dataset.day) === info.dayNum) b.classList.add('active');
+        if (Number(b.dataset.day) === info.dayNum) {
+          b.classList.add('active');
+          matchedBtn = true;
+        }
       });
+      if (customInput) {
+        if (!matchedBtn && info.dayNum >= 1) {
+          if (document.activeElement !== customInput) customInput.value = String(info.dayNum);
+          if (customWrap) customWrap.classList.add('active');
+        } else if (document.activeElement !== customInput) {
+          customInput.value = '';
+        }
+      }
       const todayShort = this.formatClinicalIsoToDMY(this.getTodayIso(), true);
       preview.innerHTML = info.dayNum >= 1
         ? `<span class="dengue-preview-pill pill-dengue-${info.level}">🦟 Hôm nay (${todayShort}): <strong>Ngày ${info.dayNum}</strong> · ${this.escape(info.phaseLabel)}</span>`
@@ -2838,6 +3486,21 @@ class PatientController {
     // 1. Cập nhật ngay lập tức vào bộ nhớ RAM
     this.patientList[idx][field] = rawValue;
 
+    // Nếu sửa trực tiếp ô LS, đồng bộ lại sinh hiệu và làm mới dải sinh hiệu + thang điểm realtime
+    if (field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'cls_hien_co') {
+      if (field === 'kham_lam_sang') {
+        this.syncStructuredVitalsFromLsText(this.patientList[idx]);
+      }
+      if (this._liveMetricTimers?.[patientId]) {
+        clearTimeout(this._liveMetricTimers[patientId]);
+      }
+      if (!this._liveMetricTimers) this._liveMetricTimers = {};
+      this._liveMetricTimers[patientId] = setTimeout(() => {
+        this.refreshRowVitalsStrip(patientId);
+        this.refreshRowDiagnosisMetrics(patientId);
+      }, 240);
+    }
+
     // Nếu sửa CLS Hiện có hoặc Cần làm, tự động cập nhật trường tổng hợp cls
     if (field === 'cls_hien_co' || field === 'cls_can_lam') {
       const hc = (this.patientList[idx].cls_hien_co || '').trim();
@@ -2969,7 +3632,11 @@ class PatientController {
         }
       }
 
-      // Cập nhật tức thì dải chỉ số (ΔHct, qSOFA, SOFA, MAP...) ở đáy cột (A) của hàng này
+      // Cập nhật tức thì dải sinh hiệu (LS) và dải chỉ số (ΔHct, qSOFA, SOFA, NEWS2, SIRS, MAP, SI...) ở đáy cột (A)
+      if (field === 'kham_lam_sang') {
+        this.syncStructuredVitalsFromLsText(this.patientList[idx]);
+        this.refreshRowVitalsStrip(patientId);
+      }
       if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'y_lenh' || field === 'nam_sinh_tuoi') {
         this.refreshRowDiagnosisMetrics(patientId);
       }
@@ -3815,6 +4482,7 @@ class PatientController {
   getModalDraftPatient() {
     const id = document.getElementById('editPatientId')?.value || this.currentEditingPatientId || '';
     const base = this.patientList.find(x => x.id === id) || {};
+    const modalVitals = this.collectModalVitals();
     return {
       ...base,
       id,
@@ -3823,7 +4491,8 @@ class PatientController {
       kham_lam_sang: document.getElementById('editKhamLamSang')?.value ?? base.kham_lam_sang ?? '',
       cls_hien_co: document.getElementById('editClsHienCo')?.value ?? base.cls_hien_co ?? '',
       chan_doan: document.getElementById('editDiagnosis')?.value ?? base.chan_doan ?? '',
-      y_lenh: document.getElementById('editOrders')?.value ?? base.y_lenh ?? ''
+      y_lenh: document.getElementById('editOrders')?.value ?? base.y_lenh ?? '',
+      vitals: Object.keys(modalVitals).length > 0 ? modalVitals : (base.vitals || {})
     };
   }
 
@@ -3862,6 +4531,10 @@ class PatientController {
     const clsSlot = document.getElementById('modalClsRecognizedBar');
     if (clsSlot) {
       clsSlot.innerHTML = this.renderClsRecognizedChips(draft.cls_hien_co || '', draft.dengue_trends || []);
+    }
+    const vitalsSlot = document.getElementById('modalVitalsScoresBar');
+    if (vitalsSlot) {
+      vitalsSlot.innerHTML = this._renderVitalScorePillsHtml(draft, draft.id || '', false);
     }
   }
 
@@ -5489,6 +6162,7 @@ class PatientController {
     if (dengueSessEl) dengueSessEl.value = '';
     this.handleModalDengueDateChange();
     this.renderModalAntibioticRows([]);
+    this.clearModalVitals();
     const docInput = document.getElementById('editDoctorName');
     if (docInput) docInput.value = myDocName;
     if (document.getElementById('editTrieuChung')) document.getElementById('editTrieuChung').value = '';
@@ -5538,6 +6212,7 @@ class PatientController {
       dengue_onset_date: this.parseClinicalDateToIso(patientData.dengue_onset_date || ''),
       dengue_onset_session: String(patientData.dengue_onset_session || '').trim(),
       antibiotic_courses: Array.isArray(patientData.antibiotic_courses) ? patientData.antibiotic_courses : [],
+      vitals: (patientData.vitals && typeof patientData.vitals === 'object') ? patientData.vitals : {},
       trieu_chung: (patientData.trieu_chung || '').trim(),
       kham_lam_sang: (patientData.kham_lam_sang || '').trim(),
       chan_doan: (patientData.chan_doan || '').trim(),
@@ -6006,6 +6681,15 @@ class PatientController {
       if (mapping.dengue_onset_date !== -1 && row[mapping.dengue_onset_date]) {
         const rawDengue = String(row[mapping.dengue_onset_date]).trim();
         dengueOnsetVal = this.parseClinicalDateToIso(rawDengue);
+        if (!dengueOnsetVal) {
+          const dayMatch = rawDengue.match(/(?:^|\b)(?:n|ng[àa]y)\s*(\d{1,2})\b/i);
+          if (dayMatch) {
+            const parsedDay = parseInt(dayMatch[1], 10);
+            if (parsedDay >= 1 && parsedDay <= 60) {
+              dengueOnsetVal = this.shiftIsoDate(this.getTodayIso(), -(parsedDay - 1));
+            }
+          }
+        }
         const lowD = rawDengue.toLowerCase();
         if (lowD.includes('sáng')) dengueSessionVal = 'sang';
         else if (lowD.includes('trưa')) dengueSessionVal = 'trua';
@@ -6547,7 +7231,14 @@ class PatientController {
             <div class="med-o-top-row">
               <div class="med-o-pane med-o-ls" onclick="this.querySelector('.med-cell-editor')?.focus()">
                 <div class="med-tier-header">
-                  <span class="med-micro-badge badge-ls">LS</span>
+                  <div class="med-tier-header-left">
+                    <span class="med-micro-badge badge-ls">LS</span>
+                    <button type="button" class="btn-ls-vitals-pill no-print"
+                      title="Ghi nhận sinh hiệu (Mạch, HA, NT, T°, SpO₂, Tri giác) &amp; tự động tính NEWS2, qSOFA, SIRS, SOFA, MAP, SI"
+                      onclick="event.stopPropagation(); window.patientController.openVitalsPopover(this, '${p.id}')">
+                      ❤️ Sinh hiệu
+                    </button>
+                  </div>
                   <div class="med-cell-tools no-print">
                     ${this.renderBulletMicroBtn(p.id, 'kham_lam_sang', '.med-o-pane')}
                     <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'kham_lam_sang')">${this.renderMicroSvg('highlight')}</button>
@@ -6560,6 +7251,7 @@ class PatientController {
                      oninput="window.patientController.handleCellInput('${p.id}', 'kham_lam_sang', window.patientController.getClinicalCellContent(this), this)"
                      onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'kham_lam_sang', this)"
                      onblur="window.patientController.handleCellBlur('${p.id}', 'kham_lam_sang', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.kham_lam_sang || '')}</div>
+                <div class="med-vitals-strip-slot">${this.renderVitalsStripHtml(p, 'table')}</div>
               </div>
               <div class="med-o-pane med-o-cls" onclick="this.querySelector('.med-cell-editor')?.focus()">
                 <div class="med-tier-header">
@@ -6602,14 +7294,16 @@ class PatientController {
         </td>
 
         <!-- CỘT 5: (A) CHẨN ĐOÁN & VẤN ĐỀ -->
-        <td class="col-a col-cd-wrap med-cell-has-float-tools">
+        <td class="col-a col-cd-wrap">
           <div class="med-cd-cell">
-            <div class="med-cell-tools med-cell-tools-float no-print">
-              <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">🦟</button>
-              <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
-              ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
-              <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
-              <button type="button" class="btn-micro-tool" title="Chép Chẩn đoán sang Bệnh án" aria-label="Chép Chẩn đoán" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'chan_doan')">${this.renderMicroSvg('copy')}</button>
+            <div class="med-tier-header med-cd-header no-print">
+              <div class="med-cell-tools no-print">
+                <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">🦟</button>
+                <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
+                ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
+                <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
+                <button type="button" class="btn-micro-tool" title="Chép Chẩn đoán sang Bệnh án" aria-label="Chép Chẩn đoán" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'chan_doan')">${this.renderMicroSvg('copy')}</button>
+              </div>
             </div>
             <div class="med-cell-editor col-editable cd-editor" contenteditable="true"
                  data-patient-id="${p.id}" data-field="chan_doan"
@@ -6846,6 +7540,7 @@ class PatientController {
                 <span>🔬 (O) Thực thể &amp; CLS</span>
               </div>
               <div class="card-tier-content">
+                ${this.renderVitalsStripHtml(p, 'mobile')}
                 ${p.kham_lam_sang ? `
                   <div class="card-mobile-o-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px dashed var(--border);">
                     <div><span style="font-weight: 700; color: #0d9488;">LS:</span> ${this.formatClinicalDisplay(p.kham_lam_sang)}</div>
@@ -7079,6 +7774,7 @@ class PatientController {
     if (document.getElementById('editKhamLamSang')) {
       document.getElementById('editKhamLamSang').value = p.kham_lam_sang || '';
     }
+    this.populateModalVitals(p);
 
     const diagInput = document.getElementById('editDiagnosis');
     if (diagInput) diagInput.value = p.chan_doan || '';
@@ -7283,6 +7979,7 @@ class PatientController {
     const dengueOnsetVal = this.parseClinicalDateToIso(document.getElementById('editDengueOnsetDate')?.value || '');
     const dengueSessionVal = String(document.getElementById('editDengueOnsetSession')?.value || '').trim();
     const antibioticCoursesVal = this.collectModalAntibioticCourses();
+    const vitalsVal = this.collectModalVitals();
 
     const updateData = {
       phong_giuong: this.cleanRoomBedString(document.getElementById('editRoomBed').value.trim()),
@@ -7292,6 +7989,7 @@ class PatientController {
       dengue_onset_date: dengueOnsetVal,
       dengue_onset_session: dengueOnsetVal ? dengueSessionVal : '',
       antibiotic_courses: antibioticCoursesVal,
+      vitals: vitalsVal,
       doctor_name: docVal,
       trieu_chung: trieuChungVal,
       kham_lam_sang: khamLsVal,

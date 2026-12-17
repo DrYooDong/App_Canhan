@@ -237,12 +237,19 @@ class SupabaseService {
         name: String(c.name || '').trim(),
         start_date: String(c.start_date || '').trim()
       }));
-    return {
+    const rawVitals = (p?.vitals && typeof p.vitals === 'object' && !Array.isArray(p.vitals))
+      ? p.vitals
+      : ((base.vitals && typeof base.vitals === 'object' && !Array.isArray(base.vitals)) ? base.vitals : null);
+    const out = {
       ngay_nhap_vien: ngayNhapVien,
       dengue_onset_date: dengueOnsetDate,
       dengue_onset_session: dengueOnsetSession,
       antibiotic_courses: antibioticCourses
     };
+    if (rawVitals && Object.keys(rawVitals).length > 0) {
+      out.vitals = rawVitals;
+    }
+    return out;
   }
 
   // ================= UTILITIES: DATE CONVERSION =================

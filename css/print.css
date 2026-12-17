@@ -336,7 +336,10 @@
   .med-clinical-pill .pill-ico {
     display: none !important;
   }
-  .clinical-date-popover {
+  .clinical-date-popover,
+  .med-vitals-strip,
+  .med-vitals-strip-slot,
+  .btn-ls-vitals-pill {
     display: none !important;
   }
   table.med-table td.col-a {

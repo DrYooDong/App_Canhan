@@ -1011,7 +1011,7 @@
     return null;
   }
 
-  function extractVitals(patient) {
+  function parseVitalsFromText(patient) {
     const ls = stripHtmlPreserveNumbers(patient?.kham_lam_sang || '');
     const s = stripHtmlPreserveNumbers(patient?.trieu_chung || '');
     const cls = stripHtmlPreserveNumbers(patient?.cls_hien_co || '');
@@ -1020,7 +1020,7 @@
     const combinedAll = `${combined}\n${cls}`;
     const vitals = {};
 
-    // Huyết áp (HA: 110/70, Huyết áp 95/60, BP: 90/60)
+    // Huyết áp (HA: 110/70, Huyết áp: 120/70 mmHg, BP: 90/60)
     const bpMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:ha|huyết\s*áp|huyet\s*ap|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i);
     if (bpMatch) {
       const sbp = parseInt(bpMatch[1], 10);
@@ -1028,27 +1028,25 @@
       if (sbp >= 50 && sbp <= 260 && dbp >= 20 && dbp < sbp) {
         vitals.sbp = sbp;
         vitals.dbp = dbp;
-        vitals.map = Math.round((sbp + 2 * dbp) / 3);
-        vitals.pp = sbp - dbp;
       }
     }
 
-    // Mạch / Nhịp tim (M: 96 l/p, Mạch 108, HR: 112)
-    const hrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|nhip\s*tim|hr|m)\s*[:=]\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|hr)\s+(\d{2,3})\s*(?:l\/p|lần|ck\/p|bpm)/i);
+    // Mạch / Nhịp tim (M: 80 lần/phút, M 80 l/p, Mạch 108, HR: 112)
+    const hrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|nhip\s*tim|hr|m)\s*[:=]\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|hr|m)\s+(\d{2,3})\s*(?:l\/p|l\/ph|lần|lan|ck\/p|bpm)/i);
     if (hrMatch) {
       const hr = parseInt(hrMatch[1] || hrMatch[2], 10);
       if (hr >= 30 && hr <= 240) vitals.hr = hr;
     }
 
-    // Nhịp thở (NT: 24, Nhịp thở 26 l/p, RR: 22, TS thở 24)
+    // Nhịp thở (NT: 18 lần/phút, Nhịp thở 26 l/p, RR: 22, TS thở 24)
     const rrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:nt|nhịp\s*thở|nhip\s*tho|ts\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b/i);
     if (rrMatch) {
       const rr = parseInt(rrMatch[1], 10);
       if (rr >= 6 && rr <= 60) vitals.rr = rr;
     }
 
-    // Nhiệt độ (T°: 38.8°C, T: 39.2, Nhiệt độ 38.5, Temp 39, sốt 39.5°C)
-    const tempMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:t\s*[°º]|nhiệt\s*độ|nhiet\s*do|temp|t\s*[:=])\s*[:=]?\s*(3[4-9]|4[0-2])(?:[.,](\d))?\s*[°º]?c?|(?:sốt(?:\s*cao)?)\s*(3[7-9]|4[0-2])(?:[.,](\d))?\s*[°º]c/i);
+    // Nhiệt độ (+ T: 37 độ C, T°: 38.8°C, Nhiệt độ 38.5, Nhiệt: 37,5, Temp 39, sốt 39.5°C)
+    const tempMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:t\s*[°º]|nhiệt\s*độ|nhiet\s*do|nhiệt|nhiet|temp|t\s*[:=])\s*[:=]?\s*(3[4-9]|4[0-2])(?:[.,](\d))?(?:\s*(?:[°º]\s*c?|độ\s*c?))?|(?:sốt(?:\s*cao)?)\s*(3[7-9]|4[0-2])(?:[.,](\d))?\s*(?:[°º]\s*c?|độ)/i);
     if (tempMatch) {
       const intPart = tempMatch[1] || tempMatch[3];
       const decPart = tempMatch[2] || tempMatch[4] || '0';
@@ -1056,17 +1054,24 @@
       if (tVal >= 34.0 && tVal <= 42.5) vitals.temp = tVal;
     }
 
-    // SpO2
+    // SpO2 (SpO2: 98%/KT, SpO2 95% khí trời, SpO2 94%/O2 3 l/p)
     const spo2Match = combinedAll.match(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/i);
     if (spo2Match) {
       const spo2 = parseInt(spo2Match[1], 10);
       if (spo2 >= 50 && spo2 <= 100) vitals.spo2 = spo2;
     }
 
-    // Hỗ trợ Oxy (thở oxy, oxy kính, cannula, mask, HFNC, NKQ, thở máy)
-    if (/(?:thở\s*oxy|oxy\s*kính|oxy\s*canula|cannula|oxy\s*mask|mask\s*túi|hfnc|thở\s*máy|đặt\s*nkq|nội\s*khí\s*quản)/i.test(`${combined}\n${orders}`) &&
-        !/khí\s*trời/i.test(ls)) {
+    // Kiểm tra Khí trời (/KT, khí trời) vs Hỗ trợ Oxy
+    const isRoomAir = /spo2[^\n]{0,18}(?:\/\s*kt\b|khí\s*trời|khi\s*troi|room\s*air)|\bthở\s*khí\s*trời\b/i.test(ls);
+    const o2FlowMatch = `${combined}\n${orders}`.match(/(?:oxy|o2|cannula|canula|mask)[^\n]{0,16}?(\d+(?:[.,]\d)?)\s*(?:l\/p|l\/ph|lít\/phút|lit\/phut|l\b)/i);
+    if (!isRoomAir && /(?:thở\s*oxy|oxy\s*kính|oxy\s*canula|cannula|oxy\s*mask|mask\s*túi|hfnc|thở\s*máy|đặt\s*nkq|nội\s*khí\s*quản|\/\s*o2\b|oxy\s*\d+\s*l)/i.test(`${combined}\n${orders}`)) {
       vitals.onOxygen = true;
+      if (o2FlowMatch) {
+        const flow = parseFloat(o2FlowMatch[1].replace(',', '.'));
+        if (flow > 0 && flow <= 60) vitals.o2Flow = flow;
+      }
+    } else if (isRoomAir) {
+      vitals.onOxygen = false;
     }
 
     // Glasgow (GCS: 13)
@@ -1076,11 +1081,16 @@
       if (gcs >= 3 && gcs <= 15) vitals.gcs = gcs;
     }
 
-    // Rối loạn tri giác
-    if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|hôn\s*mê|lú\s*lẫn|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+    // Rối loạn tri giác & AVPU
+    if (/(?:^|[\s,;:.(\[-])(hôn\s*mê|hon\s*me)(?=$|[\s,;:.\/)\]-])/i.test(combined) || (vitals.gcs && vitals.gcs <= 8)) {
       vitals.alteredMental = true;
-    } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.avpu = 'U';
+    } else if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|lo\s*mo|lú\s*lẫn|lu\s*lan|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.alteredMental = true;
+      vitals.avpu = 'C';
+    } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tinh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
       vitals.alteredMental = false;
+      vitals.avpu = 'A';
     }
 
     // Cân nặng & Chiều cao (CN: 60kg, nặng 58 kg, CC: 165cm)
@@ -1098,6 +1108,77 @@
     // Vận mạch trong y lệnh
     if (/\b(noradrenalin|norepinephrine|dopamin|dobutamin|adrenalin|epinephrine|vasopressin)\b/i.test(orders)) {
       vitals.hasVasopressor = true;
+    }
+
+    return vitals;
+  }
+
+  function extractVitals(patient) {
+    const vitals = parseVitalsFromText(patient);
+
+    // Hợp nhất sinh hiệu có cấu trúc (lưu trong patient.vitals hoặc patient.clinical_dates.vitals)
+    const structured = (patient?.vitals && typeof patient.vitals === 'object')
+      ? patient.vitals
+      : ((patient?.clinical_dates?.vitals && typeof patient.clinical_dates.vitals === 'object')
+        ? patient.clinical_dates.vitals
+        : null);
+
+    if (structured) {
+      const numOrNull = (val, min, max) => {
+        if (val === null || val === undefined || val === '') return null;
+        const n = Number(String(val).replace(',', '.'));
+        return Number.isFinite(n) && n >= min && n <= max ? n : null;
+      };
+      const hr = numOrNull(structured.hr, 30, 240);
+      const sbp = numOrNull(structured.sbp, 50, 260);
+      const dbp = numOrNull(structured.dbp, 20, 200);
+      const rr = numOrNull(structured.rr, 6, 60);
+      const temp = numOrNull(structured.temp, 34, 42.5);
+      const spo2 = numOrNull(structured.spo2, 50, 100);
+      const gcs = numOrNull(structured.gcs, 3, 15);
+      const weight = numOrNull(structured.weight, 10, 250);
+      const height = numOrNull(structured.height, 100, 220);
+      const o2Flow = numOrNull(structured.o2Flow, 0.5, 60);
+
+      if (hr !== null) vitals.hr = Math.round(hr);
+      if (sbp !== null && dbp !== null && dbp < sbp) {
+        vitals.sbp = Math.round(sbp);
+        vitals.dbp = Math.round(dbp);
+      } else if (sbp !== null && vitals.sbp === undefined) {
+        vitals.sbp = Math.round(sbp);
+      }
+      if (rr !== null) vitals.rr = Math.round(rr);
+      if (temp !== null) vitals.temp = Math.round(temp * 10) / 10;
+      if (spo2 !== null) vitals.spo2 = Math.round(spo2);
+      if (typeof structured.onOxygen === 'boolean') {
+        vitals.onOxygen = structured.onOxygen;
+      }
+      if (vitals.onOxygen && o2Flow !== null) {
+        vitals.o2Flow = o2Flow;
+      }
+      if (gcs !== null) vitals.gcs = Math.round(gcs);
+      if (structured.avpu && ['A', 'C', 'V', 'P', 'U'].includes(String(structured.avpu).toUpperCase())) {
+        const avpu = String(structured.avpu).toUpperCase();
+        vitals.avpu = avpu;
+        vitals.alteredMental = avpu !== 'A' || (vitals.gcs !== undefined && vitals.gcs < 15);
+      } else if (vitals.gcs !== undefined) {
+        vitals.alteredMental = vitals.gcs < 15;
+      }
+      if (weight !== null) vitals.weight = weight;
+      if (height !== null) vitals.height = Math.round(height);
+    }
+
+    // Tính các chỉ số dẫn xuất từ sinh hiệu
+    if (vitals.sbp !== undefined && vitals.dbp !== undefined && vitals.dbp < vitals.sbp) {
+      vitals.map = Math.round((vitals.sbp + 2 * vitals.dbp) / 3);
+      vitals.pp = vitals.sbp - vitals.dbp;
+    }
+    if (vitals.hr !== undefined && vitals.sbp !== undefined && vitals.sbp > 0) {
+      vitals.si = Math.round((vitals.hr / vitals.sbp) * 100) / 100;
+    }
+    if (vitals.weight !== undefined && vitals.height !== undefined && vitals.height > 0) {
+      const hM = vitals.height / 100;
+      vitals.bmi = Math.round((vitals.weight / (hM * hM)) * 10) / 10;
     }
 
     return vitals;
@@ -1461,10 +1542,10 @@
       }
     }
 
-    // 8. NEWS2 (cảnh báo sớm khi đủ ≥ 3 sinh hiệu và điểm ≥ 5 hoặc có thông số = 3đ)
+    // 8. NEWS2 (luôn hiển thị khi đo đủ ≥ 3 sinh hiệu để bác sĩ theo dõi trực tiếp)
     const news2 = computeNews2FromVitals(vitals);
-    if (news2.measured >= 3 && (news2.total >= 5 || news2.hasSingle3)) {
-      const level = news2.total >= 7 ? 'danger' : 'warn';
+    if (news2.measured >= 3) {
+      const level = news2.total >= 7 ? 'danger' : ((news2.total >= 5 || news2.hasSingle3) ? 'warn' : 'ok');
       metrics.push({
         key: 'news2',
         toolId: 'tool_news2',
@@ -1475,7 +1556,7 @@
       });
     }
 
-    // 9. MAP & Hiệu áp (HA kẹp)
+    // 9. MAP, Hiệu áp (HA kẹp) & Shock Index (SI = Mạch / HATT)
     if (vitals.map !== undefined && (vitals.map < 70 || vitals.pp <= 25)) {
       if (vitals.pp <= 25) {
         metrics.push({
@@ -1496,6 +1577,18 @@
           tooltip: `Huyết áp trung bình từ ${vitals.sbp}/${vitals.dbp} mmHg`
         });
       }
+    }
+
+    if (vitals.si !== undefined && vitals.si >= 0.8) {
+      const level = vitals.si >= 1.0 ? 'danger' : 'warn';
+      metrics.push({
+        key: 'shock_index',
+        toolId: 'tool_map_pf',
+        short: `SI ${vitals.si.toFixed(2)}`,
+        note: `Shock Index ${vitals.si.toFixed(2)} (M ${vitals.hr}/HATT ${vitals.sbp})`,
+        level,
+        tooltip: `Chỉ số sốc (Shock Index = Mạch/HATT) = ${vitals.si.toFixed(2)} — ${vitals.si >= 1.0 ? 'Nguy cơ sốc/thiếu dịch nặng (≥1.0)!' : 'Cảnh báo tiền sốc / giảm thể tích (0.8–0.99)'}`
+      });
     }
 
     // 10. P/F Ratio (ARDS)
@@ -1600,6 +1693,154 @@
     return metrics;
   }
 
+  /**
+   * Tổng hợp đầy đủ các thang điểm liên quan trực tiếp đến sinh hiệu (luôn hiện cả mức bình thường)
+   * Dùng cho bảng Live Preview trong Popover Sinh hiệu & Modal Chi tiết
+   */
+  function computeVitalScoreSummary(patient) {
+    if (!patient) return { vitals: {}, scores: [] };
+    const vitals = extractVitals(patient);
+    const series = extractClsSeries(patient.cls_hien_co || '', {
+      dengueTrends: Array.isArray(patient.dengue_trends) ? patient.dengue_trends : []
+    });
+    const age = parseAgeNumber(patient.nam_sinh_tuoi || '');
+    const scores = [];
+
+    // 1. NEWS2
+    const news2 = computeNews2FromVitals(vitals);
+    if (news2.measured >= 2) {
+      const lvl = news2.total >= 7 ? 'danger' : ((news2.total >= 5 || news2.hasSingle3) ? 'warn' : 'ok');
+      const desc = news2.total >= 7 ? 'Nguy cơ cao' : (news2.total >= 5 ? 'Nguy cơ TB' : (news2.hasSingle3 ? 'Có mục 3đ' : 'Nguy cơ thấp'));
+      scores.push({
+        key: 'news2',
+        toolId: 'tool_news2',
+        label: `NEWS2 ${news2.total}đ`,
+        sub: desc,
+        level: lvl,
+        tooltip: `NEWS2 = ${news2.total}đ (${desc}) từ ${news2.sources.join(', ')}`
+      });
+    }
+
+    // 2. qSOFA
+    if (vitals.sbp !== undefined || vitals.rr !== undefined || vitals.alteredMental !== undefined) {
+      let q = 0;
+      const parts = [];
+      if (vitals.rr !== undefined && vitals.rr >= 22) { q++; parts.push(`NT ${vitals.rr}`); }
+      if (vitals.sbp !== undefined && vitals.sbp <= 100) { q++; parts.push(`HATT ${vitals.sbp}`); }
+      if (vitals.alteredMental === true) { q++; parts.push(vitals.gcs ? `GCS ${vitals.gcs}` : 'RL tri giác'); }
+      scores.push({
+        key: 'qsofa',
+        toolId: 'tool_qsofa',
+        label: `qSOFA ${q}/3`,
+        sub: q >= 2 ? 'Nguy cơ sepsis' : (q === 1 ? 'Theo dõi' : 'Ổn định'),
+        level: q >= 2 ? 'danger' : (q === 1 ? 'warn' : 'ok'),
+        tooltip: parts.length ? `qSOFA ${q}/3: ${parts.join(', ')}` : 'qSOFA 0/3 (không có tiêu chí nguy cơ)'
+      });
+    }
+
+    // 3. SIRS
+    const latestWbc = series.wbc?.length ? series.wbc[series.wbc.length - 1] : undefined;
+    const latestPaco2 = series.paco2?.length ? series.paco2[series.paco2.length - 1] : undefined;
+    const sirsMeasured = [vitals.temp !== undefined, vitals.hr !== undefined, vitals.rr !== undefined || latestPaco2 !== undefined, latestWbc !== undefined].filter(Boolean).length;
+    if (sirsMeasured >= 2) {
+      let s = 0;
+      const parts = [];
+      if (vitals.temp !== undefined && (vitals.temp > 38 || vitals.temp < 36)) { s++; parts.push(`T° ${vitals.temp}`); }
+      if (vitals.hr !== undefined && vitals.hr > 90) { s++; parts.push(`M ${vitals.hr}`); }
+      if ((vitals.rr !== undefined && vitals.rr > 20) || (latestPaco2 !== undefined && latestPaco2 < 32)) { s++; parts.push(vitals.rr > 20 ? `NT ${vitals.rr}` : `PaCO2 ${latestPaco2}`); }
+      if (latestWbc !== undefined && (latestWbc > 12 || latestWbc < 4)) { s++; parts.push(`WBC ${latestWbc}`); }
+      scores.push({
+        key: 'sirs',
+        toolId: 'tool_sirs',
+        label: `SIRS ${s}/4`,
+        sub: s >= 2 ? 'Đủ tiêu chuẩn' : 'Chưa đủ',
+        level: s >= 3 ? 'danger' : (s === 2 ? 'warn' : 'ok'),
+        tooltip: parts.length ? `SIRS ${s}/4: ${parts.join(', ')}` : `SIRS 0/4 (${sirsMeasured} tiêu chí đã đo)`
+      });
+    }
+
+    // 4. SOFA
+    const sofa = computeSofaBreakdown(series, vitals);
+    if (sofa.measured > 0) {
+      scores.push({
+        key: 'sofa',
+        toolId: 'tool_sofa',
+        label: `SOFA ${sofa.total}đ`,
+        sub: `${sofa.measured} cơ quan`,
+        level: sofa.total >= 2 ? 'danger' : (sofa.total === 1 ? 'warn' : 'ok'),
+        tooltip: `SOFA ước tính ${sofa.total}đ từ ${sofa.measured} cơ quan${sofa.details.length ? ` (${sofa.details.join(', ')})` : ''}`
+      });
+    }
+
+    // 5. MAP & Hiệu áp (PP)
+    if (vitals.map !== undefined && vitals.pp !== undefined) {
+      const ppDanger = vitals.pp <= 20;
+      const ppWarn = vitals.pp <= 25;
+      const mapDanger = vitals.map < 65;
+      const mapWarn = vitals.map < 70;
+      const lvl = (ppDanger || mapDanger) ? 'danger' : ((ppWarn || mapWarn) ? 'warn' : 'ok');
+      scores.push({
+        key: 'map_pp',
+        toolId: 'tool_map_pf',
+        label: `MAP ${vitals.map} · PP ${vitals.pp}`,
+        sub: ppDanger ? 'KẸP HA!' : (mapDanger ? 'Tụt MAP' : 'Ổn định'),
+        level: lvl,
+        tooltip: `HA ${vitals.sbp}/${vitals.dbp} mmHg → MAP = ${vitals.map} mmHg, Hiệu áp (PP) = ${vitals.pp} mmHg`
+      });
+    }
+
+    // 6. Shock Index (SI = HR / SBP)
+    if (vitals.si !== undefined) {
+      const lvl = vitals.si >= 1.0 ? 'danger' : (vitals.si >= 0.8 ? 'warn' : 'ok');
+      scores.push({
+        key: 'shock_index',
+        toolId: 'tool_map_pf',
+        label: `SI ${vitals.si.toFixed(2)}`,
+        sub: vitals.si >= 1.0 ? 'Nguy cơ sốc' : (vitals.si >= 0.8 ? 'Tiền sốc' : 'Bình thường'),
+        level: lvl,
+        tooltip: `Shock Index = Mạch (${vitals.hr}) / HATT (${vitals.sbp}) = ${vitals.si.toFixed(2)} (BT: 0.5–0.7)`
+      });
+    }
+
+    // 7. CURB-65 (khi có tuổi hoặc Ure hoặc HA/NT)
+    const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
+    const isPneumonia = /viem phoi|\bvp\b|vpcd|\bcap\b/.test(foldVietnamese(patient.chan_doan || ''));
+    if (isPneumonia || latestUre !== undefined || (vitals.rr !== undefined && vitals.sbp !== undefined)) {
+      let c = 0;
+      const parts = [];
+      if (vitals.alteredMental === true) { c++; parts.push('Lú lẫn'); }
+      if (latestUre !== undefined && latestUre > 7) { c++; parts.push(`Ure ${latestUre}`); }
+      if (vitals.rr !== undefined && vitals.rr >= 30) { c++; parts.push(`NT ${vitals.rr}`); }
+      if ((vitals.sbp !== undefined && vitals.sbp < 90) || (vitals.dbp !== undefined && vitals.dbp <= 60)) {
+        c++; parts.push(`HA ${vitals.sbp || '?'}/${vitals.dbp || '?'}`);
+      }
+      if (age !== null && age >= 65) { c++; parts.push(`${age}t`); }
+      scores.push({
+        key: 'curb65',
+        toolId: 'tool_curb65',
+        label: `CURB-65 ${c}/5`,
+        sub: c >= 3 ? 'Nặng' : (c === 2 ? 'Nhập viện' : 'Nhẹ'),
+        level: c >= 3 ? 'danger' : (c === 2 ? 'warn' : 'ok'),
+        tooltip: `CURB-65 = ${c}/5${parts.length ? ` (${parts.join(', ')})` : ''}`
+      });
+    }
+
+    // 8. BMI (khi có CN & CC)
+    if (vitals.bmi !== undefined) {
+      const lvl = (vitals.bmi < 18.5 || vitals.bmi >= 30) ? 'warn' : 'ok';
+      scores.push({
+        key: 'bmi',
+        toolId: 'tool_bmi_bsa',
+        label: `BMI ${vitals.bmi}`,
+        sub: vitals.bmi < 18.5 ? 'Gầy' : (vitals.bmi < 23 ? 'BT' : (vitals.bmi < 25 ? 'Thừa cân' : 'Béo phì')),
+        level: lvl,
+        tooltip: `BMI = ${vitals.bmi} kg/m² (CN ${vitals.weight}kg, CC ${vitals.height}cm)`
+      });
+    }
+
+    return { vitals, scores };
+  }
+
   // Xuất API toàn cục + tương thích Node/ESM để kiểm thử tự động
   const CLSParser = {
     CLS_DICTIONARY,
@@ -1611,10 +1852,12 @@
     getClsInfo,
     parseAgeNumber,
     extractClsSeries,
+    parseVitalsFromText,
     extractVitals,
     computeSofaBreakdown,
     computeNews2FromVitals,
     computeMetrics,
+    computeVitalScoreSummary,
     getCustomAliases: () => [...customAliases],
     loadCustomAliases,
     saveCustomAliases,

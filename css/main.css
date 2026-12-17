@@ -1809,6 +1809,10 @@ body.dark-theme .med-o-bottom-row.has-content {
   min-height: 48px;
 }
 
+.med-cd-header {
+  min-height: 20px;
+}
+
 .med-cd-cell .cd-editor {
   flex: 1;
 }
@@ -12689,6 +12693,68 @@ tr.patient-row:hover .med-admin-admit-add,
   color: #ffffff;
 }
 
+.dengue-custom-day-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border-dark);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  gap: 2px;
+  transition: all 0.12s ease;
+}
+
+.dengue-custom-day-wrap:focus-within {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.dengue-custom-day-wrap.active {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.dengue-custom-day-prefix {
+  user-select: none;
+  opacity: 0.85;
+}
+
+.dengue-custom-day-input {
+  width: 34px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0;
+  text-align: center;
+  -moz-appearance: textfield;
+}
+
+.dengue-custom-day-input::-webkit-outer-spin-button,
+.dengue-custom-day-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.dengue-custom-day-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.dengue-custom-day-wrap.active .dengue-custom-day-input::placeholder {
+  color: rgba(255, 255, 255, 0.75);
+}
+
 .tracker-dengue-preview {
   margin-top: 6px;
   display: flex;
@@ -13002,6 +13068,18 @@ body.dark-theme .modal-clinical-tracker.tracker-dengue {
   border-color: rgba(248, 113, 113, 0.3);
 }
 
+body.dark-theme .dengue-custom-day-wrap {
+  background: rgba(15, 23, 42, 0.75);
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+body.dark-theme .dengue-custom-day-wrap.active {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
 body.dark-theme .modal-clinical-tracker.tracker-antibiotic {
   background: rgba(19, 78, 74, 0.18);
   border-color: rgba(45, 212, 191, 0.3);
@@ -13033,6 +13111,347 @@ body.dark-theme .clinical-date-popover {
   .abx-edit-row,
   .cdp-abx-row {
     grid-template-columns: 1fr 1fr auto auto;
+  }
+}
+
+/* ==============================================================================
+   10. GHI NHẬN SINH HIỆU & TỰ ĐỘNG TÍNH THANG ĐIỂM (Ô LS + POPOVER + MODAL)
+   ============================================================================== */
+
+.med-tier-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-ls-vitals-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(225, 29, 72, 0.25);
+  background: rgba(255, 241, 242, 0.9);
+  color: #be123c;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.btn-ls-vitals-pill:hover {
+  background: #ffe4e6;
+  border-color: #fb7185;
+  transform: translateY(-0.5px);
+}
+
+.med-vitals-strip-slot:empty {
+  display: none;
+}
+
+.med-vitals-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+  cursor: pointer;
+}
+
+.med-vitals-strip.is-empty {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 3px;
+}
+
+.med-vitals-strip.is-mobile {
+  margin-top: 0;
+  margin-bottom: 5px;
+  padding-top: 0;
+  padding-bottom: 5px;
+  border-top: none;
+  border-bottom: 1px dashed var(--border);
+}
+
+.btn-vitals-quick-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px dashed rgba(225, 29, 72, 0.3);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: all 0.14s ease;
+}
+
+tr.patient-row:hover .btn-vitals-quick-add,
+.btn-vitals-quick-add:hover {
+  opacity: 1;
+  color: #be123c;
+  border-color: #fb7185;
+  background: #fff1f2;
+}
+
+.vital-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.vital-chip.vital-ok {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.vital-chip.vital-warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.vital-chip.vital-danger {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+/* Popover Ghi nhận Sinh hiệu */
+.clinical-date-popover.vitals-popover {
+  width: 400px;
+  max-width: calc(100vw - 20px);
+}
+
+.vp-body {
+  gap: 8px;
+}
+
+.vp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 8px;
+}
+
+.modal-vitals-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px 8px;
+}
+
+.vp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vp-field.vp-field-span2 {
+  grid-column: span 2;
+}
+
+.vp-field label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.vp-field label small {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.vp-input {
+  padding: 4px 7px !important;
+  font-size: 12px !important;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.vp-bp-pair,
+.vp-o2-wrap,
+.vp-mental-pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vp-bp-pair input {
+  width: 100%;
+  flex: 1;
+}
+
+.vp-bp-slash {
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.vp-o2-wrap select {
+  flex: 1.25;
+  font-family: inherit;
+}
+
+.vp-o2-flow {
+  flex: 0.8;
+  width: 58px;
+}
+
+.vp-mental-pair select {
+  flex: 1.5;
+  font-family: inherit;
+}
+
+.vp-gcs-input {
+  flex: 0.75;
+  width: 68px;
+}
+
+.vp-scores-box {
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.vp-scores-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.vp-scores-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.modal-vitals-scores {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+
+.vp-scores-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.vp-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.vp-score-pill:hover {
+  transform: translateY(-0.5px);
+  filter: brightness(0.96);
+}
+
+.vp-score-pill strong {
+  font-family: var(--font-mono);
+  font-weight: 800;
+}
+
+.vp-score-pill span {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.vp-sync-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-main);
+  cursor: pointer;
+  user-select: none;
+}
+
+.vp-sync-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--primary-accent);
+}
+
+.modal-clinical-tracker.tracker-vitals {
+  border-color: rgba(225, 29, 72, 0.24);
+  background: rgba(255, 241, 242, 0.35);
+}
+
+.tracker-header-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Dark mode cho Sinh hiệu */
+body.dark-theme .btn-ls-vitals-pill {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.42);
+  color: #fda4af;
+}
+
+body.dark-theme .btn-ls-vitals-pill:hover {
+  background: rgba(244, 63, 94, 0.28);
+  border-color: #fb7185;
+}
+
+body.dark-theme .vital-chip.vital-ok {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+}
+
+body.dark-theme .vital-chip.vital-warn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
+body.dark-theme .vital-chip.vital-danger {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.48);
+  color: #fca5a5;
+}
+
+body.dark-theme .modal-clinical-tracker.tracker-vitals {
+  background: rgba(136, 19, 55, 0.16);
+  border-color: rgba(251, 113, 133, 0.32);
+}
+
+body.dark-theme .vp-scores-box {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+@media screen and (max-width: 720px) {
+  .modal-vitals-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
