@@ -13,6 +13,7 @@ class MedWardApp {
   init() {
     this.setupTheme();
     this.setupResponsiveAndViews();
+    this.setupDisplayAndPrintPrefs();
     this.setupDatePickers();
     this.setupMetaHandlers();
     this.bindGlobalEvents();
@@ -93,8 +94,12 @@ class MedWardApp {
       const isInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable);
       const isModalOpen = !!document.querySelector('.modal-overlay.active');
 
-      // 1. Phím ESC: Đóng Clinical Hub trước nếu đang mở chồng lên modal khác, sau đó mới đóng tất cả
+      // 1. Phím ESC: Đóng dropdown toolbar / Clinical Hub trước nếu đang mở, sau đó mới đóng tất cả
       if (key === 'Escape') {
+        if (document.querySelector('.toolbar-dropdown.open')) {
+          this.closeAllToolbarDropdowns();
+          return;
+        }
         const hubModal = document.getElementById('clinicalHubModal');
         if (hubModal && hubModal.classList.contains('active')) {
           window.clinicalHub?.closeModal?.();
@@ -625,13 +630,20 @@ class MedWardApp {
 
   updatePrintDateNote() {
     const dVal = (document.getElementById('reportDate')?.value || '').trim();
+    const curDateStr = dVal || this.formatToDMY(new Date());
     const activeDoc = window.authController?.getActiveDoctor?.();
     const docVal = activeDoc ? (activeDoc.full_name || '') : '';
     const printEl = document.getElementById('printDateDisplay');
     if (printEl) {
-      let str = `Ngày: ${dVal || this.formatToDMY(new Date())}`;
+      let str = `Ngày: ${curDateStr}`;
       if (docVal) str += ` • BS: ${docVal}`;
       printEl.innerText = str;
+    }
+
+    // Đồng bộ ngày lên khối tiêu đề biểu mẫu in A4
+    const printHeaderDate = document.getElementById('printHeaderDate');
+    if (printHeaderDate) {
+      printHeaderDate.innerText = curDateStr;
     }
 
     // Cập nhật khối chữ ký in A4
@@ -641,7 +653,6 @@ class MedWardApp {
     }
     const printSignDate = document.getElementById('printSignatureDate');
     if (printSignDate) {
-      const curDateStr = dVal || this.formatToDMY(new Date());
       const parts = curDateStr.split('/');
       if (parts.length === 3) {
         printSignDate.innerText = `Ngày ${parts[0]} tháng ${parts[1]} năm ${parts[2]}`;
@@ -649,6 +660,131 @@ class MedWardApp {
         printSignDate.innerText = `Ngày: ${curDateStr}`;
       }
     }
+  }
+
+  syncTopNavSubtitle() {
+    const subEl = document.getElementById('topNavDeptSub');
+    if (!subEl) return;
+    const rawDept = (document.querySelector('.dept-name')?.innerText || '').replace(/^khoa\s*:\s*/i, '').trim();
+    const rawHosp = (document.querySelector('.hospital-title')?.innerText || '').trim();
+    const shortDept = rawDept ? `Khoa ${rawDept.charAt(0).toUpperCase() + rawDept.slice(1).toLowerCase()}` : 'Khoa Nhiễm';
+    const shortHosp = rawHosp
+      ? rawHosp
+          .replace(/BỆNH VIỆN ĐA KHOA KHU VỰC/i, 'BV ĐKKV')
+          .replace(/BỆNH VIỆN/i, 'BV')
+          .toLowerCase()
+          .replace(/(^|\s)\S/g, l => l.toUpperCase())
+          .replace(/\bBv\b/g, 'BV')
+          .replace(/\bĐkkv\b/g, 'ĐKKV')
+      : '';
+    subEl.innerText = shortHosp ? `${shortDept} • ${shortHosp}` : shortDept;
+  }
+
+  toggleToolbarDropdown(dropdownId, evt) {
+    if (evt) evt.stopPropagation();
+    const target = document.getElementById(dropdownId);
+    if (!target) return;
+    const willOpen = !target.classList.contains('open');
+    this.closeAllToolbarDropdowns();
+    if (willOpen) {
+      target.classList.add('open');
+      const trigger = target.querySelector('[aria-haspopup="true"]');
+      if (trigger) trigger.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  closeAllToolbarDropdowns() {
+    document.querySelectorAll('.toolbar-dropdown.open').forEach(dd => {
+      dd.classList.remove('open');
+      const trigger = dd.querySelector('[aria-haspopup="true"]');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  toggleHospitalHeaderEdit(forceState) {
+    const header = document.getElementById('hospitalHeaderBlock');
+    if (!header) return;
+    const shouldShow = (typeof forceState === 'boolean') ? forceState : !header.classList.contains('is-editing');
+    header.classList.toggle('is-editing', shouldShow);
+    if (shouldShow) {
+      header.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      this.syncTopNavSubtitle();
+    }
+  }
+
+  clearDesktopSearch() {
+    const input = document.getElementById('searchInput');
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    const clearBtn = document.getElementById('btnDesktopClearSearch');
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (window.patientController) {
+      window.patientController.currentFilterQuery = '';
+      window.patientController.render();
+    }
+  }
+
+  setupDisplayAndPrintPrefs() {
+    // 1. Mật độ bảng lâm sàng (Comfortable / Compact)
+    const savedDensity = localStorage.getItem('medward_table_density') || 'comfortable';
+    this.applyTableDensity(savedDensity, false);
+
+    // 2. Tùy chọn bản in A4 (Chữ ký, Ẩn cột S, Cỡ chữ)
+    let printOpts = { signature: false, hideS: false, fontSize: 'md' };
+    try {
+      const raw = localStorage.getItem('medward_print_options');
+      if (raw) printOpts = { ...printOpts, ...JSON.parse(raw) };
+    } catch (e) {}
+    this.printOptions = printOpts;
+    this.applyPrintOptions();
+  }
+
+  applyTableDensity(mode, showNotice = false) {
+    const isCompact = (mode === 'compact');
+    document.body.classList.toggle('table-compact', isCompact);
+    localStorage.setItem('medward_table_density', isCompact ? 'compact' : 'comfortable');
+    const btn = document.getElementById('btnToggleDensity');
+    if (btn) {
+      btn.classList.toggle('active', isCompact);
+      btn.setAttribute('data-tooltip', isCompact ? 'Mật độ bảng: Gọn (Nhấn để chuyển Thoải mái)' : 'Mật độ bảng: Thoải mái (Nhấn để chuyển Gọn)');
+    }
+    if (showNotice && window.showToast) {
+      window.showToast(isCompact ? 'Đã chuyển bảng sang chế độ Gọn (Compact)' : 'Đã chuyển bảng sang chế độ Thoải mái');
+    }
+  }
+
+  toggleTableDensity() {
+    const isCompact = document.body.classList.contains('table-compact');
+    this.applyTableDensity(isCompact ? 'comfortable' : 'compact', true);
+  }
+
+  setPrintOption(key, value) {
+    if (!this.printOptions) this.printOptions = { signature: false, hideS: false, fontSize: 'md' };
+    this.printOptions[key] = value;
+    try {
+      localStorage.setItem('medward_print_options', JSON.stringify(this.printOptions));
+    } catch (e) {}
+    this.applyPrintOptions();
+  }
+
+  applyPrintOptions() {
+    const opts = this.printOptions || { signature: false, hideS: false, fontSize: 'md' };
+    document.body.classList.toggle('print-with-signature', !!opts.signature);
+    document.body.classList.toggle('print-hide-s', !!opts.hideS);
+    document.body.classList.remove('print-font-sm', 'print-font-lg');
+    if (opts.fontSize === 'sm') document.body.classList.add('print-font-sm');
+    if (opts.fontSize === 'lg') document.body.classList.add('print-font-lg');
+
+    const chkSig = document.getElementById('optPrintSignature');
+    if (chkSig) chkSig.checked = !!opts.signature;
+    const chkHideS = document.getElementById('optPrintHideS');
+    if (chkHideS) chkHideS.checked = !!opts.hideS;
+    document.querySelectorAll('.print-font-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.printFont === (opts.fontSize || 'md'));
+    });
   }
 
   applyMetaToDom(meta) {
@@ -674,6 +810,7 @@ class MedWardApp {
     if (subTitleVal && document.querySelector('.sub-title')) {
       document.querySelector('.sub-title').innerText = subTitleVal;
     }
+    this.syncTopNavSubtitle();
   }
 
   setupMetaHandlers() {
@@ -718,6 +855,7 @@ class MedWardApp {
 
   saveMeta() {
     this.updatePrintDateNote();
+    this.syncTopNavSubtitle();
     const activeDoc = window.authController?.getActiveDoctor?.();
     const meta = {
       date: document.getElementById('reportDate')?.value || '',
@@ -751,12 +889,22 @@ class MedWardApp {
     const searchInput = document.getElementById('searchInput');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
+        const val = e.target.value;
+        const clearBtn = document.getElementById('btnDesktopClearSearch');
+        if (clearBtn) clearBtn.style.display = val ? 'inline-flex' : 'none';
         if (window.patientController) {
-          window.patientController.currentFilterQuery = e.target.value;
+          window.patientController.currentFilterQuery = val;
           window.patientController.render();
         }
       });
     }
+
+    // Đóng toolbar dropdown khi bấm ra ngoài
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.toolbar-dropdown')) {
+        this.closeAllToolbarDropdowns();
+      }
+    });
 
     // Chuyển đổi gom nhóm buồng
     const toggleGroup = document.getElementById('toggleRoomGroup');

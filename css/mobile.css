@@ -433,18 +433,18 @@ body.view-table .mobile-cards-view {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 16px;
-    padding-bottom: 12px;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
     border-bottom: 1px solid var(--border, #e2e8f0);
   }
 
-  .hospital-header {
+  .hospital-header:not(.print-header-collapsible) {
     display: grid;
     grid-template-columns: 280px 1fr 280px;
     gap: 16px;
     align-items: center;
-    margin-bottom: 16px;
-    padding-bottom: 14px;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
     border-bottom: 1px solid var(--border, #e2e8f0);
   }
 
@@ -452,16 +452,16 @@ body.view-table .mobile-cards-view {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 12px;
-    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: nowrap;
   }
 
   .toolbar-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
   }
 
   /* Modal trên Desktop */
@@ -528,9 +528,17 @@ body.view-table .mobile-cards-view {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    row-gap: 8px;
     padding-bottom: 10px;
-    margin-bottom: 12px;
-    border-bottom: 1px solid #e2e8f0;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+
+  .top-nav-center {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: space-between;
   }
 
   .brand-section {
@@ -574,8 +582,8 @@ body.view-table .mobile-cards-view {
     touch-action: manipulation;
   }
 
-  /* 2. Hospital Header Tablet 2 cột cân xứng */
-  .hospital-header {
+  /* 2. Hospital Header Tablet (Chỉ hiện khi đang chỉnh tiêu đề in) */
+  .hospital-header:not(.print-header-collapsible) {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 12px;
@@ -585,6 +593,10 @@ body.view-table .mobile-cards-view {
     border-radius: 12px;
     padding: 10px 14px;
     margin-bottom: 12px;
+  }
+
+  .hospital-header.print-header-collapsible.is-editing {
+    grid-template-columns: 1fr auto;
   }
 
   /* KPI Strip Tablet: 2x2 gọn gàng trên dọc, 4 cột gọn trên ngang */
@@ -646,10 +658,11 @@ body.view-table .mobile-cards-view {
   /* 3. Toolbar Tablet Touch-Friendly */
   .toolbar {
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
     background: var(--bg-card);
-    padding: 10px 12px;
+    padding: 8px 10px;
     margin-bottom: 10px;
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -658,9 +671,9 @@ body.view-table .mobile-cards-view {
   .toolbar-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
-    width: 100%;
+    width: auto;
   }
 
   /* Các nút icon trên Tablet */

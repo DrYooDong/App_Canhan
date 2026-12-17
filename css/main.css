@@ -10477,6 +10477,1219 @@ body.dark-theme .empty-state-icon {
   color: #38bdf8;
 }
 
+/* ==============================================================================
+   8. 2026 PRESENTATION REFINEMENT: STREAMLINED HEADER, 3-TIER TOOLBAR,
+      CALM SOAP TABLE, SVG ICONOGRAPHY & DARK MODE PARITY
+   ============================================================================== */
+
+/* 8.1 STREAMLINED 3-ZONE TOP NAV BAR (BRAND | DATE & INLINE KPI | WORKSPACE) */
+.app-container {
+  padding: 14px 20px 20px;
+}
+
+.top-nav-bar {
+  gap: 14px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  flex-wrap: nowrap;
+}
+
+.app-logo-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+}
+
+.app-title-main {
+  font-size: 16px;
+}
+
+.app-title-sub {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 230px;
+}
+
+.top-nav-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.date-wrapper.top-date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 5px 0 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.date-wrapper.top-date-pill:hover {
+  border-color: var(--border-dark);
+}
+
+.top-date-icon {
+  color: var(--primary-accent);
+  flex-shrink: 0;
+}
+
+.date-wrapper.top-date-pill input[type="text"] {
+  width: 82px;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.date-wrapper.top-date-pill input[type="text"]:focus {
+  box-shadow: none;
+}
+
+.badge-today-pill {
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.today-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.badge-today-pill.badge-history-date .today-dot {
+  background: #f59e0b;
+}
+
+/* INLINE COMPACT KPI RIBBON */
+.kpi-inline-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.kpi-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.toolbar-dropdown.open > button[data-tooltip]::after {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.kpi-pill:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-dark);
+}
+
+.kpi-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kpi-pill-num {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.kpi-pill-total .kpi-pill-dot { background: var(--primary-accent); }
+.kpi-pill-critical .kpi-pill-dot { background: var(--critical-text); }
+.kpi-pill-pending .kpi-pill-dot { background: #d97706; }
+.kpi-pill-stable .kpi-pill-dot { background: var(--stable-text); }
+
+.kpi-pill-total.active {
+  background: var(--primary-light);
+  border-color: rgba(2, 132, 199, 0.45);
+  color: var(--primary);
+}
+
+.kpi-pill-critical.active {
+  background: var(--critical-bg);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: var(--critical-text);
+}
+
+.kpi-pill-critical .kpi-pill-num { color: var(--critical-text); }
+
+.kpi-pill-pending.active {
+  background: var(--pending-bg);
+  border-color: rgba(217, 119, 6, 0.45);
+  color: var(--pending-text);
+}
+
+.kpi-pill-pending .kpi-pill-num { color: var(--pending-text); }
+.kpi-pill-stable .kpi-pill-num { color: var(--stable-text); }
+
+/* COLLAPSIBLE PRINT HEADER (HIDDEN ON SCREEN UNLESS EDITING) */
+.hospital-header.print-header-collapsible {
+  display: none;
+  position: relative;
+  margin-bottom: 10px;
+  padding: 12px 16px;
+}
+
+.hospital-header.print-header-collapsible.is-editing {
+  display: grid !important;
+  grid-template-columns: 260px 1fr 230px;
+  gap: 14px;
+  align-items: center;
+  border-color: rgba(2, 132, 199, 0.45);
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.1);
+}
+
+.btn-close-header-edit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(2, 132, 199, 0.35);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-close-header-edit:hover {
+  background: var(--primary-accent);
+  color: #ffffff;
+  border-color: var(--primary-accent);
+}
+
+/* 8.2 3-TIER ORGANIZED TOOLBAR & DROPDOWNS */
+.toolbar {
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  min-height: 46px;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.toolbar-actions {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.btn-toolbar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  position: relative;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-toolbar-primary {
+  background: var(--gradient-brand);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
+}
+
+.btn-toolbar-primary:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 4px 10px rgba(2, 132, 199, 0.32);
+}
+
+.btn-toolbar-handover {
+  background: var(--bg-surface);
+  color: var(--critical-text);
+  border: 1px solid var(--critical-border);
+}
+
+.btn-toolbar-handover:hover {
+  background: var(--critical-bg);
+  border-color: rgba(220, 38, 38, 0.45);
+}
+
+.btn-toolbar-subtle {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+}
+
+.btn-toolbar-subtle:hover,
+.toolbar-dropdown.open > .btn-toolbar-subtle {
+  background: var(--primary-light);
+  border-color: rgba(2, 132, 199, 0.4);
+  color: var(--primary);
+}
+
+.toolbar-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--critical-text);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.dropdown-caret {
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+
+.toolbar-dropdown.open .dropdown-caret {
+  transform: rotate(180deg);
+}
+
+.dropdown-alert-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--critical-text);
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+.toolbar-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+
+.toolbar-dropdown-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 256px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: 700;
+  animation: contextMenuPop 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toolbar-dropdown.dropdown-align-right .toolbar-dropdown-menu {
+  left: auto;
+  right: 0;
+}
+
+.toolbar-dropdown.open .toolbar-dropdown-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dropdown-item svg {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.dropdown-item:hover {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.dropdown-item:hover svg {
+  color: var(--primary-accent);
+}
+
+.dropdown-item-text {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.dropdown-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.dropdown-badge-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--critical-text);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.dropdown-item-danger {
+  color: var(--critical-text);
+}
+
+.dropdown-item-danger svg {
+  color: var(--critical-text);
+}
+
+.dropdown-item-danger:hover {
+  background: var(--critical-bg);
+  color: #b91c1c;
+}
+
+.dropdown-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
+}
+
+.dropdown-section-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  padding: 4px 10px 2px;
+}
+
+.dropdown-check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dropdown-check-item:hover {
+  background: var(--bg-subtle);
+}
+
+.dropdown-check-item input[type="checkbox"] {
+  accent-color: var(--primary-accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.dropdown-font-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+.dropdown-font-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.print-font-seg {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.print-font-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.print-font-btn.active {
+  background: var(--bg-surface);
+  color: var(--primary-accent);
+  box-shadow: var(--shadow-xs);
+}
+
+/* SEARCH BOX WITH CLEAR BUTTON */
+.toolbar .search-box {
+  flex: 1 1 220px;
+  max-width: 360px;
+  min-width: 170px;
+  margin-left: 4px;
+  height: 34px;
+  padding: 0 8px 0 11px;
+}
+
+.toolbar .search-box input {
+  width: 100%;
+  min-width: 0;
+}
+
+.btn-clear-desktop-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.btn-clear-desktop-search:hover {
+  background: var(--border-dark);
+  color: var(--text-main);
+}
+
+.btn-icon-minimal.active {
+  background: var(--primary-light);
+  border-color: rgba(2, 132, 199, 0.4);
+  color: var(--primary-accent);
+}
+
+/* 8.3 REFINED FILTER CHIPS (SEMANTIC DOTS & COUNTS) */
+.clinical-filter-bar {
+  margin-bottom: 10px;
+  padding: 0 0 2px;
+}
+
+.clinical-filter-chips {
+  gap: 6px;
+}
+
+.clinical-filter-chip {
+  padding: 5px 11px;
+  font-size: 11.5px;
+  gap: 5px;
+  border-color: var(--border);
+}
+
+.chip-status-dot,
+.room-alert-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dot-critical { background: #dc2626; }
+.dot-pending { background: #d97706; }
+.dot-waiting { background: #2563eb; }
+.dot-note { background: #7c3aed; }
+.dot-discharged { background: #64748b; }
+
+.clinical-filter-chip.active .chip-status-dot,
+.mobile-filter-chip.active .chip-status-dot {
+  background: #ffffff;
+}
+
+.chip-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  opacity: 0.78;
+}
+
+.filter-chip-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-dark);
+  margin: 0 2px;
+}
+
+/* 8.4 CALM SOAP CLINICAL TABLE (NOISE REDUCTION & PROGRESSIVE DISCLOSURE) */
+table.med-table th.col-admin,
+table.med-table td.col-admin {
+  width: 126px;
+  min-width: 112px;
+  max-width: 140px;
+  padding: 6px 8px !important;
+}
+
+.med-admin-room {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  line-height: 1.3;
+  margin-bottom: 2px;
+}
+
+.med-admin-name {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+/* Floating micro-tools for single-tier cells (S, A, P main orders) */
+.med-cell-has-float-tools {
+  position: relative;
+}
+
+.med-cell-tools-float {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 5;
+  padding: 2px 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Progressive disclosure on hover/focus for desktop pointers */
+@media (hover: hover) and (pointer: fine) {
+  table.med-table .med-cell-tools {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s ease;
+  }
+
+  table.med-table .col-s:hover .med-cell-tools,
+  table.med-table .col-s:focus-within .med-cell-tools,
+  table.med-table .med-o-pane:hover .med-cell-tools,
+  table.med-table .med-o-pane:focus-within .med-cell-tools,
+  table.med-table .med-o-bottom-row:hover .med-cell-tools,
+  table.med-table .med-o-bottom-row:focus-within .med-cell-tools,
+  table.med-table .med-cd-cell:hover .med-cell-tools,
+  table.med-table .med-cd-cell:focus-within .med-cell-tools,
+  table.med-table .med-tier:hover .med-cell-tools,
+  table.med-table .med-tier:focus-within .med-cell-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.btn-micro-tool {
+  width: 21px;
+  height: 20px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.btn-micro-tool.btn-micro-transfer {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #059669;
+}
+
+.btn-micro-tool.btn-micro-transfer:hover {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+/* Auto-collapse empty secondary tiers (CLS cần làm & Thuốc bổ sung) */
+.med-o-bottom-row.is-empty-tier:not(:focus-within),
+.med-tier.tier-rx.is-empty-tier:not(:focus-within) {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  min-height: 0;
+  opacity: 0.62;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+
+.med-o-bottom-row.is-empty-tier:not(:focus-within) .med-tier-header,
+.med-tier.tier-rx.is-empty-tier:not(:focus-within) .med-tier-header {
+  display: none;
+}
+
+.med-o-bottom-row.is-empty-tier:not(:focus-within) .med-cell-editor,
+.med-tier.tier-rx.is-empty-tier:not(:focus-within) .med-cell-editor {
+  min-height: 17px;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 0 3px;
+}
+
+.patient-row:hover .med-o-bottom-row.is-empty-tier:not(:focus-within),
+.patient-row:hover .med-tier.tier-rx.is-empty-tier:not(:focus-within) {
+  opacity: 0.95;
+}
+
+.med-dual-cell:has(.tier-rx.is-empty-tier:not(:focus-within)) .med-tier-divider {
+  margin: 3px 0 2px;
+  opacity: 0.45;
+}
+
+/* Compact Table Density Mode */
+body.table-compact table.med-table th {
+  padding: 7px 6px;
+}
+
+body.table-compact table.med-table td {
+  padding: 4px 6px;
+}
+
+body.table-compact table.med-table td.col-admin {
+  padding: 4px 6px !important;
+}
+
+body.table-compact .med-cell-editor {
+  font-size: 12px;
+  line-height: 1.34;
+  min-height: 17px;
+}
+
+body.table-compact .med-o-pane,
+body.table-compact .med-o-bottom-row {
+  padding: 2px 4px;
+}
+
+body.table-compact tr.room-group-row td {
+  padding: 4px 10px !important;
+  font-size: 11.5px;
+}
+
+/* Clean Empty States & Login Link Alignment */
+.empty-banner-icon.empty-banner-svg {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 10px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-light);
+  color: var(--primary-accent);
+  border: 1px solid rgba(2, 132, 199, 0.2);
+}
+
+.empty-banner-actions-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.empty-banner-actions-inline .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-gate-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-gate-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+/* 8.5 DARK MODE PARITY FOR ALL NEW REFINED COMPONENTS */
+body.dark-theme .date-wrapper.top-date-pill {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: #334155;
+}
+
+body.dark-theme .date-wrapper.top-date-pill input[type="text"] {
+  color: #f1f5f9;
+}
+
+body.dark-theme .kpi-pill {
+  background: rgba(30, 41, 59, 0.72);
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+body.dark-theme .kpi-pill:hover {
+  background: rgba(51, 65, 85, 0.8);
+  border-color: #475569;
+}
+
+body.dark-theme .kpi-pill-num {
+  color: #f8fafc;
+}
+
+body.dark-theme .kpi-pill-total.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+body.dark-theme .kpi-pill-critical.active {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+body.dark-theme .kpi-pill-critical .kpi-pill-num { color: #f87171; }
+
+body.dark-theme .kpi-pill-pending.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+body.dark-theme .kpi-pill-pending .kpi-pill-num { color: #fbbf24; }
+body.dark-theme .kpi-pill-stable .kpi-pill-num { color: #34d399; }
+
+body.dark-theme .btn-toolbar-subtle {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+body.dark-theme .btn-toolbar-subtle:hover,
+body.dark-theme .toolbar-dropdown.open > .btn-toolbar-subtle {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+body.dark-theme .btn-toolbar-handover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+body.dark-theme .btn-toolbar-handover:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: #f87171;
+}
+
+body.dark-theme .toolbar-dropdown-menu {
+  background: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+}
+
+body.dark-theme .dropdown-item {
+  color: #e2e8f0;
+}
+
+body.dark-theme .dropdown-item svg {
+  color: #94a3b8;
+}
+
+body.dark-theme .dropdown-item:hover {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+}
+
+body.dark-theme .dropdown-item:hover svg {
+  color: #38bdf8;
+}
+
+body.dark-theme .dropdown-item-danger {
+  color: #f87171;
+}
+
+body.dark-theme .dropdown-item-danger svg {
+  color: #f87171;
+}
+
+body.dark-theme .dropdown-item-danger:hover {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+body.dark-theme .dropdown-divider {
+  background: #334155;
+}
+
+body.dark-theme .dropdown-kbd {
+  background: #0f172a;
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+body.dark-theme .dropdown-check-item {
+  color: #e2e8f0;
+}
+
+body.dark-theme .dropdown-check-item:hover {
+  background: rgba(51, 65, 85, 0.55);
+}
+
+body.dark-theme .print-font-seg {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+body.dark-theme .print-font-btn.active {
+  background: #1e293b;
+  color: #38bdf8;
+}
+
+body.dark-theme .med-cell-tools-float {
+  background: rgba(15, 23, 42, 0.94);
+  border-color: #334155;
+}
+
+body.dark-theme .btn-icon-minimal.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+body.dark-theme .btn-clear-desktop-search {
+  background: #334155;
+  color: #cbd5e1;
+}
+
+body.dark-theme .btn-close-header-edit {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #38bdf8;
+}
+
+body.dark-theme .empty-banner-icon.empty-banner-svg {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+/* ==============================================================================
+   9. SMART CLS TREND SYNTAX (PLT: 81 > 50 > 59 K/uL), ------ DIVIDER
+      & AUTO CLINICAL METRICS FOOTER AT BOTTOM OF (A) CHẨN ĐOÁN
+   ============================================================================== */
+
+/* 9.1 CLS KEY, PROGRESSION ARROWS (>, ->, =>, →), LATEST VALUE & ------ SEPARATOR */
+.cls-key {
+  font-weight: 800;
+  color: var(--primary);
+  letter-spacing: -0.1px;
+}
+
+.cls-old-val {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.cls-arrow {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.cls-latest {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.cls-latest[data-trend]::after {
+  content: attr(data-trend);
+  font-size: 10px;
+  font-weight: 800;
+  margin-left: 1px;
+  opacity: 0.92;
+}
+
+.cls-latest.cls-lvl-danger {
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.09);
+}
+
+.cls-latest.cls-lvl-warn {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.11);
+}
+
+.cls-latest.cls-lvl-ok {
+  color: #047857;
+  background: rgba(5, 150, 105, 0.09);
+}
+
+.cls-latest.cls-lvl-normal {
+  color: var(--text-main);
+}
+
+.cls-pos-flag {
+  font-weight: 800;
+  color: #be123c;
+  background: rgba(225, 29, 72, 0.08);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+/* Hàng ngăn cách "------" giữa các nhóm CLS (Máu / HAH / Đặc biệt) — giữ nguyên text khi edit/copy */
+.cls-sep-line {
+  display: inline-block;
+  width: 100%;
+  height: 11px;
+  line-height: 11px;
+  color: transparent;
+  font-size: 1px;
+  position: relative;
+  vertical-align: middle;
+  user-select: text;
+}
+
+.cls-sep-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed var(--border-dark);
+  pointer-events: none;
+}
+
+/* 9.2 AUTO CLINICAL METRICS FOOTER AT BOTTOM OF (A) CHẨN ĐOÁN */
+.med-a-metrics-slot:empty,
+.modal-a-metrics-slot:empty {
+  display: none;
+}
+
+.med-a-metrics-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.med-a-metrics-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.a-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: filter 0.12s ease, transform 0.12s ease;
+}
+
+.a-metric-pill:hover {
+  filter: brightness(0.95);
+  transform: translateY(-0.5px);
+}
+
+.a-metric-danger {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.a-metric-warn {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.a-metric-ok {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.btn-a-pin-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(2, 132, 199, 0.28);
+  background: rgba(2, 132, 199, 0.07);
+  color: var(--primary-accent);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: auto;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.btn-a-pin-metrics:hover {
+  background: var(--primary-accent);
+  color: #ffffff;
+  border-color: var(--primary-accent);
+}
+
+.modal-a-metrics-slot .med-a-metrics-bar {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px dashed var(--border-dark);
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+}
+
+/* Dark Mode Parity for Section 9 */
+body.dark-theme .cls-key {
+  color: #7dd3fc;
+}
+
+body.dark-theme .cls-old-val {
+  color: #94a3b8;
+}
+
+body.dark-theme .cls-arrow {
+  color: #64748b;
+}
+
+body.dark-theme .cls-latest.cls-lvl-danger {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.2);
+}
+
+body.dark-theme .cls-latest.cls-lvl-warn {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+body.dark-theme .cls-latest.cls-lvl-ok {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.2);
+}
+
+body.dark-theme .cls-pos-flag {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.2);
+}
+
+body.dark-theme .cls-sep-line::after {
+  border-top-color: #475569;
+}
+
+body.dark-theme .a-metric-danger {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+body.dark-theme .a-metric-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+body.dark-theme .a-metric-ok {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+body.dark-theme .btn-a-pin-metrics {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+}
+
+body.dark-theme .btn-a-pin-metrics:hover {
+  background: #38bdf8;
+  color: #0f172a;
+}
+
+body.dark-theme .modal-a-metrics-slot .med-a-metrics-bar {
+  background: rgba(30, 41, 59, 0.7);
+  border-color: #334155;
+}
+
 /* 7. System Reduced Motion Compliance (CRITICAL Accessibility & Performance Rule) */
 @media (prefers-reduced-motion: reduce) {
   html {

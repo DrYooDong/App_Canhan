@@ -356,6 +356,7 @@ class ClinicalHub {
       <div class="calc-actions-bar">
         <div class="calc-insert-group ${linked ? 'ready' : 'unlinked'}">
           <select id="hubInsertFieldSelect" class="calc-insert-select" title="Chọn mục cần chèn trong hồ sơ người bệnh">
+            <option value="chan_doan" ${defaultField === 'chan_doan' ? 'selected' : ''}>🩺 (A) Chẩn đoán (ghi chú phía dưới)</option>
             <option value="kham_lam_sang" ${defaultField === 'kham_lam_sang' ? 'selected' : ''}>🔍 (O) Khám lâm sàng</option>
             <option value="cls_hien_co" ${defaultField === 'cls_hien_co' ? 'selected' : ''}>🔬 (O) CLS Hiện có</option>
             <option value="y_lenh" ${defaultField === 'y_lenh' ? 'selected' : ''}>💊 (P) Y lệnh điều trị</option>
@@ -407,14 +408,15 @@ class ClinicalHub {
       return;
     }
 
-    const field = document.getElementById('hubInsertFieldSelect')?.value || 'kham_lam_sang';
+    const field = document.getElementById('hubInsertFieldSelect')?.value || 'chan_doan';
     const fieldMap = {
+      chan_doan: { label: '(A) Chẩn đoán', textareaId: 'editDiagnosis' },
       kham_lam_sang: { label: '(O) Khám lâm sàng', textareaId: 'editKhamLamSang' },
       cls_hien_co: { label: '(O) CLS Hiện có', textareaId: 'editClsHienCo' },
       y_lenh: { label: '(P) Y lệnh điều trị', textareaId: 'editOrders' },
       handover_issues: { label: 'Vấn đề bàn giao', textareaId: 'editHandoverIssues' }
     };
-    const meta = fieldMap[field] || fieldMap.kham_lam_sang;
+    const meta = fieldMap[field] || fieldMap.chan_doan;
 
     // Nếu Modal Chi tiết NB đang mở đúng NB này, đồng bộ nội dung đang gở dở trước khi chèn
     const detailModal = document.getElementById('patientDetailModal');
@@ -561,7 +563,7 @@ class ClinicalHub {
         icon: '🩸',
         category: 'infectious',
         badge: 'Khoa Nhiễm',
-        defaultTargetField: 'cls_hien_co',
+        defaultTargetField: 'chan_doan',
         keywords: 'sxh dengue hct co dac mau thoat huyet tuong tieu cau delta',
         desc: 'Tính % tăng Hct so với Hct nền & ngưỡng cảnh báo +10% / +20%'
       },
@@ -588,7 +590,7 @@ class ClinicalHub {
         desc: 'Checklist dấu hiệu cảnh báo & tiêu chuẩn SXH Dengue nặng'
       },
 
-      // --- NHÓM THANG ĐIỂM LÂM SÀNG (6) ---
+      // --- NHÓM THANG ĐIỂM LÂM SÀNG (7) ---
       {
         id: 'tool_news2',
         name: 'Thang điểm Cảnh báo Sớm NEWS2',
@@ -596,7 +598,7 @@ class ClinicalHub {
         icon: '🚨',
         category: 'scores',
         badge: 'Đi buồng',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'news2 canh bao som sinh hieu spo2 mach huyet ap nhiet do tri giac bao dong do',
         desc: 'Chấm nhanh 7 dấu hiệu sinh tồn, phân tầng nguy cơ & lịch theo dõi'
       },
@@ -607,7 +609,7 @@ class ClinicalHub {
         icon: '🫁',
         category: 'scores',
         badge: 'Viêm phổi',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'curb65 crb65 viem phoi cap ho hap nhap vien icu ure',
         desc: 'Đánh giá độ nặng Viêm phổi cộng đồng & chỉ định nhập viện / ICU'
       },
@@ -618,9 +620,20 @@ class ClinicalHub {
         icon: '🦠',
         category: 'scores',
         badge: 'Sepsis',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'qsofa sofa nhiem khuan huyet nhiem trung huyet sepsis soc nhiem khuan',
         desc: 'Tầm soát nhanh nguy cơ Sepsis tại giường + gói xử trí giờ đầu'
+      },
+      {
+        id: 'tool_sofa',
+        name: 'Thang điểm SOFA (Suy Đa Tạng Sepsis-3)',
+        short: 'SOFA (6 Cơ quan)',
+        icon: '⚕️',
+        category: 'scores',
+        badge: 'Sepsis-3',
+        defaultTargetField: 'chan_doan',
+        keywords: 'sofa qsofa suy tang nhiem khuan huyet sepsis tieu cau bilirubin creatinin map gcs',
+        desc: 'Chấm đủ 6 cơ quan (Hô hấp, Tiểu cầu, Gan, Tim mạch, GCS, Thận), tự điền từ CLS NB'
       },
       {
         id: 'tool_glasgow',
@@ -629,7 +642,7 @@ class ClinicalHub {
         icon: '🧠',
         category: 'scores',
         badge: 'Tri giác',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'glasgow gcs hon me tri giac y thuc mat loi noi van dong nkq',
         desc: 'Chấm 1 chạm Mắt (E), Lời nói (V / T-NKQ), Vận động (M)'
       },
@@ -640,7 +653,7 @@ class ClinicalHub {
         icon: '🟡',
         category: 'scores',
         badge: 'Gan mật',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'child pugh xo gan suy gan bilirubin albumin inr co truong nao gan',
         desc: 'Chọn nhanh 1 chạm 5 tiêu chí phân loại xơ gan Class A, B, C'
       },
@@ -651,7 +664,7 @@ class ClinicalHub {
         icon: '🫀',
         category: 'scores',
         badge: 'Tim mạch',
-        defaultTargetField: 'kham_lam_sang',
+        defaultTargetField: 'chan_doan',
         keywords: 'chadsvasc chads2 rung nhi dot quy khang dong noac warfarin tim mach',
         desc: 'Ước tính nguy cơ đột quỵ/năm & chỉ định kháng đông ở BN rung nhĩ'
       }
@@ -664,7 +677,7 @@ class ClinicalHub {
     if (cat === 'scores') return item.category === 'scores';
     if (cat === 'calculators') return item.category === 'calculators';
     if (cat === 'infectious') {
-      return item.category === 'infectious' || item.id === 'tool_curb65' || item.id === 'tool_qsofa';
+      return item.category === 'infectious' || item.id === 'tool_curb65' || item.id === 'tool_qsofa' || item.id === 'tool_sofa';
     }
     return true;
   }
@@ -873,7 +886,13 @@ class ClinicalHub {
         break;
       case 'tool_qsofa':
         detailContainer.innerHTML = this.templateToolQsofa();
+        this.prefillQsofaFromPatient();
         this.calcQsofa();
+        break;
+      case 'tool_sofa':
+        detailContainer.innerHTML = this.templateToolSofa();
+        this.prefillSofaFromPatient();
+        this.calcSofa();
         break;
       case 'tool_glasgow':
         detailContainer.innerHTML = this.templateToolGlasgow();
@@ -2780,6 +2799,211 @@ class ClinicalHub {
       if (el) el.checked = false;
     });
     this.calcQsofa();
+  }
+
+  prefillQsofaFromPatient() {
+    const p = this.getLinkedPatient();
+    if (!p || !window.patientController?.extractVitalsFromPatient) return;
+    const vitals = window.patientController.extractVitalsFromPatient(p);
+    const rrEl = document.getElementById('qsofa_rr');
+    const gcsEl = document.getElementById('qsofa_gcs');
+    const sbpEl = document.getElementById('qsofa_sbp');
+    if (rrEl && vitals.rr !== undefined) rrEl.checked = vitals.rr >= 22;
+    if (gcsEl && vitals.alteredMental !== undefined) gcsEl.checked = vitals.alteredMental === true;
+    if (sbpEl && vitals.sbp !== undefined) sbpEl.checked = vitals.sbp <= 100;
+  }
+
+  // ============================================================================
+  // 13B. THANG ĐIỂM SOFA ĐẦY ĐỦ 6 CƠ QUAN (SEPSIS-3 — TỰ ĐIỀN TỪ CLS & SINH HIỆU)
+  // ============================================================================
+  templateToolSofa() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">⚕️ Thang Điểm SOFA (Sequential Organ Failure Assessment)</div>
+          <div class="calc-subtitle">Đánh giá suy đa tạng theo Sepsis-3 (tăng ≥ 2 điểm = Nhiễm khuẩn huyết). Tự nạp số liệu từ CLS &amp; LS của NB.</div>
+        </div>
+
+        <div class="calc-grid-2">
+          <div class="calc-field">
+            <label for="sofa_resp">1. Hô hấp — PaO₂/FiO₂ (mmHg)</label>
+            <select id="sofa_resp" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — ≥ 400 (Bình thường)</option>
+              <option value="1">1đ — 300 – 399</option>
+              <option value="2">2đ — 200 – 299</option>
+              <option value="3">3đ — 100 – 199 (có hỗ trợ hô hấp)</option>
+              <option value="4">4đ — &lt; 100 (có hỗ trợ hô hấp)</option>
+            </select>
+          </div>
+
+          <div class="calc-field">
+            <label for="sofa_coag">2. Đông máu — Tiểu cầu PLT (K/uL)</label>
+            <select id="sofa_coag" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — ≥ 150</option>
+              <option value="1">1đ — 100 – 149</option>
+              <option value="2">2đ — 50 – 99</option>
+              <option value="3">3đ — 20 – 49</option>
+              <option value="4">4đ — &lt; 20</option>
+            </select>
+          </div>
+
+          <div class="calc-field">
+            <label for="sofa_liver">3. Gan — Bilirubin toàn phần (µmol/L)</label>
+            <select id="sofa_liver" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — &lt; 20 (&lt; 1.2 mg/dL)</option>
+              <option value="1">1đ — 20 – 32 (1.2 – 1.9 mg/dL)</option>
+              <option value="2">2đ — 33 – 101 (2.0 – 5.9 mg/dL)</option>
+              <option value="3">3đ — 102 – 204 (6.0 – 11.9 mg/dL)</option>
+              <option value="4">4đ — &gt; 204 (≥ 12 mg/dL)</option>
+            </select>
+          </div>
+
+          <div class="calc-field">
+            <label for="sofa_cv">4. Tim mạch — MAP / Vận mạch</label>
+            <select id="sofa_cv" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — MAP ≥ 70 mmHg</option>
+              <option value="1">1đ — MAP &lt; 70 mmHg</option>
+              <option value="2">2đ — Dopamin ≤ 5 hoặc Dobutamin</option>
+              <option value="3">3đ — Noradrenalin ≤ 0.1 µg/kg/ph</option>
+              <option value="4">4đ — Noradrenalin &gt; 0.1 µg/kg/ph</option>
+            </select>
+          </div>
+
+          <div class="calc-field">
+            <label for="sofa_cns">5. Thần kinh — Glasgow (GCS)</label>
+            <select id="sofa_cns" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — GCS 15</option>
+              <option value="1">1đ — GCS 13 – 14</option>
+              <option value="2">2đ — GCS 10 – 12</option>
+              <option value="3">3đ — GCS 6 – 9</option>
+              <option value="4">4đ — GCS &lt; 6</option>
+            </select>
+          </div>
+
+          <div class="calc-field">
+            <label for="sofa_renal">6. Thận — Creatinin (µmol/L) / Nước tiểu</label>
+            <select id="sofa_renal" class="calc-input" onchange="window.clinicalHub.calcSofa()">
+              <option value="0">0đ — &lt; 110 (&lt; 1.2 mg/dL)</option>
+              <option value="1">1đ — 110 – 170 (1.2 – 1.9 mg/dL)</option>
+              <option value="2">2đ — 171 – 299 (2.0 – 3.4 mg/dL)</option>
+              <option value="3">3đ — 300 – 440 hoặc NT &lt; 500 mL/24h</option>
+              <option value="4">4đ — &gt; 440 hoặc NT &lt; 200 mL/24h</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="sofaResultBox" class="calc-result-box"></div>
+        ${this.renderActionBar('sofa', 'resetSofa', 'Chép SOFA')}
+      </div>
+    `;
+  }
+
+  prefillSofaFromPatient() {
+    const p = this.getLinkedPatient();
+    if (!p || !window.patientController) return;
+    const series = window.patientController.extractClsSeries?.(p.cls_hien_co || '') || {};
+    const vitals = window.patientController.extractVitalsFromPatient?.(p) || {};
+
+    const setSel = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(val);
+    };
+
+    if (series.pf?.length) {
+      const pf = series.pf[series.pf.length - 1];
+      setSel('sofa_resp', pf < 100 ? 4 : pf < 200 ? 3 : pf < 300 ? 2 : pf < 400 ? 1 : 0);
+    } else if (vitals.spo2 !== undefined && vitals.spo2 < 94) {
+      setSel('sofa_resp', vitals.spo2 < 90 ? 2 : 1);
+    }
+
+    if (series.plt?.length) {
+      const plt = series.plt[series.plt.length - 1];
+      setSel('sofa_coag', plt < 20 ? 4 : plt < 50 ? 3 : plt < 100 ? 2 : plt < 150 ? 1 : 0);
+    }
+
+    if (series.bili?.vals?.length) {
+      let b = series.bili.vals[series.bili.vals.length - 1];
+      if (series.bili.isMgDl) b *= 17.1;
+      setSel('sofa_liver', b >= 204 ? 4 : b >= 102 ? 3 : b >= 33 ? 2 : b >= 20 ? 1 : 0);
+    }
+
+    if (vitals.hasVasopressor) setSel('sofa_cv', 3);
+    else if (vitals.map !== undefined && vitals.map < 70) setSel('sofa_cv', 1);
+
+    if (vitals.gcs !== undefined) {
+      const g = vitals.gcs;
+      setSel('sofa_cns', g < 6 ? 4 : g <= 9 ? 3 : g <= 12 ? 2 : g <= 14 ? 1 : 0);
+    }
+
+    if (series.cre?.vals?.length) {
+      let c = series.cre.vals[series.cre.vals.length - 1];
+      if (series.cre.isMgDl || c < 15) c *= 88.4;
+      setSel('sofa_renal', c >= 440 ? 4 : c >= 300 ? 3 : c >= 171 ? 2 : c >= 110 ? 1 : 0);
+    }
+  }
+
+  calcSofa() {
+    const items = [
+      { id: 'sofa_resp', lbl: 'HH' },
+      { id: 'sofa_coag', lbl: 'TC' },
+      { id: 'sofa_liver', lbl: 'Gan' },
+      { id: 'sofa_cv', lbl: 'TM' },
+      { id: 'sofa_cns', lbl: 'TK' },
+      { id: 'sofa_renal', lbl: 'Thận' }
+    ];
+
+    let total = 0;
+    const parts = [];
+    items.forEach(it => {
+      const v = parseInt(document.getElementById(it.id)?.value || '0', 10) || 0;
+      total += v;
+      if (v > 0) parts.push(`${it.lbl}:${v}`);
+    });
+
+    const resBox = document.getElementById('sofaResultBox');
+    if (!resBox) return;
+
+    let title = '', cls = '', advice = '';
+    if (total >= 10) {
+      title = '🚨 SUY ĐA TẠNG RẤT NẶNG (Tử vong ước tính > 40–50%)';
+      cls = 'res-critical';
+      advice = 'Cần hội chẩn Hồi sức tích cực (ICU) ngay, theo dõi huyết động liên tục, kháng sinh phổ rộng tối ưu liều theo chức năng thận và hỗ trợ cơ quan.';
+    } else if (total >= 2) {
+      title = '⚠️ ĐỦ TIÊU CHUẨN SEPSIS-3 (SOFA ≥ 2 ĐIỂM)';
+      cls = 'res-severe';
+      advice = 'Xác định có rối loạn chức năng cơ quan do nhiễm trùng (Sepsis). Thực hiện gói giờ đầu, đánh giá lại SOFA mỗi 12–24 giờ để theo dõi đáp ứng điều trị.';
+    } else if (total === 1) {
+      title = '🟡 RỐI LOẠN CƠ QUAN NHẸ (1 ĐIỂM)';
+      cls = 'res-mild';
+      advice = 'Theo dõi sát sinh hiệu và diễn tiến CLS (tiểu cầu, creatinin, bilirubin) để phát hiện sớm tiến triển sang ≥ 2 điểm.';
+    } else {
+      title = '🟢 CHƯA GHI NHẬN SUY TẠNG (0 ĐIỂM)';
+      cls = 'res-good';
+      advice = 'Chưa có dấu hiệu suy tạng trên 6 hệ cơ quan tại thời điểm đánh giá.';
+    }
+
+    this.setResultSeverity(resBox, cls);
+    const det = parts.length ? ` (${parts.join(', ')})` : '';
+    const copyText = `SOFA = ${total}/24 điểm${det}`;
+    this.lastResults.sofa = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${cls}">
+        <span class="calc-result-val">${total}</span>
+        <span class="calc-result-unit">/ 24 điểm</span>
+      </div>
+      <div class="calc-stage-title ${cls}">${title}</div>
+      <div class="calc-advice-box">💡 <strong>Gợi ý lâm sàng:</strong> ${advice}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetSofa() {
+    ['sofa_resp', 'sofa_coag', 'sofa_liver', 'sofa_cv', 'sofa_cns', 'sofa_renal'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '0';
+    });
+    this.calcSofa();
   }
 
   // ============================================================================

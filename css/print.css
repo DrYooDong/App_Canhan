@@ -111,16 +111,50 @@
     visibility: hidden !important;
   }
 
-  /* 3. ẨN HOÀN TOÀN PHẦN KÝ BÁC SĨ VÀ ĐIỀU DƯỠNG (TIẾT KIỆM DIỆN TÍCH) */
-  .print-signature-block,
-  #printSignatureDate,
-  #printSignatureDoctorName,
-  .print-sign-col,
-  .print-sign-role,
-  .print-sign-hint,
+  /* 3. KHỐI CHỮ KÝ BS & ĐIỀU DƯỠNG: MẶC ĐỊNH ẨN TIẾT KIỆM GIẤY, HIỆN KHI BẬT TÙY CHỌN IN */
+  body:not(.print-with-signature) .print-signature-block,
   .nurse-sign-grid,
   .nurse-col-sign {
     display: none !important;
+  }
+
+  body.print-with-signature .print-signature-block {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: flex-start !important;
+    margin-top: 10px !important;
+    padding: 4px 28px 0 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  body.print-with-signature .print-sign-col {
+    text-align: center !important;
+    min-width: 180px !important;
+  }
+
+  body.print-with-signature .print-sign-date {
+    font-size: 8pt !important;
+    font-style: italic !important;
+    margin-bottom: 2px !important;
+  }
+
+  body.print-with-signature .print-sign-role {
+    font-size: 8.5pt !important;
+    font-weight: 800 !important;
+    text-transform: uppercase !important;
+  }
+
+  body.print-with-signature .print-sign-hint {
+    font-size: 7.5pt !important;
+    font-style: italic !important;
+    color: #333333 !important;
+  }
+
+  body.print-with-signature .print-sign-name {
+    margin-top: 28px !important;
+    font-size: 8.5pt !important;
+    font-weight: 700 !important;
   }
 
   /* ==============================================================================
@@ -145,14 +179,18 @@
   }
 
   /* TIÊU ĐỀ BỆNH VIỆN / KHOA / TÊN BẢNG CHUẨN Y KHOA (A4 LANDSCAPE) */
-  .hospital-header {
+  .hospital-header,
+  .hospital-header.print-header-collapsible {
     display: flex !important;
     justify-content: space-between !important;
     align-items: flex-start !important;
+    border: none !important;
     border-bottom: 1.2px solid #000000 !important;
+    border-radius: 0 !important;
     padding: 0 0 3px 0 !important;
     margin: 0 0 4px 0 !important;
     background: transparent !important;
+    box-shadow: none !important;
   }
   .hospital-info {
     text-align: left !important;
@@ -241,9 +279,72 @@
   }
 
   /* ẨN TẦNG CHỈ ĐỊNH TRỐNG KHI IN ĐỂ TIẾT KIỆM DIỆN TÍCH BẢNG */
+  .med-o-bottom-row:not(.has-content),
   .med-tier.tier-pending:not(.has-content),
   .med-tier.tier-rx:not(.has-content) {
     display: none !important;
+  }
+  .med-o-cell:not(:has(.med-o-bottom-row.has-content)) .med-o-top-row {
+    border-bottom: none !important;
+  }
+  .med-admin-room {
+    border: none !important;
+    background: transparent !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    font-size: 8.5pt !important;
+    font-weight: 800 !important;
+  }
+  .med-admin-name {
+    font-size: 8.5pt !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+  }
+  .med-admin-age {
+    font-size: 7.5pt !important;
+    color: #222222 !important;
+  }
+  table.med-table td.col-a {
+    background: #fafafa !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* TÙY CHỌN ẨN CỘT (S) KHI IN ĐỂ NỚI RỘNG O - A - P */
+  body.print-hide-s table.med-table th.col-s,
+  body.print-hide-s table.med-table td.col-s {
+    display: none !important;
+    width: 0 !important;
+  }
+  body.print-hide-s table.med-table th.col-admin,
+  body.print-hide-s table.med-table td.col-admin {
+    width: 11.5% !important;
+  }
+  body.print-hide-s table.med-table th.col-o,
+  body.print-hide-s table.med-table td.col-o {
+    width: 45% !important;
+  }
+  body.print-hide-s table.med-table th.col-a,
+  body.print-hide-s table.med-table td.col-a {
+    width: 17.5% !important;
+  }
+  body.print-hide-s table.med-table th.col-p,
+  body.print-hide-s table.med-table td.col-p {
+    width: 23% !important;
+  }
+
+  /* TÙY CHỌN CỠ CHỮ BẢN IN A4 (8pt / 8.5pt mặc định / 9.5pt) */
+  body.print-font-sm table.med-table,
+  body.print-font-sm table.med-table td,
+  body.print-font-sm .med-cell-editor {
+    font-size: 7.8pt !important;
+    line-height: 1.15 !important;
+  }
+  body.print-font-lg table.med-table,
+  body.print-font-lg table.med-table td,
+  body.print-font-lg .med-cell-editor {
+    font-size: 9.5pt !important;
+    line-height: 1.28 !important;
   }
   .med-tier-divider {
     display: none !important;
@@ -425,6 +526,46 @@
   .med-bullet-prefix {
     font-weight: 700 !important;
     color: #000000 !important;
+  }
+
+  .cls-key,
+  .cls-latest {
+    font-weight: 800 !important;
+    color: #000000 !important;
+    background: transparent !important;
+  }
+
+  .cls-old-val,
+  .cls-arrow {
+    color: #222222 !important;
+    opacity: 1 !important;
+  }
+
+  .cls-latest[data-trend]::after {
+    color: #000000 !important;
+  }
+
+  .cls-sep-line {
+    display: inline-block !important;
+    width: 100% !important;
+    height: 6px !important;
+    color: transparent !important;
+    font-size: 1px !important;
+    position: relative !important;
+  }
+
+  .cls-sep-line::after {
+    content: '' !important;
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 50% !important;
+    border-top: 0.6pt dashed #555555 !important;
+  }
+
+  .med-a-metrics-bar,
+  .med-a-metrics-slot {
+    display: none !important;
   }
 
   mark.clinical-hl,

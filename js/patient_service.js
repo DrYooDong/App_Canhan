@@ -1094,12 +1094,12 @@ class PatientController {
     const todayBadge = document.querySelector('.badge-today-pill');
     if (todayBadge) {
       if (isToday) {
-        todayBadge.innerText = '🟢 Hôm nay';
+        todayBadge.innerHTML = '<span class="today-dot" aria-hidden="true"></span>Hôm nay';
         todayBadge.title = 'Danh sách ngày hôm nay';
         todayBadge.classList.remove('badge-history-date');
       } else {
-        todayBadge.innerText = `📅 ${cleanDMY} (Bấm về Hôm nay)`;
-        todayBadge.title = 'Đang xem lịch sử ngày cũ. Bấm để quay về Hôm nay.';
+        todayBadge.innerHTML = '<span class="today-dot" aria-hidden="true"></span>Về hôm nay';
+        todayBadge.title = `Đang xem lịch sử ${cleanDMY}. Bấm để quay về Hôm nay.`;
         todayBadge.classList.add('badge-history-date');
       }
     }
@@ -1969,6 +1969,19 @@ class PatientController {
       } else if (!hasPendingCls && !hasExtraRx && p.handover_status === CONFIG.HANDOVER_STATUS.WAITING_CLS) {
         p.handover_status = CONFIG.HANDOVER_STATUS.NONE;
       }
+
+      // Đồng bộ trạng thái bung/thu gọn ngay khi gõ vào tầng CLS cần làm hoặc Thuốc bổ sung
+      if (el) {
+        const tierContainer = el.closest('.med-o-bottom-row, .med-tier.tier-rx');
+        const hasVal = (rawValue || '').trim().length > 0;
+        if (tierContainer) {
+          tierContainer.classList.toggle('has-content', hasVal);
+          tierContainer.classList.toggle('is-empty-tier', !hasVal);
+          const badge = tierContainer.querySelector('.med-micro-badge');
+          if (badge) badge.classList.toggle('active', hasVal);
+        }
+        el.classList.toggle(field === 'cls_can_lam' ? 'text-pending-highlight' : 'text-rx-highlight', hasVal);
+      }
     }
 
     this.patientList[idx].updated_at = new Date().toISOString();
@@ -2036,7 +2049,12 @@ class PatientController {
       if (el) {
         el.innerHTML = cleanVal ? this.formatClinicalDisplay(cleanVal) : '';
       }
-    } else if (el && (field === 'cls_hien_co' || field === 'cls_can_lam')) {
+    } else if (field === 'cls_hien_co') {
+      cleanVal = this.normalizeClsText(cleanVal, false);
+      if (el) {
+        el.innerHTML = cleanVal ? this.formatClsDisplay(cleanVal) : '';
+      }
+    } else if (el && field === 'cls_can_lam') {
       el.innerHTML = cleanVal ? this.formatClsDisplay(cleanVal) : '';
     }
 
@@ -2054,6 +2072,11 @@ class PatientController {
         } else {
           this.patientList[idx].cls = hc;
         }
+      }
+
+      // Cập nhật tức thì dải chỉ số (ΔHct, qSOFA, SOFA, MAP...) ở đáy cột (A) của hàng này
+      if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'y_lenh' || field === 'nam_sinh_tuoi') {
+        this.refreshRowDiagnosisMetrics(patientId);
       }
 
       this.patientList[idx].updated_at = new Date().toISOString();
@@ -2128,15 +2151,1049 @@ class PatientController {
 
   /**
    * Định dạng Cột Cận Lâm Sàng (CLS):
-   * - Giữ nguyên dấu ngoặc vuông [...] ở dạng chữ bình thường (không tự động in đậm)
-   * - Hỗ trợ highlight (<mark>), in đậm thủ công (<b>, <strong>) và gạch đầu dòng (- ...)
+   * - Giữ nguyên dữ liệu text thuần khi chỉnh sửa / copy (không chèn ký tự ảo vào contenteditable)
+   * - Tự làm nổi bật tên CLS trước dấu ":", chuỗi diễn tiến (>, ->, =>, →), trị số mới nhất & mũi tên xu hướng qua CSS ::after
+   * - Hiển thị hàng ngăn cách "------" thành đường kẻ mảnh giữa các nhóm CLS (Máu / HAH / Đặc biệt)
    */
   formatClsDisplay(text) {
     if (!text) return '';
     let str = String(text);
     const hasHtml = /<\/?(?:b|strong|i|em|u|mark|span|br|div|p)\b/i.test(str);
     const formatted = hasHtml ? this.sanitizeClinicalHtml(str) : this.escape(str);
-    return this.formatListPrefixes(formatted, false);
+    const withBullets = this.formatListPrefixes(formatted, false);
+
+    return withBullets
+      .split('\n')
+      .map(line => this.formatClsDisplayLine(line))
+      .join('\n');
+  }
+
+  formatClsDisplayLine(htmlLine) {
+    const trimmed = htmlLine.trim();
+    if (!trimmed) return htmlLine;
+
+    // 1. Dòng ngăn cách "------" giữa các nhóm CLS
+    if (/^[-–—]{3,}$/.test(trimmed)) {
+      return '<span class="cls-sep-line">------</span>';
+    }
+
+    // Bỏ qua xử lý phức tạp nếu dòng có chứa thẻ HTML người dùng tự tô (<mark>, <b>...)
+    if (/<(?:mark|b|strong|i|em|u)\b/i.test(htmlLine)) {
+      return htmlLine;
+    }
+
+    // 2. Tách tên CLS trước dấu ":" đầu tiên
+    const colonIdx = htmlLine.indexOf(':');
+    if (colonIdx > 0 && colonIdx <= 38) {
+      const rawPrefix = htmlLine.slice(0, colonIdx);
+      const rest = htmlLine.slice(colonIdx + 1);
+      const labelHtml = `<span class="cls-key">${rawPrefix}:</span>`;
+      return labelHtml + this.formatClsValuePart(rawPrefix, rest);
+    }
+
+    // 3. Làm nổi bật kết quả dương tính (+) trên dòng không có dấu ":"
+    return htmlLine.replace(/(\(\+\))/g, '<span class="cls-pos-flag">$1</span>');
+  }
+
+  formatClsValuePart(rawLabel, escapedRest) {
+    if (!escapedRest) return '';
+    const arrowRegex = /\s*(?:=&gt;|-&gt;|&gt;|→)\s*/g;
+    const hasTrendArrow = arrowRegex.test(escapedRest);
+    arrowRegex.lastIndex = 0;
+
+    if (hasTrendArrow) {
+      // Tách các mốc số theo >, ->, =>, →
+      const parts = [];
+      let lastIdx = 0;
+      let m;
+      while ((m = arrowRegex.exec(escapedRest)) !== null) {
+        parts.push({ type: 'seg', text: escapedRest.slice(lastIdx, m.index) });
+        parts.push({ type: 'arrow', text: m[0] });
+        lastIdx = arrowRegex.lastIndex;
+      }
+      parts.push({ type: 'seg', text: escapedRest.slice(lastIdx) });
+
+      const segIndices = [];
+      parts.forEach((p, idx) => {
+        if (p.type === 'seg') segIndices.push(idx);
+      });
+
+      const parsedNums = segIndices.map(si => this.extractPrimaryNumber(parts[si].text));
+      const validNums = parsedNums.filter(n => n !== null);
+
+      if (validNums.length >= 2) {
+        const lastSegIdx = segIndices[segIndices.length - 1];
+        const latestNum = parsedNums[parsedNums.length - 1];
+        const prevNum = parsedNums[parsedNums.length - 2];
+        const firstNum = validNums[0];
+        const minNum = Math.min(...validNums);
+        const labelKey = this.canonicalClsKey(rawLabel);
+
+        const lvl = this.evaluateClsSeverity(labelKey, latestNum);
+        let trendBadge = '';
+        if (latestNum !== null && prevNum !== null && latestNum !== prevNum) {
+          const dir = latestNum > prevNum ? '↑' : '↓';
+          if (labelKey === 'hct' && firstNum > 0) {
+            const pct = ((latestNum - minNum) / minNum) * 100;
+            const sign = pct >= 0 ? '+' : '';
+            trendBadge = ` ${dir}${Math.abs(pct) >= 0.5 ? ` ${sign}${pct.toFixed(1)}%` : ''}`;
+          } else {
+            trendBadge = ` ${dir}`;
+          }
+        }
+
+        // Tránh ảnh hưởng phần đơn vị phía sau số cuối (VD: "59 K/uL")
+        return parts.map((p, idx) => {
+          if (p.type === 'arrow') {
+            return `<span class="cls-arrow">${p.text}</span>`;
+          }
+          if (idx === lastSegIdx && latestNum !== null) {
+            return p.text.replace(
+              /^(\s*)([0-9]+(?:[.,][0-9]+)?(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)?)?)/,
+              (_, sp, numStr) => `${sp}<span class="cls-latest cls-lvl-${lvl}"${trendBadge ? ` data-trend="${trendBadge}"` : ''}>${numStr}</span>`
+            );
+          }
+          return `<span class="cls-old-val">${p.text}</span>`;
+        }).join('');
+      }
+    }
+
+    // Dòng đơn lẻ 1 giá trị (VD: "PLT: 38 K/uL" hoặc "NS1: (+)")
+    let out = escapedRest.replace(/(\(\+\))/g, '<span class="cls-pos-flag">$1</span>');
+    const singleNum = this.extractPrimaryNumber(escapedRest);
+    if (singleNum !== null) {
+      const labelKey = this.canonicalClsKey(rawLabel);
+      const lvl = this.evaluateClsSeverity(labelKey, singleNum);
+      if (lvl === 'danger' || lvl === 'warn') {
+        out = out.replace(
+          /^(\s*)([0-9]+(?:[.,][0-9]+)?(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)?)?)/,
+          (_, sp, numStr) => `${sp}<span class="cls-latest cls-lvl-${lvl}">${numStr}</span>`
+        );
+      }
+    }
+    return out;
+  }
+
+  extractPrimaryNumber(seg) {
+    if (!seg) return null;
+    const m = String(seg).trim().match(/^([0-9]+(?:[.,][0-9]+)?)/);
+    if (!m) return null;
+    const val = parseFloat(m[1].replace(',', '.'));
+    return Number.isFinite(val) ? val : null;
+  }
+
+  canonicalClsKey(rawLabel) {
+    const clean = String(rawLabel || '')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/^[-•\s]+/, '')
+      .trim()
+      .toLowerCase();
+    if (/^(plt|tc|tiểu cầu)\b/.test(clean)) return 'plt';
+    if (/^hct\b/.test(clean)) return 'hct';
+    if (/^(wbc|bc|bạch cầu)\b/.test(clean)) return 'wbc';
+    if (/^(hb|hgb)\b/.test(clean)) return 'hb';
+    if (/^crp\b/.test(clean)) return 'crp';
+    if (/^pct\b/.test(clean)) return 'pct';
+    if (/^(cre|creatinin)\b/.test(clean)) return 'cre';
+    if (/^(bili|bilirubin)\b/.test(clean)) return 'bili';
+    if (/^(ast|got)\b/.test(clean)) return 'ast';
+    if (/^(alt|gpt)\b/.test(clean)) return 'alt';
+    if (/^k\+?\b/.test(clean)) return 'k';
+    if (/^na\+?\b/.test(clean)) return 'na';
+    if (/^(lac|lactate)\b/.test(clean)) return 'lactate';
+    return clean;
+  }
+
+  evaluateClsSeverity(key, val) {
+    if (val === null || !Number.isFinite(val)) return 'normal';
+    switch (key) {
+      case 'plt':
+        if (val < 50) return 'danger';
+        if (val < 100) return 'warn';
+        return 'ok';
+      case 'hct':
+        if (val >= 48) return 'danger';
+        if (val >= 45) return 'warn';
+        return 'normal';
+      case 'wbc':
+        if (val >= 15 || val < 3) return 'danger';
+        if (val > 11 || val < 4) return 'warn';
+        return 'normal';
+      case 'hb':
+        if (val < 8) return 'danger';
+        if (val < 10) return 'warn';
+        return 'normal';
+      case 'crp':
+        if (val >= 100) return 'danger';
+        if (val >= 10) return 'warn';
+        return 'normal';
+      case 'pct':
+        if (val >= 2) return 'danger';
+        if (val >= 0.5) return 'warn';
+        return 'normal';
+      case 'cre':
+        if (val >= 170) return 'danger';
+        if (val >= 110) return 'warn';
+        return 'normal';
+      case 'bili':
+        if (val >= 102) return 'danger';
+        if (val >= 33) return 'warn';
+        return 'normal';
+      case 'ast':
+      case 'alt':
+        if (val >= 400) return 'danger';
+        if (val >= 100) return 'warn';
+        return 'normal';
+      case 'k':
+        if (val < 3.0 || val > 5.5) return 'danger';
+        if (val < 3.5 || val > 5.0) return 'warn';
+        return 'normal';
+      case 'na':
+        if (val < 125 || val > 150) return 'danger';
+        if (val < 135 || val > 145) return 'warn';
+        return 'normal';
+      case 'lactate':
+        if (val >= 4) return 'danger';
+        if (val >= 2) return 'warn';
+        return 'normal';
+      default:
+        return 'normal';
+    }
+  }
+
+  // ==============================================================================
+  // BỘ CHUẨN HÓA CÚ PHÁP CLS (IN HOA TÊN CLS, MŨI TÊN >/->/=>, TÁCH NHÓM ------)
+  // ==============================================================================
+
+  normalizeClsLabel(rawLabel) {
+    if (!rawLabel) return '';
+    const leadingMatch = rawLabel.match(/^(\s*(?:[-•]\s*)?)(.*)$/);
+    const leading = leadingMatch ? leadingMatch[1] : '';
+    const body = (leadingMatch ? leadingMatch[2] : rawLabel).trim();
+    if (!body) return rawLabel;
+
+    // Tách phần chú thích trong ngoặc như "SA bụng (16/12)" hoặc "PLT (08h)"
+    const parenMatch = body.match(/^([^(]+?)(\s*\([^)]*\))$/);
+    const basePart = parenMatch ? parenMatch[1].trim() : body;
+    const parenPart = parenMatch ? parenMatch[2] : '';
+
+    const specialMap = {
+      'bili tp/tt': 'Bili TP/TT',
+      'bilirubin tp/tt': 'Bili TP/TT',
+      'bili tp': 'Bili TP',
+      'bili tt': 'Bili TT',
+      'ast/alt': 'AST/ALT',
+      'got/gpt': 'GOT/GPT',
+      'ure/cre': 'Ure/Cre',
+      'bun/cre': 'BUN/Cre',
+      'na/k/cl': 'Na/K/Cl',
+      'na/k': 'Na/K',
+      'dgd': 'ĐGĐ',
+      'đgđ': 'ĐGĐ',
+      'pt/aptt': 'PT/aPTT',
+      'pt/inr': 'PT/INR',
+      'aptt': 'aPTT',
+      'hb/hct': 'HB/HCT',
+      'hct/plt': 'HCT/PLT',
+      'hct/tc': 'HCT/TC',
+      'cre': 'Cre',
+      'creatinin': 'Cre',
+      'ure': 'Ure',
+      'alb': 'Alb',
+      'albumin': 'Alb',
+      'glu': 'Glu',
+      'pro': 'Pro',
+      'lactate': 'Lactate',
+      'lac': 'Lactate',
+      'ferritin': 'Ferritin',
+      'd-dimer': 'D-dimer',
+      'troponin': 'Troponin',
+      'hbsag': 'HBsAg',
+      'anti-hcv': 'Anti-HCV',
+      'anti-hbs': 'Anti-HBs',
+      'ns1': 'NS1',
+      'igm': 'IgM',
+      'igg': 'IgG',
+      'egfr': 'eGFR',
+      'crcl': 'CrCl',
+      'hba1c': 'HbA1c',
+      'echo': 'Echo',
+      'plt': 'PLT',
+      'wbc': 'WBC',
+      'rbc': 'RBC',
+      'hct': 'HCT',
+      'hb': 'HB',
+      'hgb': 'HGB',
+      'neu': 'NEU',
+      'lym': 'LYM',
+      'eos': 'EOS',
+      'mcv': 'MCV',
+      'mch': 'MCH',
+      'crp': 'CRP',
+      'pct': 'PCT',
+      'ast': 'AST',
+      'alt': 'ALT',
+      'ggt': 'GGT',
+      'alp': 'ALP',
+      'ldh': 'LDH',
+      'ck': 'CK',
+      'ck-mb': 'CK-MB',
+      'inr': 'INR',
+      'pt': 'PT',
+      'bc': 'BC',
+      'tc': 'TC',
+      'hc': 'HC',
+      'ctm': 'CTM',
+      'shm': 'SHM',
+      'kmdm': 'KMĐM',
+      'kmđm': 'KMĐM',
+      'hiv': 'HIV',
+      'pcr': 'PCR',
+      'afb': 'AFB',
+      'dnt': 'DNT',
+      'tptnt': 'TPTNT',
+      'xq': 'XQ',
+      'sa': 'SA',
+      'ct': 'CT',
+      'mri': 'MRI',
+      'ecg': 'ECG',
+      'na': 'Na+',
+      'na+': 'Na+',
+      'k': 'K+',
+      'k+': 'K+',
+      'cl': 'Cl-',
+      'cl-': 'Cl-'
+    };
+
+    const lower = basePart.toLowerCase();
+    if (specialMap[lower]) {
+      return `${leading}${specialMap[lower]}${parenPart}`;
+    }
+
+    // Mã viết tắt ngắn không có khoảng trắng (VD: mpv, rdw, esr, g6pd) → IN HOA
+    if (/^[a-z0-9\/+\-]{2,8}$/i.test(basePart)) {
+      return `${leading}${basePart.toUpperCase()}${parenPart}`;
+    }
+
+    // Cụm từ nhiều chữ (VD: "sa bụng", "xq ngực", "cấy máu", "bili toàn phần")
+    const acronyms = new Set(['xq', 'sa', 'ct', 'mri', 'ecg', 'pcr', 'hiv', 'ns1', 'dnt', 'afb', 'tptnt', 'ctm', 'đgđ', 'tp', 'tt', 'tp/tt', 'kmđm', 'igs', 'igm', 'igg']);
+    const words = basePart.split(/\s+/).map((w, idx) => {
+      const lw = w.toLowerCase();
+      if (lw === 'igm') return 'IgM';
+      if (lw === 'igg') return 'IgG';
+      if (lw === 'hbsag') return 'HBsAg';
+      if (acronyms.has(lw)) return w.toUpperCase();
+      if (idx === 0) return w.charAt(0).toUpperCase() + w.slice(1);
+      return w;
+    });
+    return `${leading}${words.join(' ')}${parenPart}`;
+  }
+
+  normalizeClsLine(rawLine) {
+    if (!rawLine) return '';
+    const trimmed = rawLine.trim();
+    if (!trimmed) return '';
+
+    // 1. Hàng ngăn cách
+    if (/^[-–—]{3,}$/.test(trimmed)) {
+      return '------';
+    }
+
+    // Không can thiệp vào dòng chứa thẻ HTML định dạng (<mark>, <b>...) để giữ nguyên tô màu người dùng
+    if (/<(?:mark|b|strong|i|em|u)\b/i.test(rawLine)) {
+      return rawLine;
+    }
+
+    let line = trimmed;
+
+    // 2. Mở rộng cú pháp gõ siêu tắt bằng dấu cách (VD: "plt 81 50 31" -> "PLT: 81 > 50 > 31 K/uL")
+    if (!line.includes(':')) {
+      const shorthandMap = {
+        plt: { name: 'PLT', unit: 'K/uL' },
+        tc: { name: 'PLT', unit: 'K/uL' },
+        wbc: { name: 'WBC', unit: 'K/uL' },
+        bc: { name: 'WBC', unit: 'K/uL' },
+        hct: { name: 'HCT', unit: '%' },
+        hb: { name: 'HB', unit: 'g/dL' },
+        hgb: { name: 'HGB', unit: 'g/dL' },
+        crp: { name: 'CRP', unit: 'mg/L' },
+        pct: { name: 'PCT', unit: 'ng/mL' },
+        ast: { name: 'AST', unit: 'U/L' },
+        alt: { name: 'ALT', unit: 'U/L' },
+        'ast/alt': { name: 'AST/ALT', unit: 'U/L' },
+        ggt: { name: 'GGT', unit: 'U/L' },
+        cre: { name: 'Cre', unit: 'µmol/L' },
+        ure: { name: 'Ure', unit: 'mmol/L' },
+        'ure/cre': { name: 'Ure/Cre', unit: '' },
+        'bili': { name: 'Bili TP', unit: 'µmol/L' },
+        'bili tp/tt': { name: 'Bili TP/TT', unit: 'µmol/L' },
+        k: { name: 'K+', unit: 'mmol/L' },
+        na: { name: 'Na+', unit: 'mmol/L' },
+        'na/k/cl': { name: 'Na/K/Cl', unit: 'mmol/L' },
+        lac: { name: 'Lactate', unit: 'mmol/L' },
+        inr: { name: 'INR', unit: '' }
+      };
+
+      const shortMatch = line.match(/^([a-zA-Z\/+]+(?:\s+tp\/tt)?)\s+((?:[0-9]+(?:[.,][0-9]+)?(?:\/[0-9]+(?:[.,][0-9]+)?){0,2})(?:\s+(?:(?:>|->|=>|→)\s*)?[0-9]+(?:[.,][0-9]+)?(?:\/[0-9]+(?:[.,][0-9]+)?){0,2})*)$/i);
+      if (shortMatch) {
+        const keyLower = shortMatch[1].trim().toLowerCase();
+        const spec = shorthandMap[keyLower];
+        if (spec) {
+          const vals = shortMatch[2]
+            .replace(/\s*(?:=>|->|>|→)\s*/g, ' ')
+            .trim()
+            .split(/\s+/);
+          const unitStr = spec.unit ? ` ${spec.unit}` : '';
+          return `${spec.name}: ${vals.join(' > ')}${unitStr}`;
+        }
+      }
+    }
+
+    // 3. Tự động đẩy đơn vị ra cuối nếu người dùng gõ nối "> 78" / "-> 78" / "=> 78" phía sau đơn vị
+    // VD: "PLT: 81 > 59 K/uL > 78" -> "PLT: 81 > 59 > 78 K/uL"
+    line = line.replace(
+      /^(.+?)\s+(K\/uL|G\/L|%|g\/dL|g\/L|mg\/L|mg\/dL|ng\/mL|U\/L|UI\/L|µmol\/L|umol\/L|mmol\/L)\s*(>|->|=>|→)\s*([0-9]+(?:[.,][0-9]+)?(?:\s*\/\s*[0-9]+(?:[.,][0-9]+)?)?)\s*$/i,
+      (_, prefix, unit, arrow, newVal) => `${prefix.trim()} ${arrow} ${newVal.trim()} ${unit}`
+    );
+
+    // 4. Chuẩn hóa tên CLS trước dấu ":"
+    const colonIdx = line.indexOf(':');
+    if (colonIdx > 0 && colonIdx <= 38) {
+      const rawLabel = line.slice(0, colonIdx);
+      const rest = line.slice(colonIdx + 1);
+      // Bỏ qua các thẻ hệ thống như [Hiện có]:
+      if (!/^\[[^\]]+\]$/.test(rawLabel.trim())) {
+        const normalizedLabel = this.normalizeClsLabel(rawLabel);
+        line = `${normalizedLabel}:${rest}`;
+      }
+    }
+
+    return line;
+  }
+
+  classifyClsLine(line) {
+    const plain = this.stripHtmlPreserveNumbers(line || '').trim();
+    if (!plain || /^[-–—]{3,}$/.test(plain)) return 'sep';
+
+    // Nếu có tag cũ tường minh
+    if (/^\[HAH\]/i.test(plain)) return 'hah';
+    if (/^\[(ĐB|DB|VS|VI\s*SINH)\]/i.test(plain)) return 'special';
+    if (/^\[(Máu|Mau)\]/i.test(plain)) return 'blood';
+
+    // 1. Hình ảnh học (HAH)
+    if (/^(?:[-•]\s*)?(?:xq\b|x[\-\s]?quang|sa\b|siêu\s*âm|ct\b|ct[\-\s]?scan|mri\b|ecg\b|điện\s*tim|đtđ|nội\s*soi|echo\b|doppler\b|cắt\s*lớp|cộng\s*hưởng)/i.test(plain)) {
+      return 'hah';
+    }
+
+    // 2. CLS Đặc biệt (Vi sinh, huyết thanh, PCR, test nhanh, dịch cơ thể, GPB)
+    if (/^(?:[-•]\s*)?(?:ns1\b|igm\b|igg\b|pcr\b|cấy(?:\s|$|:)|soi(?:\s|$|:)|afb\b|xpert\b|genexpert\b|hiv\b|hbsag\b|anti[\-\s]?hcv\b|anti[\-\s]?hbs\b|rpr\b|tpha\b|dnt\b|dịch\s*(?:não\s*tủy|màng\s*phổi|màng\s*bụng|báng|khớp)|tptnt\b|nước\s*tiểu|phân(?:\s|$|:)|gpb\b|sinh\s*thiết|test\s*nhanh|cúm(?:\s|$|:)|covid\b|sars|malaria|ký\s*sinh|huyết\s*thanh|vi\s*sinh)/i.test(plain)) {
+      return 'special';
+    }
+
+    // 3. Mặc định là CLS máu (Huyết học, sinh hóa, đông máu, khí máu...)
+    return 'blood';
+  }
+
+  normalizeClsText(text, forceAutoGroup = false) {
+    if (!text) return '';
+    const rawLines = String(text).replace(/\r\n/g, '\n').split('\n');
+    const normalizedLines = rawLines
+      .map(l => this.normalizeClsLine(l))
+      .filter((l, i, arr) => l !== '' || (i > 0 && arr[i - 1] !== ''));
+
+    // Xóa các dòng ngăn cách thừa ở đầu/cuối hoặc trùng nhau liên tiếp
+    const cleaned = [];
+    normalizedLines.forEach(l => {
+      if (l === '------') {
+        if (cleaned.length > 0 && cleaned[cleaned.length - 1] !== '------') {
+          cleaned.push(l);
+        }
+      } else if (l) {
+        cleaned.push(l);
+      }
+    });
+    while (cleaned.length > 0 && cleaned[cleaned.length - 1] === '------') {
+      cleaned.pop();
+    }
+
+    const hasManualSep = cleaned.includes('------');
+    const contentLines = cleaned.filter(l => l !== '------');
+    if (contentLines.length <= 1) {
+      return contentLines.join('\n');
+    }
+
+    // Nếu người dùng đã tự đặt ------ và không bấm ép phân nhóm, giữ nguyên bố cục của họ
+    if (hasManualSep && !forceAutoGroup) {
+      return cleaned.join('\n');
+    }
+
+    // Kiểm tra có từ >= 2 nhóm (Máu / HAH / Đặc biệt) không → tự gom và ngăn cách bằng ------
+    const groups = { blood: [], hah: [], special: [] };
+    contentLines.forEach(l => {
+      const cat = this.classifyClsLine(l);
+      const strippedLine = forceAutoGroup
+        ? l.replace(/^\[(Máu|Mau|HAH|ĐB|DB)\]\s*/i, '')
+        : l;
+      if (groups[cat]) groups[cat].push(strippedLine);
+      else groups.blood.push(strippedLine);
+    });
+
+    const nonEmptyGroups = [groups.blood, groups.hah, groups.special].filter(g => g.length > 0);
+    if (nonEmptyGroups.length >= 2) {
+      return nonEmptyGroups.map(g => g.join('\n')).join('\n------\n');
+    }
+
+    return cleaned.join('\n');
+  }
+
+  /**
+   * Nút 1 chạm trong ô CLS bảng hoặc Modal:
+   * - Nếu có >= 2 nhóm CLS (Máu / HAH / Đặc biệt) chưa tách -> tự động gom nhóm ngăn cách bằng ------
+   * - Nếu chỉ có 1 nhóm -> chèn ngay dòng ngăn cách ------ ở cuối để người dùng gõ nhóm tiếp theo
+   */
+  autoSeparateClsInCell(editorEl, patientId) {
+    if (!editorEl) return;
+    const raw = this.getClinicalCellContent(editorEl);
+    const grouped = this.normalizeClsText(raw, true);
+
+    let nextVal = grouped;
+    if (!grouped.includes('------')) {
+      nextVal = grouped ? `${grouped}\n------\n` : '------\n';
+    }
+
+    editorEl.innerHTML = this.formatClsDisplay(nextVal);
+    this.handleCellBlur(patientId, 'cls_hien_co', nextVal, editorEl);
+    editorEl.focus();
+
+    if (window.showToast) {
+      window.showToast(
+        grouped.includes('------')
+          ? 'Đã tự động tách nhóm CLS bằng dòng ------'
+          : 'Đã chèn dòng ngăn cách ------'
+      );
+    }
+  }
+
+  autoSeparateClsInModal() {
+    this.syncAllTextareasFromModalRichEditors();
+    const ta = document.getElementById('editClsHienCo');
+    const rich = document.getElementById('editClsHienCoRich');
+    if (!ta) return;
+
+    const raw = ta.value || '';
+    const grouped = this.normalizeClsText(raw, true);
+    let nextVal = grouped;
+    if (!grouped.includes('------')) {
+      nextVal = grouped ? `${grouped}\n------\n` : '------\n';
+    }
+
+    ta.value = nextVal;
+    if (rich) {
+      rich.innerHTML = this.formatClsDisplay(nextVal);
+      rich.focus();
+    }
+    this.updateModalDiagnosisMetricsPreview();
+
+    if (window.showToast) {
+      window.showToast(
+        grouped.includes('------')
+          ? 'Đã tự động tách nhóm CLS bằng dòng ------'
+          : 'Đã chèn dòng ngăn cách ------'
+      );
+    }
+  }
+
+  // ==============================================================================
+  // BỘ XỬ LÝ SỐ LIỆU TỰ ĐỘNG (ΔHct, qSOFA, SOFA, MAP, HIỆU ÁP, eGFR) → GHI CHÚ (A)
+  // ==============================================================================
+
+  parseAgeNumber(ageStr) {
+    if (!ageStr) return null;
+    const paren = String(ageStr).match(/\((\d{1,3})\)/);
+    if (paren) return parseInt(paren[1], 10);
+    const year = String(ageStr).match(/\b(19\d{2}|20\d{2})\b/);
+    if (year) return new Date().getFullYear() - parseInt(year[1], 10);
+    const num = String(ageStr).match(/\b(\d{1,3})\b/);
+    return num ? parseInt(num[1], 10) : null;
+  }
+
+  extractClsSeries(clsText) {
+    const plain = this.stripHtmlPreserveNumbers(clsText || '');
+    const series = {};
+    if (!plain) return series;
+
+    const parseNumsFromRest = (rest) => {
+      // Hỗ trợ cả >, ->, =>, → và chuỗi giá trị đơn
+      const segments = rest.split(/\s*(?:=>|->|>|→)\s*/);
+      const nums = [];
+      segments.forEach(seg => {
+        const m = seg.trim().match(/^([0-9]+(?:[.,][0-9]+)?)/);
+        if (m) {
+          const v = parseFloat(m[1].replace(',', '.'));
+          if (Number.isFinite(v)) nums.push(v);
+        }
+      });
+      return nums;
+    };
+
+    const parsePairedNums = (rest, index = 0) => {
+      const segments = rest.split(/\s*(?:=>|->|>|→)\s*/);
+      const nums = [];
+      segments.forEach(seg => {
+        const m = seg.trim().match(/^([0-9]+(?:[.,][0-9]+)?)\s*\/\s*([0-9]+(?:[.,][0-9]+)?)/);
+        if (m && m[index + 1]) {
+          const v = parseFloat(m[index + 1].replace(',', '.'));
+          if (Number.isFinite(v)) nums.push(v);
+        }
+      });
+      return nums;
+    };
+
+    const lines = plain.split('\n');
+    lines.forEach(rawLine => {
+      const line = rawLine.trim();
+      if (!line || /^[-–—]{3,}$/.test(line)) return;
+      const colonIdx = line.indexOf(':');
+      if (colonIdx <= 0) return;
+
+      const rawLabel = line.slice(0, colonIdx).replace(/\([^)]*\)/g, '').replace(/^[-•\s]+/, '').trim().toLowerCase();
+      const rest = line.slice(colonIdx + 1).trim();
+      if (!rest) return;
+
+      const isMgDl = /mg\s*\/\s*d?l/i.test(rest);
+
+      if (/^(hct)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.hct = nums;
+      } else if (/^(plt|tc|tiểu cầu)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.plt = nums;
+      } else if (/^(wbc|bc|bạch cầu)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.wbc = nums;
+      } else if (/^(bili|bilirubin)\s*tp\s*\/\s*tt\b/.test(rawLabel)) {
+        const tpNums = parsePairedNums(rest, 0);
+        if (tpNums.length) series.bili = { vals: tpNums, isMgDl };
+      } else if (/^(bili|bilirubin)(?:\s*tp)?\b/.test(rawLabel) && !/\btt\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.bili = { vals: nums, isMgDl };
+      } else if (/^(ure|bun)\s*\/\s*cre\b/.test(rawLabel)) {
+        const ureNums = parsePairedNums(rest, 0);
+        const creNums = parsePairedNums(rest, 1);
+        if (ureNums.length) series.ure = ureNums;
+        if (creNums.length) series.cre = { vals: creNums, isMgDl };
+      } else if (/^(cre|creatinin)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.cre = { vals: nums, isMgDl };
+      } else if (/^(ure|bun)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.ure = nums;
+      } else if (/^p\s*\/\s*f\b|pao2\s*\/\s*fio2/i.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.pf = nums;
+      } else if (/^(lac|lactate)\b/.test(rawLabel)) {
+        const nums = parseNumsFromRest(rest);
+        if (nums.length) series.lactate = nums;
+      }
+    });
+
+    // Dự phòng tìm inline kiểu "Hct 44%", "TC 85k" nếu bác sĩ không dùng dấu ":"
+    if (!series.hct) {
+      const m = plain.match(/\bhct\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?(?:\s*(?:=>|->|>|→)\s*[0-9]+(?:[.,][0-9]+)?)*)/i);
+      if (m) {
+        const vals = parseNumsFromRest(m[1]);
+        if (vals.length) series.hct = vals;
+      }
+    }
+    if (!series.plt) {
+      const m = plain.match(/\b(?:plt|tc)\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?(?:\s*(?:=>|->|>|→)\s*[0-9]+(?:[.,][0-9]+)?)*)/i);
+      if (m) {
+        const vals = parseNumsFromRest(m[1]);
+        if (vals.length) series.plt = vals;
+      }
+    }
+
+    return series;
+  }
+
+  extractVitalsFromPatient(patient) {
+    const ls = this.stripHtmlPreserveNumbers(patient?.kham_lam_sang || '');
+    const s = this.stripHtmlPreserveNumbers(patient?.trieu_chung || '');
+    const orders = this.stripHtmlPreserveNumbers(patient?.y_lenh || '');
+    const combined = `${ls}\n${s}`;
+    const vitals = {};
+
+    // Huyết áp (HA: 110/70, BP 95/60)
+    const bpMatch = combined.match(/\b(?:ha|huyết\s*áp|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i);
+    if (bpMatch) {
+      const sbp = parseInt(bpMatch[1], 10);
+      const dbp = parseInt(bpMatch[2], 10);
+      if (sbp >= 50 && sbp <= 260 && dbp >= 20 && dbp < sbp) {
+        vitals.sbp = sbp;
+        vitals.dbp = dbp;
+        vitals.map = Math.round((sbp + 2 * dbp) / 3);
+        vitals.pp = sbp - dbp;
+      }
+    }
+
+    // Nhịp thở (NT: 24, RR: 22)
+    const rrMatch = combined.match(/\b(?:nt|nhịp\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b/i);
+    if (rrMatch) {
+      const rr = parseInt(rrMatch[1], 10);
+      if (rr >= 6 && rr <= 60) vitals.rr = rr;
+    }
+
+    // SpO2
+    const spo2Match = combined.match(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/i);
+    if (spo2Match) {
+      const spo2 = parseInt(spo2Match[1], 10);
+      if (spo2 >= 50 && spo2 <= 100) vitals.spo2 = spo2;
+    }
+
+    // Glasgow (GCS: 13)
+    const gcsMatch = combined.match(/\b(?:gcs|glasgow)\s*[:=]?\s*(\d{1,2})\b/i);
+    if (gcsMatch) {
+      const gcs = parseInt(gcsMatch[1], 10);
+      if (gcs >= 3 && gcs <= 15) vitals.gcs = gcs;
+    }
+
+    // Rối loạn tri giác (không dùng \b sau ký tự có dấu tiếng Việt vì JS \b chỉ nhận ASCII)
+    if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|hôn\s*mê|lú\s*lẫn|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.alteredMental = true;
+    } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+      vitals.alteredMental = false;
+    }
+
+    // Vận mạch trong y lệnh
+    if (/\b(noradrenalin|norepinephrine|dopamin|dobutamin|adrenalin|epinephrine|vasopressin)\b/i.test(orders)) {
+      vitals.hasVasopressor = true;
+    }
+
+    return vitals;
+  }
+
+  computePatientClinicalMetrics(patient) {
+    if (!patient) return [];
+    const series = this.extractClsSeries(patient.cls_hien_co || '');
+    const vitals = this.extractVitalsFromPatient(patient);
+    const age = this.parseAgeNumber(patient.nam_sinh_tuoi || '');
+    const metrics = [];
+
+    // 1. Delta Hct (Cô đặc máu Dengue)
+    if (series.hct && series.hct.length >= 2) {
+      const first = series.hct[0];
+      const latest = series.hct[series.hct.length - 1];
+      const minVal = Math.min(...series.hct);
+      if (minVal > 0) {
+        const deltaPct = ((latest - minVal) / minVal) * 100;
+        const sign = deltaPct >= 0 ? '+' : '';
+        const level = deltaPct >= 20 ? 'danger' : (deltaPct >= 10 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'delta_hct',
+          toolId: 'tool_hct_concentrate',
+          short: `ΔHct ${sign}${deltaPct.toFixed(1)}%`,
+          note: `ΔHct ${sign}${deltaPct.toFixed(1)}% (${minVal}→${latest}%)`,
+          level,
+          tooltip: `Cô đặc máu từ đáy ${minVal}% → ${latest}% (mốc đầu ${first}%)`
+        });
+      }
+    }
+
+    // 2. qSOFA (0-3)
+    const hasQsofaInput = vitals.sbp !== undefined || vitals.rr !== undefined || vitals.alteredMental !== undefined;
+    if (hasQsofaInput) {
+      let qScore = 0;
+      const qParts = [];
+      if (vitals.rr !== undefined && vitals.rr >= 22) { qScore++; qParts.push(`NT ${vitals.rr}`); }
+      if (vitals.sbp !== undefined && vitals.sbp <= 100) { qScore++; qParts.push(`HATT ${vitals.sbp}`); }
+      if (vitals.alteredMental === true) { qScore++; qParts.push(vitals.gcs ? `GCS ${vitals.gcs}` : 'RL tri giác'); }
+      const level = qScore >= 2 ? 'danger' : (qScore === 1 ? 'warn' : 'ok');
+      metrics.push({
+        key: 'qsofa',
+        toolId: 'tool_qsofa',
+        short: `qSOFA ${qScore}/3`,
+        note: `qSOFA ${qScore}/3${qParts.length ? ` (${qParts.join(', ')})` : ''}`,
+        level,
+        tooltip: qParts.length ? `qSOFA ${qScore}/3: ${qParts.join(', ')}` : 'qSOFA 0/3 (chưa có tiêu chí nguy cơ)'
+      });
+    }
+
+    // 3. SOFA (Ước tính từ dữ liệu hiện có)
+    let sofaTotal = 0;
+    let sofaMeasured = 0;
+    const sofaDetails = [];
+
+    // 3a. Đông máu (PLT)
+    if (series.plt && series.plt.length > 0) {
+      sofaMeasured++;
+      const plt = series.plt[series.plt.length - 1];
+      let pPts = 0;
+      if (plt < 20) pPts = 4;
+      else if (plt < 50) pPts = 3;
+      else if (plt < 100) pPts = 2;
+      else if (plt < 150) pPts = 1;
+      sofaTotal += pPts;
+      if (pPts > 0) sofaDetails.push(`TC:${pPts}`);
+    }
+
+    // 3b. Gan (Bilirubin TP)
+    if (series.bili && series.bili.vals.length > 0) {
+      sofaMeasured++;
+      let biliUmol = series.bili.vals[series.bili.vals.length - 1];
+      if (series.bili.isMgDl) biliUmol = biliUmol * 17.1;
+      let bPts = 0;
+      if (biliUmol >= 204) bPts = 4;
+      else if (biliUmol >= 102) bPts = 3;
+      else if (biliUmol >= 33) bPts = 2;
+      else if (biliUmol >= 20) bPts = 1;
+      sofaTotal += bPts;
+      if (bPts > 0) sofaDetails.push(`Gan:${bPts}`);
+    }
+
+    // 3c. Thận (Creatinine)
+    if (series.cre && series.cre.vals.length > 0) {
+      sofaMeasured++;
+      let creUmol = series.cre.vals[series.cre.vals.length - 1];
+      if (series.cre.isMgDl || creUmol < 15) creUmol = creUmol * 88.4;
+      let cPts = 0;
+      if (creUmol >= 440) cPts = 4;
+      else if (creUmol >= 300) cPts = 3;
+      else if (creUmol >= 171) cPts = 2;
+      else if (creUmol >= 110) cPts = 1;
+      sofaTotal += cPts;
+      if (cPts > 0) sofaDetails.push(`Thận:${cPts}`);
+    }
+
+    // 3d. Tim mạch (MAP / Vận mạch)
+    if (vitals.hasVasopressor || vitals.map !== undefined) {
+      sofaMeasured++;
+      let cvPts = 0;
+      if (vitals.hasVasopressor) cvPts = 3;
+      else if (vitals.map < 70) cvPts = 1;
+      sofaTotal += cvPts;
+      if (cvPts > 0) sofaDetails.push(`TM:${cvPts}`);
+    }
+
+    // 3e. Thần kinh (GCS)
+    if (vitals.gcs !== undefined) {
+      sofaMeasured++;
+      let gPts = 0;
+      if (vitals.gcs < 6) gPts = 4;
+      else if (vitals.gcs <= 9) gPts = 3;
+      else if (vitals.gcs <= 12) gPts = 2;
+      else if (vitals.gcs <= 14) gPts = 1;
+      sofaTotal += gPts;
+      if (gPts > 0) sofaDetails.push(`TK:${gPts}`);
+    }
+
+    // 3f. Hô hấp (P/F hoặc SpO2 ước lượng)
+    if (series.pf && series.pf.length > 0) {
+      sofaMeasured++;
+      const pf = series.pf[series.pf.length - 1];
+      let rPts = 0;
+      if (pf < 100) rPts = 4;
+      else if (pf < 200) rPts = 3;
+      else if (pf < 300) rPts = 2;
+      else if (pf < 400) rPts = 1;
+      sofaTotal += rPts;
+      if (rPts > 0) sofaDetails.push(`HH:${rPts}`);
+    } else if (vitals.spo2 !== undefined && vitals.spo2 < 94) {
+      sofaMeasured++;
+      const rPts = vitals.spo2 < 90 ? 2 : 1;
+      sofaTotal += rPts;
+      sofaDetails.push(`HH:${rPts}`);
+    }
+
+    if (sofaMeasured > 0) {
+      const level = sofaTotal >= 2 ? 'danger' : (sofaTotal === 1 ? 'warn' : 'ok');
+      const detStr = sofaDetails.length ? ` (${sofaDetails.join(', ')})` : '';
+      metrics.push({
+        key: 'sofa',
+        toolId: 'tool_sofa',
+        short: `SOFA ${sofaTotal}đ`,
+        note: `SOFA ${sofaTotal}đ${detStr}`,
+        level,
+        tooltip: `SOFA ước tính ${sofaTotal}đ từ ${sofaMeasured} cơ quan${detStr} — Nhấn để mở bảng chấm đủ 6 cơ quan`
+      });
+    }
+
+    // 4. MAP & Hiệu áp (kẹp HA)
+    if (vitals.map !== undefined) {
+      if (vitals.map < 70 || vitals.pp <= 25) {
+        if (vitals.pp <= 25) {
+          metrics.push({
+            key: 'pp',
+            toolId: 'tool_map_pf',
+            short: `Hiệu áp ${vitals.pp}`,
+            note: `Hiệu áp ${vitals.pp} mmHg (MAP ${vitals.map})`,
+            level: vitals.pp <= 20 ? 'danger' : 'warn',
+            tooltip: `Huyết áp ${vitals.sbp}/${vitals.dbp} mmHg — ${vitals.pp <= 20 ? 'KẸP HUYẾT ÁP!' : 'Hiệu áp hẹp'}`
+          });
+        } else {
+          metrics.push({
+            key: 'map',
+            toolId: 'tool_map_pf',
+            short: `MAP ${vitals.map}`,
+            note: `MAP ${vitals.map} mmHg`,
+            level: vitals.map < 65 ? 'danger' : 'warn',
+            tooltip: `Huyết áp trung bình từ ${vitals.sbp}/${vitals.dbp} mmHg`
+          });
+        }
+      }
+    }
+
+    // 5. eGFR ước tính nhanh (nếu có Cre và Tuổi)
+    if (series.cre && series.cre.vals.length > 0 && age && age >= 18) {
+      let creMg = series.cre.vals[series.cre.vals.length - 1];
+      if (!series.cre.isMgDl && creMg >= 15) creMg = creMg / 88.4;
+      if (creMg > 0.2) {
+        // Ước tính CKD-EPI 2021 (trung bình Nam/Nữ để sàng lọc nhanh)
+        const k = 0.8;
+        const minR = Math.min(creMg / k, 1);
+        const maxR = Math.max(creMg / k, 1);
+        const egfr = Math.round(142 * Math.pow(minR, -0.27) * Math.pow(maxR, -1.2) * Math.pow(0.9938, age));
+        if (egfr < 90) {
+          const level = egfr < 30 ? 'danger' : (egfr < 60 ? 'warn' : 'ok');
+          metrics.push({
+            key: 'egfr',
+            toolId: 'tool_egfr',
+            short: `eGFR ~${egfr}`,
+            note: `eGFR ~${egfr} ml/ph`,
+            level,
+            tooltip: `Ước tính eGFR từ Cre & tuổi (${age}t) — Nhấn mở máy tính CKD-EPI chuẩn theo giới`
+          });
+        }
+      }
+    }
+
+    return metrics;
+  }
+
+  renderDiagnosisMetricsFooter(patient, isModal = false) {
+    const metrics = this.computePatientClinicalMetrics(patient);
+    if (!metrics || metrics.length === 0) return '';
+
+    const pid = patient.id || '';
+    const pillsHtml = metrics.map(m => `
+      <button type="button" class="a-metric-pill a-metric-${m.level}"
+        title="${this.escape(m.tooltip)}"
+        onclick="event.stopPropagation(); window.clinicalHub?.openModal?.('${m.toolId}', '${pid}')">
+        ${this.escape(m.short)}
+      </button>
+    `).join('');
+
+    const pinAction = isModal
+      ? `window.patientController.applyMetricsNoteToModalDiagnosis()`
+      : `event.stopPropagation(); window.patientController.applyMetricsNoteToDiagnosis('${pid}')`;
+
+    return `
+      <div class="med-a-metrics-bar no-print" title="Chỉ số tự động tính từ (O) LS & CLS">
+        <div class="med-a-metrics-pills">${pillsHtml}</div>
+        <button type="button" class="btn-a-pin-metrics" onclick="${pinAction}"
+          title="Ghi chú toàn bộ chỉ số vào cuối phần (A) Chẩn đoán">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+          <span>Ghi (A)</span>
+        </button>
+      </div>
+    `;
+  }
+
+  refreshRowDiagnosisMetrics(patientId) {
+    const p = this.patientList.find(x => x.id === patientId);
+    const row = document.querySelector(`#patientTableBody tr.patient-row[data-id="${patientId}"]`);
+    if (!p || !row) return;
+    const slot = row.querySelector('.med-a-metrics-slot');
+    if (slot) {
+      slot.innerHTML = this.renderDiagnosisMetricsFooter(p, false);
+    }
+  }
+
+  buildMetricsDiagnosisLine(patient) {
+    const metrics = this.computePatientClinicalMetrics(patient);
+    if (!metrics.length) return '';
+    return `— [Chỉ số]: ${metrics.map(m => m.note).join(' | ')}`;
+  }
+
+  mergeMetricsLineIntoDiagnosis(existingDiag, metricsLine) {
+    if (!metricsLine) return existingDiag || '';
+    const clean = String(existingDiag || '').trim();
+    const lineRegex = /(?:^|\n)[—\-]\s*\[Chỉ số\]:[^\n]*/i;
+    if (lineRegex.test(clean)) {
+      return clean.replace(lineRegex, (match) => (match.startsWith('\n') ? `\n${metricsLine}` : metricsLine));
+    }
+    return clean ? `${clean}\n${metricsLine}` : metricsLine;
+  }
+
+  async applyMetricsNoteToDiagnosis(patientId) {
+    const idx = this.patientList.findIndex(p => p.id === patientId);
+    if (idx === -1) return;
+    const p = this.patientList[idx];
+    const metricsLine = this.buildMetricsDiagnosisLine(p);
+    if (!metricsLine) return;
+
+    const updated = this.mergeMetricsLineIntoDiagnosis(p.chan_doan, metricsLine);
+    p.chan_doan = updated;
+    p.updated_at = new Date().toISOString();
+    this.saveLocalCache();
+
+    // Cập nhật trực tiếp ô (A) trên bảng để không nhấp nháy
+    const row = document.querySelector(`#patientTableBody tr.patient-row[data-id="${patientId}"]`);
+    const cdEditor = row?.querySelector('.cd-editor');
+    if (cdEditor) {
+      cdEditor.innerHTML = this.formatClinicalDisplay(updated);
+    } else {
+      this.render();
+    }
+
+    if (window.supabaseService) {
+      window.supabaseService.savePatient(p, this.currentDate).catch(() => {});
+    }
+
+    if (window.showToast) {
+      window.showToast('Đã ghi chú chỉ số lâm sàng vào cuối phần (A) Chẩn đoán');
+    }
+  }
+
+  applyMetricsNoteToModalDiagnosis() {
+    this.syncAllTextareasFromModalRichEditors();
+    const draftPatient = this.getModalDraftPatient();
+    const metricsLine = this.buildMetricsDiagnosisLine(draftPatient);
+    if (!metricsLine) return;
+
+    const diagTa = document.getElementById('editDiagnosis');
+    const diagRich = document.getElementById('editDiagnosisRich');
+    if (!diagTa) return;
+
+    const updated = this.mergeMetricsLineIntoDiagnosis(diagTa.value, metricsLine);
+    diagTa.value = updated;
+    if (diagRich) {
+      diagRich.innerHTML = this.formatClinicalDisplay(updated);
+    }
+    if (window.showToast) {
+      window.showToast('Đã chèn ghi chú chỉ số vào cuối phần (A) Chẩn đoán');
+    }
+  }
+
+  getModalDraftPatient() {
+    const id = document.getElementById('editPatientId')?.value || this.currentEditingPatientId || '';
+    const base = this.patientList.find(x => x.id === id) || {};
+    return {
+      ...base,
+      id,
+      nam_sinh_tuoi: document.getElementById('editAgeYear')?.value || base.nam_sinh_tuoi || '',
+      trieu_chung: document.getElementById('editTrieuChung')?.value ?? base.trieu_chung ?? '',
+      kham_lam_sang: document.getElementById('editKhamLamSang')?.value ?? base.kham_lam_sang ?? '',
+      cls_hien_co: document.getElementById('editClsHienCo')?.value ?? base.cls_hien_co ?? '',
+      chan_doan: document.getElementById('editDiagnosis')?.value ?? base.chan_doan ?? '',
+      y_lenh: document.getElementById('editOrders')?.value ?? base.y_lenh ?? ''
+    };
+  }
+
+  updateModalDiagnosisMetricsPreview() {
+    const slot = document.getElementById('modalDiagnosisMetricsBar');
+    if (!slot) return;
+    const draft = this.getModalDraftPatient();
+    slot.innerHTML = this.renderDiagnosisMetricsFooter(draft, true);
   }
 
   /**
@@ -2242,7 +3299,9 @@ class PatientController {
         const field = richEl.dataset.field;
         const isCls = field === 'cls_hien_co' || field === 'cls_can_lam';
         let cleanVal = this.getClinicalCellContent(richEl);
-        if (!isCls && CONFIG.expandMedicalText && cleanVal) {
+        if (field === 'cls_hien_co' && cleanVal) {
+          cleanVal = this.normalizeClsText(cleanVal, false);
+        } else if (!isCls && CONFIG.expandMedicalText && cleanVal) {
           cleanVal = CONFIG.expandMedicalText(cleanVal);
         }
         const ta = taId ? document.getElementById(taId) : null;
@@ -2250,6 +3309,9 @@ class PatientController {
         richEl.innerHTML = cleanVal
           ? (isCls ? this.formatClsDisplay(cleanVal) : this.formatClinicalDisplay(cleanVal))
           : '';
+        if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'y_lenh') {
+          this.updateModalDiagnosisMetricsPreview();
+        }
       });
 
       richEl.addEventListener('paste', (e) => {
@@ -3113,7 +4175,19 @@ class PatientController {
    * Nút micro Gạch đầu dòng (- ...) cho ô trên bảng Desktop
    */
   renderBulletMicroBtn(patientId, field, containerSelector) {
-    return `<button type="button" class="btn-micro-tool" title="Gạch đầu dòng (- ...) giống Word (Alt+B)" onclick="event.stopPropagation(); window.patientController.toggleCellBullets(this.closest('${containerSelector}').querySelector('.med-cell-editor'), '${patientId}', '${field}')"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="2" y1="4" x2="3.8" y2="4"/><line x1="6.5" y1="4" x2="14" y2="4"/><line x1="2" y1="8" x2="3.8" y2="8"/><line x1="6.5" y1="8" x2="14" y2="8"/><line x1="2" y1="12" x2="3.8" y2="12"/><line x1="6.5" y1="12" x2="14" y2="12"/></svg></button>`;
+    return `<button type="button" class="btn-micro-tool" title="Gạch đầu dòng (- ...) giống Word (Alt+B)" aria-label="Gạch đầu dòng" onclick="event.stopPropagation(); window.patientController.toggleCellBullets(this.closest('${containerSelector}').querySelector('.med-cell-editor'), '${patientId}', '${field}')"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="2" y1="4" x2="3.8" y2="4"/><line x1="6.5" y1="4" x2="14" y2="4"/><line x1="2" y1="8" x2="3.8" y2="8"/><line x1="6.5" y1="8" x2="14" y2="8"/><line x1="2" y1="12" x2="3.8" y2="12"/><line x1="6.5" y1="12" x2="14" y2="12"/></svg></button>`;
+  }
+
+  renderMicroSvg(iconName) {
+    const svgs = {
+      number: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/></svg>`,
+      highlight: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>`,
+      copy: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+      divider: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="12" x2="8" y2="12"/><line x1="10" y1="12" x2="14" y2="12"/><line x1="16" y1="12" x2="21" y2="12"/></svg>`,
+      blood: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>`,
+      transfer: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/></svg>`
+    };
+    return svgs[iconName] || '';
   }
 
   /**
@@ -4265,6 +5339,29 @@ class PatientController {
     const deskStab = document.getElementById('desktopStatStable');
     if (deskStab) deskStab.innerText = stableCount;
 
+    // Cập nhật badge số ca cần bàn giao trên nút Toolbar
+    const handoverTotal = criticalCount + pendingCount;
+    const toolbarHoBadge = document.getElementById('toolbarHandoverBadge');
+    if (toolbarHoBadge) {
+      if (handoverTotal > 0) {
+        toolbarHoBadge.innerText = handoverTotal;
+        toolbarHoBadge.style.display = 'inline-flex';
+      } else {
+        toolbarHoBadge.innerText = '0';
+        toolbarHoBadge.style.display = 'none';
+      }
+    }
+
+    // Đánh dấu KPI pill đang kích hoạt
+    document.querySelectorAll('.kpi-pill').forEach(pill => pill.classList.remove('active'));
+    if (this.activeMobileFilter === 'all') {
+      document.querySelector('.kpi-pill-total')?.classList.add('active');
+    } else if (this.activeMobileFilter === 'critical') {
+      document.querySelector('.kpi-pill-critical')?.classList.add('active');
+    } else if (this.activeMobileFilter === 'pending') {
+      document.querySelector('.kpi-pill-pending')?.classList.add('active');
+    }
+
     // Cập nhật Header Pill Badge
     if (window.authController && window.authController.updateHeaderPill) {
       window.authController.updateHeaderPill(filtered.length, this.patientList.length);
@@ -4337,49 +5434,64 @@ class PatientController {
 
     const generateChipsHtml = (btnClass) => {
       let html = `
-        <button class="${btnClass} ${this.activeMobileFilter === 'all' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('all')">
-          Tất cả (${total})
+        <button type="button" class="${btnClass} ${this.activeMobileFilter === 'all' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('all')">
+          <span>Tất cả</span>
+          <span class="chip-count">${total}</span>
         </button>
       `;
 
       if (critical > 0) {
         html += `
-          <button class="${btnClass} chip-critical ${this.activeMobileFilter === 'critical' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('critical')">
-            🚨 Báo động đỏ (${critical})
+          <button type="button" class="${btnClass} chip-critical ${this.activeMobileFilter === 'critical' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('critical')">
+            <span class="chip-status-dot dot-critical" aria-hidden="true"></span>
+            <span>Báo động đỏ</span>
+            <span class="chip-count">${critical}</span>
           </button>
         `;
       }
 
       if (pending > 0) {
         html += `
-          <button class="${btnClass} chip-pending ${this.activeMobileFilter === 'pending' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('pending')">
-            ⏳ Cần bàn giao (${pending})
+          <button type="button" class="${btnClass} chip-pending ${this.activeMobileFilter === 'pending' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('pending')">
+            <span class="chip-status-dot dot-pending" aria-hidden="true"></span>
+            <span>Cần bàn giao</span>
+            <span class="chip-count">${pending}</span>
           </button>
         `;
       }
 
       if (waitingCls > 0) {
         html += `
-          <button class="${btnClass} chip-waiting-cls ${this.activeMobileFilter === 'waiting_cls' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('waiting_cls')">
-            ⏳ Chờ thực hiện (${waitingCls})
+          <button type="button" class="${btnClass} chip-waiting-cls ${this.activeMobileFilter === 'waiting_cls' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('waiting_cls')">
+            <span class="chip-status-dot dot-waiting" aria-hidden="true"></span>
+            <span>Chờ thực hiện</span>
+            <span class="chip-count">${waitingCls}</span>
           </button>
         `;
       }
 
       if (noteCount > 0) {
         html += `
-          <button class="${btnClass} chip-note ${this.activeMobileFilter === 'note' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('note')">
-            📝 Lưu ý (${noteCount})
+          <button type="button" class="${btnClass} chip-note ${this.activeMobileFilter === 'note' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('note')">
+            <span class="chip-status-dot dot-note" aria-hidden="true"></span>
+            <span>Lưu ý</span>
+            <span class="chip-count">${noteCount}</span>
           </button>
         `;
       }
 
       if (discharged > 0) {
         html += `
-          <button class="${btnClass} chip-discharged ${this.activeMobileFilter === 'discharged' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('discharged')">
-            🏠 Xuất viện (${discharged})
+          <button type="button" class="${btnClass} chip-discharged ${this.activeMobileFilter === 'discharged' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('discharged')">
+            <span class="chip-status-dot dot-discharged" aria-hidden="true"></span>
+            <span>Xuất viện</span>
+            <span class="chip-count">${discharged}</span>
           </button>
         `;
+      }
+
+      if (sortedRooms.length > 0) {
+        html += `<span class="filter-chip-sep" aria-hidden="true"></span>`;
       }
 
       sortedRooms.forEach(room => {
@@ -4392,17 +5504,17 @@ class PatientController {
 
         let alertBadge = '';
         if (hasCrit) {
-          alertBadge = `<span class="room-ruler-alert" title="Buồng có ca Báo động đỏ">🚨</span>`;
+          alertBadge = `<span class="room-alert-dot dot-critical" title="Buồng có ca Báo động đỏ"></span>`;
         } else if (hasPend) {
-          alertBadge = `<span class="room-ruler-alert" title="Buồng có ca Cần bàn giao">⏳</span>`;
+          alertBadge = `<span class="room-alert-dot dot-pending" title="Buồng có ca Cần bàn giao"></span>`;
         }
 
-        const activeStyle = isActive 
+        const activeStyle = isActive
           ? `background: ${theme.accent}; color: #ffffff; border-color: ${theme.accent}; box-shadow: 0 2px 6px ${theme.accent}66; font-weight: 700;`
-          : `border-left: 3.5px solid ${theme.accent};`;
+          : `border-left: 3px solid ${theme.accent};`;
 
         html += `
-          <button class="${btnClass} ${isActive ? 'active' : ''}" style="${activeStyle}" onclick="window.patientController.setMobileFilter('${chipKey}')">
+          <button type="button" class="${btnClass} ${isActive ? 'active' : ''}" style="${activeStyle}" onclick="window.patientController.setMobileFilter('${chipKey}')">
             <span class="room-ruler-dot" style="background-color: ${isActive ? '#ffffff' : theme.accent};"></span>
             <span>${this.escape(room)}</span>
             <span class="room-ruler-count">${rooms[room]}</span>
@@ -4415,8 +5527,10 @@ class PatientController {
       const dupCount = this.getDuplicatePatientIds().size;
       if (dupCount > 0) {
         html += `
-          <button class="${btnClass} chip-duplicate ${this.activeMobileFilter === 'duplicate' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('duplicate')" title="Lọc xem các người bệnh trùng Họ tên & Năm sinh">
-            👥 Trùng lặp (${dupCount})
+          <button type="button" class="${btnClass} chip-duplicate ${this.activeMobileFilter === 'duplicate' ? 'active' : ''}" onclick="window.patientController.setMobileFilter('duplicate')" title="Lọc xem các người bệnh trùng Họ tên & Năm sinh">
+            <span class="chip-status-dot dot-critical" aria-hidden="true"></span>
+            <span>Trùng lặp</span>
+            <span class="chip-count">${dupCount}</span>
           </button>
         `;
       }
@@ -4484,17 +5598,25 @@ class PatientController {
           <tr class="empty-table-row">
             <td colspan="7" class="empty-table-cell">
               <div class="empty-workspace-banner">
-                <div class="empty-banner-icon">🎮</div>
+                <div class="empty-banner-icon empty-banner-svg" aria-hidden="true">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
+                </div>
                 <div class="empty-banner-title">
-                  Không gian điều trị riêng: ${this.escape(doctor.full_name)}
+                  Không gian điều trị: ${this.escape(doctor.full_name)}
                 </div>
                 <div class="empty-banner-desc">
-                  Mỗi tài khoản ID là một không gian lưu trữ độc lập (<strong>100MB / ID</strong>).<br>
-                  Chưa có người bệnh nào trong không gian này. Dữ liệu của bạn được cách ly an toàn.
+                  Chưa có người bệnh nào trong ca trực hôm nay. Dữ liệu được cách ly độc lập theo tài khoản (<strong>100MB / ID</strong>).
                 </div>
-                <button class="btn btn-primary" onclick="window.patientController.openAddPatientModal()" style="font-weight: 700; padding: 8px 18px; margin: 0 auto;">
-                  ➕ Tiếp nhận người bệnh đầu tiên (Ctrl+N)
-                </button>
+                <div class="empty-banner-actions-inline">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('excelFileInput').click()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><polyline points="9 15 12 12 15 15"></polyline></svg>
+                    <span>Nạp từ Excel (.xlsx)</span>
+                  </button>
+                  <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.openAddPatientModal()" style="font-weight: 700;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    <span>Tiếp nhận người bệnh đầu tiên (Ctrl+N)</span>
+                  </button>
+                </div>
               </div>
             </td>
           </tr>
@@ -4506,9 +5628,11 @@ class PatientController {
         <tr class="empty-table-row">
           <td colspan="7" class="empty-table-cell">
             <div class="empty-filter-banner">
-              <div class="empty-banner-icon">📋</div>
-              <div class="empty-banner-title">Chưa có bệnh nhân nào phù hợp bộ lọc</div>
-              <div class="empty-banner-desc">Bấm nút <strong>+ Thêm NB (Ctrl+N)</strong> hoặc xóa từ khóa tìm kiếm.</div>
+              <div class="empty-banner-icon empty-banner-svg" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </div>
+              <div class="empty-banner-title">Không tìm thấy người bệnh phù hợp bộ lọc</div>
+              <div class="empty-banner-desc">Thử chọn <strong>Tất cả</strong>, xóa từ khóa tìm kiếm hoặc bấm <strong>+ Thêm NB (Ctrl+N)</strong>.</div>
             </div>
           </td>
         </tr>
@@ -4541,7 +5665,7 @@ class PatientController {
           groupTr.style.borderLeft = `6px solid ${roomTheme.accent}`;
           groupTr.innerHTML = `
             <td colspan="7">
-              <span class="room-group-color-pill" style="background: ${roomTheme.accent}; color: #ffffff;">🚪 BUỒNG: ${this.escape(roomCode)}</span>
+              <span class="room-group-color-pill" style="background: ${roomTheme.accent}; color: #ffffff;">BUỒNG ${this.escape(roomCode)}</span>
               <span class="room-badge-count">${roomCounts[roomCode] || 1} người bệnh</span>
             </td>
           `;
@@ -4591,21 +5715,18 @@ class PatientController {
         <!-- CỘT 2: HÀNH CHÍNH (P/G, HỌ TÊN, NS) -->
         <td class="col-admin" style="border-left: 3.5px solid ${roomTheme.accent};">
           <div class="med-admin-cell">
-            <span class="med-admin-room" title="Buồng - Giường">${this.escape(p.phong_giuong || 'Chưa xếp')}</span>
+            <span class="med-admin-room" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};" title="Buồng - Giường">${this.escape(p.phong_giuong || 'Chưa xếp')}</span>
             <span class="med-admin-name" title="Họ và tên người bệnh">${this.escape(p.ten || '')}</span>
             <span class="med-admin-age" title="Năm sinh / Tuổi">${this.escape(p.nam_sinh_tuoi || '')}</span>
           </div>
         </td>
 
         <!-- CỘT 3: (S) TRIỆU CHỨNG CƠ NĂNG -->
-        <td class="col-s">
-          <div class="med-tier-header no-print">
-            <span class="med-micro-badge badge-s" title="Triệu chứng cơ năng">🗣️ Cơ năng</span>
-            <div class="med-cell-tools">
-              ${this.renderBulletMicroBtn(p.id, 'trieu_chung', '.col-s')}
-              <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'trieu_chung')">🖍️</button>
-              <button type="button" class="btn-micro-tool" title="Chép Triệu chứng sang Bệnh án" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'trieu_chung')">📋</button>
-            </div>
+        <td class="col-s med-cell-has-float-tools">
+          <div class="med-cell-tools med-cell-tools-float no-print">
+            ${this.renderBulletMicroBtn(p.id, 'trieu_chung', '.col-s')}
+            <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'trieu_chung')">${this.renderMicroSvg('highlight')}</button>
+            <button type="button" class="btn-micro-tool" title="Chép Triệu chứng sang Bệnh án" aria-label="Chép Triệu chứng" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'trieu_chung')">${this.renderMicroSvg('copy')}</button>
           </div>
           <div class="med-cell-editor col-editable" contenteditable="true"
                data-patient-id="${p.id}" data-field="trieu_chung"
@@ -4621,11 +5742,11 @@ class PatientController {
             <div class="med-o-top-row">
               <div class="med-o-pane med-o-ls" onclick="this.querySelector('.med-cell-editor')?.focus()">
                 <div class="med-tier-header">
-                  <span class="med-micro-badge badge-ls">LS:</span>
+                  <span class="med-micro-badge badge-ls">LS</span>
                   <div class="med-cell-tools no-print">
                     ${this.renderBulletMicroBtn(p.id, 'kham_lam_sang', '.med-o-pane')}
-                    <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'kham_lam_sang')">🖍️</button>
-                    <button type="button" class="btn-micro-tool" title="Chép Khám LS sang Bệnh án" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'kham_lam_sang')">📋</button>
+                    <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'kham_lam_sang')">${this.renderMicroSvg('highlight')}</button>
+                    <button type="button" class="btn-micro-tool" title="Chép Khám LS sang Bệnh án" aria-label="Chép Khám lâm sàng" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'kham_lam_sang')">${this.renderMicroSvg('copy')}</button>
                   </div>
                 </div>
                 <div class="med-cell-editor col-editable" contenteditable="true"
@@ -4637,12 +5758,12 @@ class PatientController {
               </div>
               <div class="med-o-pane med-o-cls" onclick="this.querySelector('.med-cell-editor')?.focus()">
                 <div class="med-tier-header">
-                  <span class="med-micro-badge badge-cls">CLS:</span>
+                  <span class="med-micro-badge badge-cls">CLS</span>
                   <div class="med-cell-tools no-print">
-                    <button type="button" class="btn-micro-tool" title="Chèn nhanh [Máu] (Alt+M)" onclick="event.stopPropagation(); window.patientController.insertClsTagToCell(this.closest('.med-o-pane').querySelector('.med-cell-editor'), '${p.id}', 'cls_hien_co', '[Máu] ')">💉</button>
+                    <button type="button" class="btn-micro-tool" title="Tự tách nhóm CLS (Máu / HAH / Đặc biệt) hoặc chèn dòng ------" aria-label="Tách nhóm CLS bằng dòng kẻ" onclick="event.stopPropagation(); window.patientController.autoSeparateClsInCell(this.closest('.med-o-pane').querySelector('.med-cell-editor'), '${p.id}')">${this.renderMicroSvg('divider')}</button>
                     ${this.renderBulletMicroBtn(p.id, 'cls_hien_co', '.med-o-pane')}
-                    <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'cls_hien_co')">🖍️</button>
-                    <button type="button" class="btn-micro-tool" title="Chép CLS Hiện có" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'cls_hien_co')">📋</button>
+                    <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'cls_hien_co')">${this.renderMicroSvg('highlight')}</button>
+                    <button type="button" class="btn-micro-tool" title="Chép CLS Hiện có" aria-label="Chép CLS hiện có" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'cls_hien_co')">${this.renderMicroSvg('copy')}</button>
                   </div>
                 </div>
                 <div class="med-cell-editor col-editable" contenteditable="true"
@@ -4653,21 +5774,21 @@ class PatientController {
                      onblur="window.patientController.handleCellBlur('${p.id}', 'cls_hien_co', window.patientController.getClinicalCellContent(this), this)">${this.formatClsDisplay(p.cls_hien_co || '')}</div>
               </div>
             </div>
-            <div class="med-o-bottom-row ${p.cls_can_lam ? 'has-content' : ''}" onclick="this.querySelector('.med-cell-editor')?.focus()">
+            <div class="med-o-bottom-row ${p.cls_can_lam ? 'has-content' : 'is-empty-tier'}" onclick="this.querySelector('.med-cell-editor')?.focus()">
               <div class="med-tier-header">
-                <span class="med-micro-badge badge-pending ${p.cls_can_lam ? 'active' : ''}">${p.cls_can_lam ? '⚡ Cần làm' : 'Cần làm'}</span>
+                <span class="med-micro-badge badge-pending ${p.cls_can_lam ? 'active' : ''}">Cần làm</span>
                 <div class="med-cell-tools no-print">
                   ${p.cls_can_lam ? `
-                    <button type="button" class="btn-micro-tool" title="Đã có kết quả: Tự động chuyển nội dung vào CLS Hiện Có" onclick="event.stopPropagation(); window.patientController.transferPendingClsToPresent('${p.id}')">📥</button>
+                    <button type="button" class="btn-micro-tool btn-micro-transfer" title="Đã có kết quả: Chuyển vào CLS Hiện Có" aria-label="Chuyển sang CLS hiện có" onclick="event.stopPropagation(); window.patientController.transferPendingClsToPresent('${p.id}')">${this.renderMicroSvg('transfer')}</button>
                   ` : ''}
                   ${this.renderBulletMicroBtn(p.id, 'cls_can_lam', '.med-o-bottom-row')}
-                  <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'cls_can_lam')">🖍️</button>
-                  <button type="button" class="btn-micro-tool" title="Chép CLS Cần làm sang Bệnh án" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'cls_can_lam')">📋</button>
+                  <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'cls_can_lam')">${this.renderMicroSvg('highlight')}</button>
+                  <button type="button" class="btn-micro-tool" title="Chép CLS Cần làm sang Bệnh án" aria-label="Chép CLS cần làm" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'cls_can_lam')">${this.renderMicroSvg('copy')}</button>
                 </div>
               </div>
               <div class="med-cell-editor col-editable ${p.cls_can_lam ? 'text-pending-highlight' : ''}" contenteditable="true"
                    data-patient-id="${p.id}" data-field="cls_can_lam"
-                   data-placeholder="+ Chỉ định CLS mới cần làm..."
+                   data-placeholder="+ Chỉ định CLS cần làm..."
                    oninput="window.patientController.handleCellInput('${p.id}', 'cls_can_lam', window.patientController.getClinicalCellContent(this), this)"
                    onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'cls_can_lam', this)"
                    onblur="window.patientController.handleCellBlur('${p.id}', 'cls_can_lam', window.patientController.getClinicalCellContent(this), this)">${this.formatClsDisplay(p.cls_can_lam || '')}</div>
@@ -4675,17 +5796,14 @@ class PatientController {
           </div>
         </td>
 
-        <!-- CỘT 5: (A) CHẨN ĐOÁN & VẤN ĐỀ (Thu nhỏ lại) -->
-        <td class="col-a col-cd-wrap">
+        <!-- CỘT 5: (A) CHẨN ĐOÁN & VẤN ĐỀ -->
+        <td class="col-a col-cd-wrap med-cell-has-float-tools">
           <div class="med-cd-cell">
-            <div class="med-tier-header no-print">
-              <span class="med-micro-badge badge-cd">🩺 CĐ</span>
-              <div class="med-cell-tools">
-                <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... giống Word (Alt+N)" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">🔢</button>
-                ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
-                <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">🖍️</button>
-                <button type="button" class="btn-micro-tool" title="Chép Chẩn đoán sang Bệnh án" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'chan_doan')">📋</button>
-              </div>
+            <div class="med-cell-tools med-cell-tools-float no-print">
+              <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
+              ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
+              <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
+              <button type="button" class="btn-micro-tool" title="Chép Chẩn đoán sang Bệnh án" aria-label="Chép Chẩn đoán" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'chan_doan')">${this.renderMicroSvg('copy')}</button>
             </div>
             <div class="med-cell-editor col-editable cd-editor" contenteditable="true"
                  data-patient-id="${p.id}" data-field="chan_doan"
@@ -4693,21 +5811,19 @@ class PatientController {
                  oninput="window.patientController.handleCellInput('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)"
                  onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'chan_doan', this)"
                  onblur="window.patientController.handleCellBlur('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.chan_doan || '')}</div>
+            <div class="med-a-metrics-slot">${this.renderDiagnosisMetricsFooter(p, false)}</div>
           </div>
         </td>
 
         <!-- CỘT 6: (P) Y LỆNH & ĐIỀU TRỊ (2 PHẦN: ĐIỀU TRỊ HIỆN CÓ & THÊM THUỐC) -->
         <td class="col-p col-yl-dual">
           <div class="med-dual-cell">
-            <div class="med-tier tier-orders" onclick="this.querySelector('.med-cell-editor')?.focus()">
-              <div class="med-tier-header">
-                <span class="med-micro-badge badge-orders">📋 Y lệnh</span>
-                <div class="med-cell-tools no-print">
-                  <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'y_lenh')">🔢</button>
-                  ${this.renderBulletMicroBtn(p.id, 'y_lenh', '.med-tier')}
-                  <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'y_lenh')">🖍️</button>
-                  <button type="button" class="btn-micro-tool" title="Chép Y lệnh" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'y_lenh')">📋</button>
-                </div>
+            <div class="med-tier tier-orders med-cell-has-float-tools" onclick="this.querySelector('.med-cell-editor')?.focus()">
+              <div class="med-cell-tools med-cell-tools-float no-print">
+                <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'y_lenh')">${this.renderMicroSvg('number')}</button>
+                ${this.renderBulletMicroBtn(p.id, 'y_lenh', '.med-tier')}
+                <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'y_lenh')">${this.renderMicroSvg('highlight')}</button>
+                <button type="button" class="btn-micro-tool" title="Chép Y lệnh" aria-label="Chép Y lệnh" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'y_lenh')">${this.renderMicroSvg('copy')}</button>
               </div>
               <div class="med-cell-editor col-editable" contenteditable="true"
                    data-patient-id="${p.id}" data-field="y_lenh"
@@ -4717,17 +5833,17 @@ class PatientController {
                    onblur="window.patientController.handleCellBlur('${p.id}', 'y_lenh', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.y_lenh || '')}</div>
             </div>
             <div class="med-tier-divider"></div>
-            <div class="med-tier tier-rx ${p.them_thuoc ? 'has-content' : ''}" onclick="this.querySelector('.med-cell-editor')?.focus()">
+            <div class="med-tier tier-rx ${p.them_thuoc ? 'has-content' : 'is-empty-tier'}" onclick="this.querySelector('.med-cell-editor')?.focus()">
               <div class="med-tier-header">
-                <span class="med-micro-badge badge-rx ${p.them_thuoc ? 'active' : ''}">💊 Bổ sung</span>
+                <span class="med-micro-badge badge-rx ${p.them_thuoc ? 'active' : ''}">Bổ sung</span>
                 <div class="med-cell-tools no-print">
                   ${p.them_thuoc ? `
-                    <button type="button" class="btn-micro-tool" title="Đã duyệt: Tự động chuyển thuốc bổ sung vào Y Lệnh Điều Trị" onclick="event.stopPropagation(); window.patientController.transferExtraRxToOrders('${p.id}')">📥</button>
+                    <button type="button" class="btn-micro-tool btn-micro-transfer" title="Đã duyệt: Chuyển thuốc bổ sung vào Y Lệnh" aria-label="Chuyển thuốc vào Y lệnh" onclick="event.stopPropagation(); window.patientController.transferExtraRxToOrders('${p.id}')">${this.renderMicroSvg('transfer')}</button>
                   ` : ''}
-                  <button type="button" class="btn-micro-tool" title="Đánh số thuốc" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'them_thuoc')">🔢</button>
+                  <button type="button" class="btn-micro-tool" title="Đánh số thuốc" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'them_thuoc')">${this.renderMicroSvg('number')}</button>
                   ${this.renderBulletMicroBtn(p.id, 'them_thuoc', '.med-tier')}
-                  <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'them_thuoc')">🖍️</button>
-                  <button type="button" class="btn-micro-tool" title="Chép thuốc bổ sung" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'them_thuoc')">📋</button>
+                  <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'them_thuoc')">${this.renderMicroSvg('highlight')}</button>
+                  <button type="button" class="btn-micro-tool" title="Chép thuốc bổ sung" aria-label="Chép thuốc bổ sung" onclick="event.stopPropagation(); window.patientController.copyClinicalField('${p.id}', 'them_thuoc')">${this.renderMicroSvg('copy')}</button>
                 </div>
               </div>
               <div class="med-cell-editor col-editable ${p.them_thuoc ? 'text-rx-highlight' : ''}" contenteditable="true"
@@ -4805,18 +5921,20 @@ class PatientController {
         const { doctor } = this.getEffectiveDoctor();
         container.innerHTML = `
           <div class="empty-mobile-banner empty-mobile-workspace">
-            <div class="empty-banner-icon">🎮</div>
+            <div class="empty-banner-icon empty-banner-svg" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
+            </div>
             <div class="empty-banner-title">Không gian riêng: ${this.escape(doctor.full_name)}</div>
-            <div class="empty-banner-desc">Mỗi tài khoản ID có 100MB lưu trữ dữ liệu độc lập.<br>Chưa có người bệnh nào trong không gian này.</div>
+            <div class="empty-banner-desc">Chưa có người bệnh nào trong ca trực hôm nay (100MB/ID độc lập).</div>
             <div class="empty-banner-actions">
               <button class="btn btn-secondary btn-sm btn-empty-excel" onclick="document.getElementById('excelFileInput').click()">
-                📊 Nhập từ file Excel (.xlsx)
+                Nhập từ file Excel (.xlsx)
               </button>
               <button class="btn btn-secondary btn-sm btn-empty-backup" onclick="window.patientController.openExportBackupModal()">
-                🛡️ Sao lưu / Xuất file
+                Sao lưu / Xuất file
               </button>
               <button class="btn btn-primary btn-sm" onclick="window.patientController.openAddPatientModal()" style="font-weight: 700;">
-                ➕ Tiếp nhận người bệnh đầu tiên
+                + Tiếp nhận người bệnh đầu tiên
               </button>
             </div>
           </div>
@@ -4826,15 +5944,17 @@ class PatientController {
 
       container.innerHTML = `
         <div class="empty-mobile-banner empty-mobile-filter">
-          <div class="empty-banner-icon">📋</div>
-          <div class="empty-banner-title">Chưa có bệnh nhân nào phù hợp</div>
-          <div class="empty-banner-desc">Chạm nút <strong>+ Thêm NB</strong> hoặc nạp nhanh danh sách từ file Excel.</div>
+          <div class="empty-banner-icon empty-banner-svg" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </div>
+          <div class="empty-banner-title">Không tìm thấy người bệnh phù hợp</div>
+          <div class="empty-banner-desc">Chạm <strong>Tất cả</strong> hoặc <strong>+ Thêm NB</strong> để tiếp nhận mới.</div>
           <div class="empty-banner-actions">
             <button class="btn btn-secondary btn-sm btn-empty-excel" onclick="document.getElementById('excelFileInput').click()">
-              📊 Nhập từ file Excel (.xlsx)
+              Nhập từ file Excel (.xlsx)
             </button>
             <button class="btn btn-primary btn-sm" onclick="window.patientController.openAddPatientModal()" style="font-weight: 700;">
-              ➕ Thêm NB mới
+              + Thêm NB mới
             </button>
           </div>
         </div>
@@ -4891,6 +6011,7 @@ class PatientController {
           <div class="card-diagnosis-box">
             <strong>(A) Chẩn đoán &amp; Vấn đề:</strong>
             <div>${this.formatClinicalDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
+            ${this.renderDiagnosisMetricsFooter(p, false)}
           </div>
 
           ${p.trieu_chung ? `
@@ -5162,6 +6283,7 @@ class PatientController {
     const actInput = document.getElementById('editHandoverActions');
     if (actInput) actInput.value = p.handover_actions || '';
     this.syncModalRichEditorsFromTextareas();
+    this.updateModalDiagnosisMetricsPreview();
   }
 
   showModalRemoteUpdateNotice(record) {
@@ -5290,6 +6412,10 @@ class PatientController {
       khamLsVal = CONFIG.expandMedicalText(khamLsVal);
       ylVal = CONFIG.expandMedicalText(ylVal);
       if (themThuocVal) themThuocVal = CONFIG.expandMedicalText(themThuocVal);
+    }
+
+    if (clsHcVal) {
+      clsHcVal = this.normalizeClsText(clsHcVal, false);
     }
 
     let combinedCls = '';
@@ -5448,7 +6574,10 @@ class PatientController {
       const clsLines = clsHcPlain.split('\n');
       clsLines.forEach(l => {
         const trL = l.trim();
-        if (trL) {
+        if (!trL) return;
+        if (/^[-–—]{3,}$/.test(trL)) {
+          lines.push('------');
+        } else {
           lines.push(trL.startsWith('-') ? trL : `- ${trL}`);
         }
       });
@@ -6542,16 +7671,21 @@ class PatientController {
   // 7. Cập nhật Badge báo trùng trên thanh công cụ
   updateDuplicateBadge() {
     const badgeEl = document.getElementById('duplicateBadgeCount');
-    if (!badgeEl) return;
-
+    const dotEl = document.getElementById('dataMenuDupDot');
     const dupCount = this.getDuplicatePatientIds().size;
-    if (dupCount > 0) {
-      badgeEl.innerText = dupCount;
-      badgeEl.style.display = 'block';
-      badgeEl.title = `Có ${dupCount} người bệnh trùng Họ tên & Năm sinh`;
-    } else {
-      badgeEl.innerText = '0';
-      badgeEl.style.display = 'none';
+
+    if (badgeEl) {
+      if (dupCount > 0) {
+        badgeEl.innerText = dupCount;
+        badgeEl.style.display = 'inline-flex';
+        badgeEl.title = `Có ${dupCount} người bệnh trùng Họ tên & Năm sinh`;
+      } else {
+        badgeEl.innerText = '0';
+        badgeEl.style.display = 'none';
+      }
+    }
+    if (dotEl) {
+      dotEl.style.display = dupCount > 0 ? 'inline-block' : 'none';
     }
   }
 
