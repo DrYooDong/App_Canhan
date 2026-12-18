@@ -750,7 +750,60 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 14: Đồng nhất key chống PGRST102 & tự phục hồi xung đột 23505 (patient_uid, report_date): PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 14 BỘ KIỂM THỬ ĐỒNG BỘ ĐỀU ĐẠT 100%!');
+  // TEST 15: Xác thực PIN Cloud khi bảng profiles trống vs đã có tài khoản Cloud (bảo mật fail-closed)
+  {
+    const env = await createSettledAppEnv([], docA);
+    const sb = env.sandbox.supabaseService;
+    // 15.1: Bảng profiles trên Cloud đang trống (get_department_doctors = [], verify_doctor_pin = false)
+    sb.client.rpc = async (fnName) => {
+      if (fnName === 'verify_doctor_pin') return { data: false, error: null };
+      if (fnName === 'get_department_doctors') return { data: [], error: null };
+      return { data: null, error: null };
+    };
+    // Nạp AuthController vào sandbox để kiểm thử trực tiếp verifyDoctorPinAsync
+    vm.runInContext(fs.readFileSync('js/auth.js', 'utf8'), env.sandbox, { filename: 'auth.js' });
+    const authCtrl = env.sandbox.authController;
+    const dongNoLocalPin = { ...docA, pin: '' };
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(dongNoLocalPin, '123456'), true, 'BS. Đông phải vào được bằng 123456 khi profiles Cloud đang trống');
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(dongNoLocalPin, '000000'), false, 'PIN sai phải bị từ chối kể cả khi profiles Cloud trống');
+
+    // 15.2: Tài khoản BS. Đông ĐÃ tồn tại trên Cloud với PIN riêng 999888 -> tuyệt đối không cho fallback 123456
+    sb.client.rpc = async (fnName, params) => {
+      if (fnName === 'verify_doctor_pin') {
+        return { data: params.p_username === 'dongnh' && params.p_pin === '999888', error: null };
+      }
+      if (fnName === 'get_department_doctors') {
+        return { data: [{ id: 'uuid-dong', username: 'dongnh', full_name: 'BS. Nguyễn Hữu Đông' }], error: null };
+      }
+      return { data: null, error: null };
+    };
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(docA, '123456'), false, 'Khi đã có trên Cloud, PIN mặc định 123456 phải bị chặn nếu Cloud đổi PIN');
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(docA, '999888'), true, 'PIN đúng trên Cloud phải mở khóa thành công');
+
+    // 15.3: Lỗi mạng/RPC khi kiểm tra danh bạ Cloud -> phải fail-closed, không được fallback 123456
+    sb.client.rpc = async (fnName) => {
+      if (fnName === 'verify_doctor_pin') return { data: false, error: null };
+      if (fnName === 'get_department_doctors') return { data: null, error: { message: 'network error' } };
+      return { data: null, error: null };
+    };
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(dongNoLocalPin, '123456'), false, 'Không kiểm tra được danh bạ Cloud thì phải fail-closed');
+
+    // 15.4: Tài khoản bác sĩ mới tạo cục bộ (chưa đồng bộ lên Cloud) dùng đúng PIN cục bộ
+    sb.client.rpc = async (fnName) => {
+      if (fnName === 'verify_doctor_pin') return { data: false, error: null };
+      if (fnName === 'get_department_doctors') {
+        return { data: [{ id: 'uuid-dong', username: 'dongnh', full_name: 'BS. Nguyễn Hữu Đông' }], error: null };
+      }
+      return { data: null, error: null };
+    };
+    const localNewDoc = { id: 'doc_bsmoi', username: 'bsmoi', full_name: 'BS. Mới', pin: '246810' };
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(localNewDoc, '246810'), true, 'Tài khoản cục bộ chưa lên Cloud phải mở khóa được bằng PIN đã đặt');
+    assert.strictEqual(await authCtrl.verifyDoctorPinAsync(localNewDoc, '123456'), false, 'Tài khoản cục bộ không được mở khóa bằng 123456 nếu đã đặt PIN khác');
+
+    console.log('✓ Test 15: Xác thực PIN Cloud/Bootstrap an toàn (trống profiles, đã đổi PIN Cloud, fail-closed, tài khoản cục bộ): PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 15 BỘ KIỂM THỬ ĐỒNG BỘ & XÁC THỰC ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

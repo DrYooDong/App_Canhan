@@ -633,10 +633,12 @@ class SupabaseService {
     if (!this.isCloudEnabled || !this.client || !username || !pin) {
       return { verified: false, supported: false };
     }
+    const cleanUser = String(username).toLowerCase().trim();
+    const cleanPin = String(pin).trim();
     try {
       const { data, error } = await this.client.rpc('verify_doctor_pin', {
-        p_username: String(username).toLowerCase().trim(),
-        p_pin: String(pin).trim()
+        p_username: cleanUser,
+        p_pin: cleanPin
       });
       if (error) {
         if (this._isMissingRpcError(error)) {
@@ -644,7 +646,21 @@ class SupabaseService {
         }
         return { verified: false, supported: false, error };
       }
-      return { verified: data === true, supported: true };
+      if (data === true) {
+        return { verified: true, supported: true, existsOnCloud: true };
+      }
+      // Khi verify_doctor_pin trả về false, kiểm tra danh bạ Cloud để phân biệt
+      // "sai mã PIN" với "tài khoản chưa có trong bảng profiles trên Cloud"
+      let existsOnCloud = true;
+      try {
+        const dirRes = await this.client.rpc('get_department_doctors');
+        if (!dirRes.error && Array.isArray(dirRes.data)) {
+          existsOnCloud = dirRes.data.some(d => String(d?.username || '').toLowerCase().trim() === cleanUser);
+        }
+      } catch (e) {
+        existsOnCloud = true;
+      }
+      return { verified: false, supported: true, existsOnCloud };
     } catch (e) {
       return { verified: false, supported: false, error: e };
     }

@@ -756,7 +756,13 @@ class AuthController {
     if (window.supabaseService?.isCloudEnabled && doc.username && typeof window.supabaseService.verifyDoctorPinOnCloud === 'function') {
       const cloudCheck = await window.supabaseService.verifyDoctorPinOnCloud(doc.username, cleanPin);
       if (cloudCheck && cloudCheck.supported) {
-        return !!cloudCheck.verified;
+        if (cloudCheck.verified) return true;
+        // Chỉ cho phép kiểm tra PIN cục bộ khi xác nhận tài khoản CHƯA tồn tại trên bảng profiles Cloud
+        // (VD: DB Cloud vừa khởi tạo chưa seed BS. Đông, hoặc tài khoản tạo cục bộ chưa kịp đồng bộ)
+        if (cloudCheck.existsOnCloud === false) {
+          return this.verifyDoctorPin(doc, cleanPin, this.isDongAdmin(doc));
+        }
+        return false;
       }
       // Nếu lỗi mạng/server khi xác thực tài khoản Cloud không có PIN lưu cục bộ, tuyệt đối không fallback về '123456'
       if (cloudCheck?.error && !doc.pin && !localStorage.getItem(`medward_pin_${doc.id}`)) {
@@ -766,11 +772,13 @@ class AuthController {
     return this.verifyDoctorPin(doc, cleanPin);
   }
 
-  verifyDoctorPin(doc, inputPin) {
+  verifyDoctorPin(doc, inputPin, allowBootstrapDefault = false) {
     if (!doc || !inputPin) return false;
     const localPin = doc.pin || localStorage.getItem(`medward_pin_${doc.id}`);
-    // Chỉ dùng mặc định '123456' cho chế độ offline demo thuần khi chưa kết nối Cloud
-    const expectedPin = localPin ? String(localPin) : (!window.supabaseService?.isCloudEnabled ? '123456' : '');
+    // Chỉ dùng mặc định '123456' cho chế độ offline demo thuần hoặc bootstrap Admin khi Cloud chưa có hồ sơ
+    const expectedPin = localPin
+      ? String(localPin)
+      : ((!window.supabaseService?.isCloudEnabled || allowBootstrapDefault) ? '123456' : '');
     if (!expectedPin) return false;
     return String(inputPin).trim() === expectedPin;
   }
@@ -1040,6 +1048,16 @@ class AuthController {
     // Đảm bảo có phiên Supabase Auth (JWT authenticated) trước khi tải dữ liệu bệnh nhân
     if (window.supabaseService?.isCloudEnabled && typeof window.supabaseService.ensureAuthenticatedSession === 'function') {
       await window.supabaseService.ensureAuthenticatedSession(this.activeDoctor, verifiedPin).catch(() => {});
+      // Nếu tài khoản vừa mở khóa chưa tồn tại trên bảng profiles Cloud, tự đồng bộ lên Cloud sau khi có phiên Auth
+      if (!this.activeDoctor.profile_uuid && window.supabaseService.hasAuthSession && typeof window.supabaseService.upsertDoctorProfile === 'function') {
+        const upRes = await window.supabaseService.upsertDoctorProfile({
+          ...this.activeDoctor,
+          pin: verifiedPin || this.activeDoctor.pin || undefined
+        }).catch(() => null);
+        if (upRes?.data?.id) {
+          this.activeDoctor.profile_uuid = upRes.data.id;
+        }
+      }
     }
 
     this.saveActiveDoctor();

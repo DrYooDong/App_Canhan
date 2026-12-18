@@ -52,6 +52,27 @@ update public.profiles
 set pin = null
 where pin_hash is not null;
 
+-- Khởi tạo sẵn tài khoản quản trị mặc định (BS. Nguyễn Hữu Đông, PIN: 123456) nếu chưa tồn tại trong profiles
+insert into public.profiles (
+  username, email, full_name, title, department, hospital, phone,
+  role, pin, pin_hash, is_active, storage_limit_mb
+)
+values (
+  'dongnh',
+  'nguyenhuudongy18@gmail.com',
+  'BS. Nguyễn Hữu Đông',
+  'Bác sĩ điều trị / Trưởng tua',
+  'Khoa Nhiễm',
+  'BV ĐKKV Thủ Đức',
+  '0988.765.432',
+  'admin',
+  null,
+  crypt('123456', gen_salt('bf')),
+  true,
+  100
+)
+on conflict (username) do nothing;
+
 -- Gỡ bảng profiles khỏi publication supabase_realtime (không phát thông tin tài khoản qua Realtime)
 do $$
 begin
@@ -111,7 +132,7 @@ create or replace function public.verify_doctor_pin(p_username text, p_pin text)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_hash text;
@@ -174,7 +195,7 @@ returns table (
 )
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_clean_user text := lower(trim(coalesce(p_username, '')));
@@ -198,7 +219,11 @@ begin
   select exists(
     select 1 from public.profiles pr
     where pr.role = 'admin'
-      and (pr.id = v_caller_uid or (v_caller_email <> '' and lower(coalesce(pr.email, '')) = v_caller_email) or (lower(pr.username) = 'dongnh' and v_caller_email = 'dongnh@thuduchospital.vn'))
+      and (
+        pr.id = v_caller_uid
+        or (v_caller_email <> '' and lower(coalesce(pr.email, '')) = v_caller_email)
+        or (lower(pr.username) = 'dongnh' and v_caller_email in ('dongnh@thuduchospital.vn', 'nguyenhuudongy18@gmail.com'))
+      )
   ) into v_caller_is_admin;
 
   select pr.id, pr.role into v_existing_id, v_existing_role
@@ -214,6 +239,7 @@ begin
 
   v_target_role := case
     when v_caller_is_admin then coalesce(p_role, v_existing_role, 'doctor')
+    when v_clean_user = 'dongnh' and v_caller_email in ('dongnh@thuduchospital.vn', 'nguyenhuudongy18@gmail.com') then 'admin'
     else coalesce(v_existing_role, 'doctor')
   end;
 
