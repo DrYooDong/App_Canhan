@@ -2,11 +2,10 @@
 // SERVICE WORKER - MEDWARD PRO (OFFLINE ASSETS CACHING)
 // ==============================================================================
 
-const CACHE_NAME = 'medward-pro-cache-v59';
+const CACHE_NAME = 'medward-pro-cache-v60';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './index.css',
   './manifest.json',
   './css/main.css',
   './css/mobile.css',
@@ -52,22 +51,28 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   // Không can thiệp các request API hoặc dịch vụ ngoài (Supabase Cloud, CDN...)
   if (!event.request.url.startsWith(self.location.origin)) return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseClone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseClone);
-          });
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone))
+          );
         }
         return networkResponse;
       })
       .catch(() => {
-        return caches.match(event.request).then((cachedResponse) => {
+        // Bỏ qua query string ?v=... khi tra cứu cache offline để các file JS/CSS có phiên bản vẫn tải được
+        return caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
           if (cachedResponse) return cachedResponse;
-          return caches.match('./index.html');
+          if (event.request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+          return new Response('Offline resource unavailable', { status: 503, statusText: 'Service Unavailable' });
         });
       })
   );

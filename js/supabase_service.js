@@ -139,17 +139,15 @@ class SupabaseService {
     const docId = String(doctor.id || '').toLowerCase().trim();
     const docUsername = String(doctor.username || '').toLowerCase().trim();
     const docEmail = String(doctor.email || '').toLowerCase().trim();
-    const docNameLower = String(doctor.full_name || '').toLowerCase().trim();
     return docId === 'doc_dongnh' ||
            docUsername === 'dongnh' ||
-           docEmail === 'nguyenhuudongy18@gmail.com' ||
-           /\bnguyễn hữu đông\b|\bnguyen huu dong\b|\bbs\.?\s*đông\b/i.test(docNameLower);
+           docEmail === 'nguyenhuudongy18@gmail.com';
   }
 
   _normalizeWorkspaceToken(val) {
     return String(val || '')
       .toLowerCase()
-      .replace(/^(?:bs\.?|bác sĩ|bac si|ths\.?|ts\.?|cki+\.?)\s+/i, '')
+      .replace(/^(?:(?:pgs|gs|ts|ths|ck[12]|cki+|bs|bác\s*sĩ|bac\s*si)\.?\s+)+/i, '')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -169,12 +167,23 @@ class SupabaseService {
     const pDocNameRaw = String(patient.doctor_name || patient.handover_by || '').toLowerCase().trim();
     const pDocNameNorm = this._normalizeWorkspaceToken(pDocNameRaw);
 
+    // Nếu bệnh nhân đã có doctor_id tường minh trỏ sang một bác sĩ KHÁC -> không khớp bằng user_id / handover_by_id cũ
+    const hasExplicitOtherDocId = !!(
+      pDocId &&
+      pDocId !== docId &&
+      (!docUsername || pDocId !== docUsername) &&
+      !(isDongTarget && pDocId === 'doc_dongnh')
+    );
+
     if (isDongTarget) {
+      if (hasExplicitOtherDocId) return false;
       return pDocId === 'doc_dongnh' ||
              (docId && (pDocId === docId || pUserId === docId)) ||
-             /\bnguyễn hữu đông\b|\bnguyen huu dong\b|\bbs\.?\s*đông\b/i.test(pDocNameRaw) ||
+             /\bnguyễn hữu đông\b|\bnguyen huu dong\b/i.test(pDocNameRaw) ||
              (!pDocNameRaw && !pDocId);
     }
+
+    if (hasExplicitOtherDocId) return false;
 
     const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const nameMatch = docNameNorm && pDocNameNorm && (
@@ -187,7 +196,7 @@ class SupabaseService {
       (docUsername.length >= 3 && new RegExp(`(?:^|[^a-z0-9])${escapeRx(docUsername)}(?:$|[^a-z0-9])`, 'i').test(pDocNameRaw))
     );
 
-    return (docId && (pDocId === docId || pUserId === docId || pHandoverId === docId)) ||
+    return (docId && (pDocId === docId || (!pDocId && (pUserId === docId || pHandoverId === docId)))) ||
            !!userMatch ||
            !!nameMatch;
   }
@@ -279,8 +288,11 @@ class SupabaseService {
     }
     if (typeof val === 'string') {
       const trimmed = val.trim();
-      // Đã là YYYY-MM-DD
-      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+      // Đã là YYYY-MM-DD hoặc YYYY-M-D
+      const ymdDash = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (ymdDash) {
+        return `${ymdDash[1]}-${ymdDash[2].padStart(2, '0')}-${ymdDash[3].padStart(2, '0')}`;
+      }
       // Dạng timestamp ISO (YYYY-MM-DDTHH:mm...) -> quy về ngày địa phương
       if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(trimmed)) {
         const dt = new Date(trimmed);
@@ -294,20 +306,20 @@ class SupabaseService {
       if (ymdSlash) {
         return `${ymdSlash[1]}-${ymdSlash[2].padStart(2, '0')}-${ymdSlash[3].padStart(2, '0')}`;
       }
-      // Định dạng DD/MM/YYYY
-      const slashParts = trimmed.split('/');
-      if (slashParts.length === 3) {
-        const d = slashParts[0].padStart(2, '0');
-        const m = slashParts[1].padStart(2, '0');
-        const y = slashParts[2];
+      // Định dạng DD/MM/YYYY hoặc DD/MM/YY
+      const dmySlash = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+      if (dmySlash) {
+        const d = dmySlash[1].padStart(2, '0');
+        const m = dmySlash[2].padStart(2, '0');
+        const y = dmySlash[3].length === 2 ? `20${dmySlash[3]}` : dmySlash[3];
         return `${y}-${m}-${d}`;
       }
-      // Định dạng DD-MM-YYYY
-      const dashParts = trimmed.split('-');
-      if (dashParts.length === 3 && dashParts[0].length <= 2) {
-        const d = dashParts[0].padStart(2, '0');
-        const m = dashParts[1].padStart(2, '0');
-        const y = dashParts[2];
+      // Định dạng DD-MM-YYYY hoặc DD-MM-YY
+      const dmyDash = trimmed.match(/^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/);
+      if (dmyDash) {
+        const d = dmyDash[1].padStart(2, '0');
+        const m = dmyDash[2].padStart(2, '0');
+        const y = dmyDash[3].length === 2 ? `20${dmyDash[3]}` : dmyDash[3];
         return `${y}-${m}-${d}`;
       }
     }
@@ -355,44 +367,63 @@ class SupabaseService {
         });
         this.isCloudEnabled = true;
 
-        // Đảm bảo session xác thực để thỏa mãn RLS Supabase
-        const initSession = await this.ensureSession();
-        this.hasAuthSession = !!initSession;
-        if (initSession?.access_token && this.client.realtime?.setAuth) {
-          try { this.client.realtime.setAuth(initSession.access_token); } catch (e) { }
+        // Bảo mật PHI: chỉ tự khôi phục phiên & mở Realtime khi người dùng đã mở khóa phiên (tránh tải hồ sơ NB trước khi đăng nhập)
+        const isUnlockedSession = (() => {
+          try { return sessionStorage.getItem('medward_session_unlocked') === 'true'; } catch (e) { return false; }
+        })();
+        if (isUnlockedSession) {
+          const initSession = await this.ensureSession();
+          this.hasAuthSession = !!initSession;
+          if (initSession?.access_token && this.client.realtime?.setAuth) {
+            try { this.client.realtime.setAuth(initSession.access_token); } catch (e) { }
+          }
+          this.setupRealtimeSubscription();
         }
-        this.setupRealtimeSubscription();
 
-        this.client.auth.onAuthStateChange(async (event, session) => {
-          this._cachedUser = null;
-          this._cachedUserAt = 0;
-          const hadAuth = this.hasAuthSession;
-          this.hasAuthSession = !!session;
-          if (session?.access_token) {
-            this.lastSyncError = null;
-            if (this.client?.realtime?.setAuth) {
-              try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
-            }
-            if (!hadAuth || !this._realtimeSubscribedWithAuth || event === 'SIGNED_IN') {
-              this.setupRealtimeSubscription();
-            }
-          } else if (event === 'SIGNED_OUT') {
-            if (this.client?.realtime?.setAuth) {
-              try { this.client.realtime.setAuth(''); } catch (e) { }
-            }
-          }
-          this.notifyStateChange();
-          if (window.authController) {
-            window.authController.currentUser = await this.getCurrentUser();
-            window.authController.updateUserUI();
-          }
-        });
+        this._attachAuthStateListener();
       } catch (err) {
         this.lastSyncError = this._formatSyncError(err);
         console.warn('Lưu ý khởi tạo Supabase:', err?.message || err);
       }
     }
     this.notifyStateChange();
+  }
+
+  _attachAuthStateListener() {
+    if (!this.client?.auth?.onAuthStateChange) return;
+    if (this._authSubscription?.unsubscribe) {
+      try { this._authSubscription.unsubscribe(); } catch (e) { }
+    }
+    const { data } = this.client.auth.onAuthStateChange((event, session) => {
+      this._cachedUser = null;
+      this._cachedUserAt = 0;
+      const hadAuth = this.hasAuthSession;
+      this.hasAuthSession = !!session;
+      if (session?.access_token) {
+        this.lastSyncError = null;
+        if (this.client?.realtime?.setAuth) {
+          try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
+        }
+        if (!hadAuth || !this._realtimeSubscribedWithAuth || event === 'SIGNED_IN') {
+          setTimeout(() => this.setupRealtimeSubscription(), 0);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        if (this.client?.realtime?.setAuth) {
+          try { this.client.realtime.setAuth(''); } catch (e) { }
+        }
+      }
+      this.notifyStateChange();
+      // Trì hoãn getCurrentUser qua setTimeout(0) để tránh deadlock Auth Lock trên Supabase JS v2
+      if (window.authController) {
+        setTimeout(async () => {
+          try {
+            window.authController.currentUser = await this.getCurrentUser();
+            window.authController.updateUserUI();
+          } catch (e) { }
+        }, 0);
+      }
+    });
+    this._authSubscription = data?.subscription || null;
   }
 
   _formatSyncError(err) {
@@ -619,6 +650,34 @@ class SupabaseService {
     }
   }
 
+  _cleanupCurrentClient() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this._authSubscription?.unsubscribe) {
+      try { this._authSubscription.unsubscribe(); } catch (e) { }
+      this._authSubscription = null;
+    }
+    if (this.realtimeChannel) {
+      try {
+        if (this.client?.removeChannel) this.client.removeChannel(this.realtimeChannel);
+        else this.realtimeChannel.unsubscribe?.();
+      } catch (e) { }
+      this.realtimeChannel = null;
+    }
+    this._sessionAttempted = false;
+    this._lastSessionAttempt = 0;
+    this._cachedUser = null;
+    this._cachedUserAt = 0;
+    this.hasAuthSession = false;
+    this._realtimeSubscribedWithAuth = false;
+    this.realtimeStatus = 'DISCONNECTED';
+    this.supportsDengueTrendsCol = true;
+    this.supportsClinicalDatesCol = true;
+    this.supportsPatientUidCol = true;
+  }
+
   // Cấu hình URL & Key
   configure(url, key) {
     if (!url || !key) {
@@ -627,23 +686,22 @@ class SupabaseService {
           url: CONFIG.DEFAULT_SUPABASE.URL,
           key: CONFIG.DEFAULT_SUPABASE.KEY
         };
+        this._cleanupCurrentClient();
         localStorage.setItem(CONFIG.STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify(defaultConf));
         this.client = window.supabase.createClient(defaultConf.url, defaultConf.key);
         this.isCloudEnabled = true;
-        this.ensureSession().finally(() => {
+        this._attachAuthStateListener();
+        this.ensureSession(true).finally(() => {
           this.setupRealtimeSubscription();
           this.notifyStateChange();
         });
         return { success: true, message: 'Đã khôi phục về cấu hình Supabase Cloud mặc định' };
       }
 
+      this._cleanupCurrentClient();
       localStorage.removeItem(CONFIG.STORAGE_KEYS.SUPABASE_CONFIG);
       this.client = null;
       this.isCloudEnabled = false;
-      if (this.realtimeChannel) {
-        this.realtimeChannel.unsubscribe();
-        this.realtimeChannel = null;
-      }
       this.notifyStateChange();
       return { success: true, message: 'Đã chuyển về chế độ lưu trữ cục bộ (Offline)' };
     }
@@ -653,13 +711,15 @@ class SupabaseService {
         throw new Error('Thư viện Supabase CDN chưa được tải');
       }
       const client = window.supabase.createClient(url.trim(), key.trim());
+      this._cleanupCurrentClient();
       localStorage.setItem(CONFIG.STORAGE_KEYS.SUPABASE_CONFIG, JSON.stringify({
         url: url.trim(),
         key: key.trim()
       }));
       this.client = client;
       this.isCloudEnabled = true;
-      this.ensureSession().finally(() => {
+      this._attachAuthStateListener();
+      this.ensureSession(true).finally(() => {
         this.setupRealtimeSubscription();
         this.notifyStateChange();
       });
@@ -818,6 +878,7 @@ class SupabaseService {
           if (status === 'SUBSCRIBED') {
             this.realtimeStatus = 'CONNECTED';
             this._connectingSince = 0;
+            this._reconnectAttempts = 0;
             this.notifyStateChange();
           } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             this.realtimeStatus = 'DISCONNECTED';
@@ -837,15 +898,21 @@ class SupabaseService {
     }
   }
 
-  scheduleReconnect(delayMs = 3000) {
+  scheduleReconnect(delayMs = null) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this._reconnectAttempts = (this._reconnectAttempts || 0) + 1;
+    const backoff = delayMs !== null
+      ? delayMs
+      : Math.min(30000, 3000 * Math.pow(2, Math.min(this._reconnectAttempts - 1, 4)));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (this.isCloudEnabled && this.client && this.realtimeStatus !== 'CONNECTED') {
         console.log('🔄 Đang tự động kết nối lại kênh Realtime...');
         this.setupRealtimeSubscription();
       }
-    }, delayMs);
+    }, backoff);
   }
 
   checkRealtimeHealth() {
@@ -1107,7 +1174,7 @@ class SupabaseService {
     } catch (e) { }
 
     const defaultDoctor = { ...(CONFIG.DEFAULT_DEMO_DOCTOR || CONFIG.DEFAULT_DOCTORS[0]) };
-    const dongIdx = docs.findIndex(d => (d.username === 'dongnh' || d.id === 'doc_dongnh' || (d.email && d.email.includes('dong'))));
+    const dongIdx = docs.findIndex(d => (d.username === 'dongnh' || d.id === 'doc_dongnh' || d.email === 'nguyenhuudongy18@gmail.com'));
     if (dongIdx === -1) {
       docs.unshift(defaultDoctor);
     } else {
@@ -1193,10 +1260,12 @@ class SupabaseService {
       hospital: doc.hospital || 'Bệnh viện Đa khoa Khu vực Thủ Đức',
       phone: doc.phone || '',
       role: this.isDongDoctor(doc) ? 'admin' : (doc.role || 'doctor'),
-      pin: String(doc.pin || '123456'),
       storage_limit_mb: doc.storage_limit_mb || 100,
       updated_at: new Date().toISOString()
     };
+    if (doc.pin && String(doc.pin).trim()) {
+      payload.pin = String(doc.pin).trim();
+    }
 
     const existingUuid = doc.profile_uuid || (uuidRegex.test(doc.id) ? doc.id : null);
     if (existingUuid) {
@@ -1497,35 +1566,38 @@ class SupabaseService {
 
       if (isToday && !clearedFlag && !hasDeletedToday) {
         try {
-          const { data: latestActive, error: latestErr } = await this.client
+          // Lấy lịch sử gần nhất (không lọc is_deleted/is_discharged trước khi gom theo patient_uid)
+          // để biết trạng thái MỚI NHẤT của từng người bệnh -> KHÔNG hồi sinh ca đã ra viện / đã xóa / đã chuyển BS!
+          const { data: latestHistory, error: latestErr } = await this.client
             .from('patients')
             .select('*')
-            .eq('is_deleted', false)
-            .or('is_discharged.is.null,is_discharged.eq.false')
             .lt('report_date', isoDate)
             .order('report_date', { ascending: false })
             .order('sort_order', { ascending: true })
-            .limit(300);
+            .limit(1000);
 
-          if (!latestErr && latestActive && latestActive.length > 0) {
-            if (!('patient_uid' in latestActive[0])) {
+          if (!latestErr && latestHistory && latestHistory.length > 0) {
+            if (!('patient_uid' in latestHistory[0])) {
               this.supportsPatientUidCol = false;
             }
-            const matchedRecent = targetDoctor
-              ? latestActive.filter(p => this.matchesDoctorWorkspace(p, targetDoctor) && !deletedTombstones.has(p.id))
-              : latestActive.filter(p => !deletedTombstones.has(p.id));
+            // Bước 1: Xác định bản ghi MỚI NHẤT của từng người bệnh xuyên suốt các ngày
+            const latestByUid = new Map();
+            for (const p of latestHistory) {
+              const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id) : null;
+              if (key && !latestByUid.has(key)) {
+                latestByUid.set(key, p);
+              }
+            }
+            // Bước 2: Chỉ chuyển sang ngày mới những ca mà bản ghi MỚI NHẤT vẫn đang điều trị & thuộc đúng workspace bác sĩ
+            const matchedRecent = Array.from(latestByUid.values()).filter(p => {
+              if (!p || p.is_deleted === true || p.is_discharged === true) return false;
+              if (deletedTombstones.has(p.id)) return false;
+              return targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
+            });
 
             if (matchedRecent.length > 0) {
-              // Bảo toàn 100% người bệnh: Lấy bản ghi gần nhất của TỪNG người bệnh đang điều trị (gom theo patient_uid || id)
-              const patientMap = new Map();
-              for (const p of matchedRecent) {
-                const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id) : null;
-                if (key && !patientMap.has(key)) {
-                  patientMap.set(key, p);
-                }
-              }
               const nowIso = new Date().toISOString();
-              const activeRecent = Array.from(patientMap.values()).map(p => {
+              const activeRecent = matchedRecent.map(p => {
                 // Nếu DB đã hỗ trợ patient_uid: TẠO DÒNG MỚI cho ngày hôm nay, giữ nguyên dòng ngày cũ trên Cloud
                 const cloned = this.supportsPatientUidCol
                   ? {
@@ -1729,28 +1801,30 @@ class SupabaseService {
     if (p.cls_can_lam !== undefined && p.cls_can_lam !== null) {
       out.cls_can_lam = String(p.cls_can_lam).trim();
     }
-    const hc = (out.cls_hien_co || p.cls_hien_co || '').trim();
-    const cl = (out.cls_can_lam || p.cls_can_lam || '').trim();
+    const hc = (out.cls_hien_co !== undefined ? out.cls_hien_co : (p.cls_hien_co || '')).trim();
+    const cl = (out.cls_can_lam !== undefined ? out.cls_can_lam : (p.cls_can_lam || '')).trim();
     if (hc && cl) {
       out.cls = `[Hiện có]: ${hc}\n[Cần làm]: ${cl}`;
     } else if (cl) {
       out.cls = `[Cần làm]: ${cl}`;
     } else if (hc) {
       out.cls = hc;
+    } else if (p.cls_hien_co !== undefined || p.cls_can_lam !== undefined) {
+      // Xóa trắng cả 2 phần CLS -> phải xóa luôn out.cls để không hồi sinh dữ liệu cũ khi tải lại
+      out.cls = '';
     }
 
-    // 4. Chuẩn hóa Thêm thuốc
+    // 4. Chuẩn hóa Thêm thuốc (gỡ phần [Thêm thuốc]: cũ trong y_lenh trước khi ghép bản mới để không lưu thuốc cũ đã xóa)
     if (p.them_thuoc !== undefined && p.them_thuoc !== null) {
       out.them_thuoc = String(p.them_thuoc).trim();
     }
-    const baseYl = (out.y_lenh || p.y_lenh || '').trim();
-    const extraRx = (out.them_thuoc || p.them_thuoc || '').trim();
+    const rawYl = (out.y_lenh !== undefined ? out.y_lenh : (p.y_lenh || '')).trim();
+    const cleanBaseYl = rawYl.replace(/(?:\r?\n)?\[Thêm thuốc\]:[\s\S]*$/i, '').trim();
+    const extraRx = (out.them_thuoc !== undefined ? out.them_thuoc : (p.them_thuoc || '')).trim();
     if (extraRx) {
-      if (baseYl && !baseYl.includes('[Thêm thuốc]:')) {
-        out.y_lenh = `${baseYl}\n[Thêm thuốc]: ${extraRx}`;
-      } else if (!baseYl) {
-        out.y_lenh = `[Thêm thuốc]: ${extraRx}`;
-      }
+      out.y_lenh = cleanBaseYl ? `${cleanBaseYl}\n[Thêm thuốc]: ${extraRx}` : `[Thêm thuốc]: ${extraRx}`;
+    } else if (p.them_thuoc !== undefined) {
+      out.y_lenh = cleanBaseYl;
     }
 
     // 5. Cờ quản lý đồng bộ
@@ -1992,7 +2066,12 @@ class SupabaseService {
 
     if (this.batchSyncLock) {
       const scopeKey = `${isoDate}::${isAllScope ? 'all' : (targetDoctor?.id || targetDoctor?.username || 'doc')}`;
-      this.pendingBatchQueue.set(scopeKey, { array: patientsArray, date: isoDate, options });
+      const existingQueued = this.pendingBatchQueue.get(scopeKey);
+      const mergedOptions = {
+        ...(options || {}),
+        isFullReplace: !!(existingQueued?.options?.isFullReplace || options?.isFullReplace)
+      };
+      this.pendingBatchQueue.set(scopeKey, { array: [...patientsArray], date: isoDate, options: mergedOptions });
       return { data: patientsArray, error: null, queued: true };
     }
 
@@ -2024,6 +2103,10 @@ class SupabaseService {
         .filter(p => p && (!p.id || (!deletedTombstones.has(p.id) && !pendingDeletes.has(p.id))));
 
       const rawRecords = rawSources.map((p, idx) => {
+        // Đồng bộ lại UUID mới ngay trên object gốc nếu ID chưa phải UUID chuẩn (tránh tạo bản ghi trùng mỗi lần sync)
+        if (!p.id || !uuidRegex.test(p.id)) {
+          p.id = (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID());
+        }
         const item = this.sanitizePatientForSupabase({ ...p, sort_order: idx }, isoDate);
         if (!item.id || !uuidRegex.test(item.id)) {
           item.id = (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID());
@@ -2090,8 +2173,11 @@ class SupabaseService {
                 if (uidKey && uidToId.has(uidKey)) {
                   const existingId = uidToId.get(uidKey);
                   if (existingId && existingId !== rec.id) {
+                    const oldId = rec.id;
                     rec.id = existingId;
                     if (rawSources[i]) rawSources[i].id = existingId;
+                    this.clearPendingSync(oldId);
+                    this.recentlySavedPatientIds.set(existingId, Date.now());
                   }
                 }
               }
@@ -2128,10 +2214,14 @@ class SupabaseService {
                 }
               }
 
-              // (b) Chống ghi đè bản mới hơn
+              // (b) Chống ghi đè bản mới hơn & chống hồi sinh ca đã xóa mềm trên Cloud
               if (!checkStale) continue;
               if (isPending) continue; // Sửa đổi offline chưa đẩy -> ưu tiên bản trên máy
-              if (cloudRow.is_deleted) continue; // Đã xóa trên Cloud -> giữ hành vi cũ (bản máy hồi sinh có chủ đích)
+              if (cloudRow.is_deleted) {
+                // Ca đã bị xóa mềm trên Cloud ở thiết bị khác và máy này không có chỉnh sửa offline -> bỏ qua để tránh hồi sinh Zombie
+                skipIdx.add(i);
+                continue;
+              }
               if (src.version === undefined || src.version === null || src.version === '') continue;
               const localVer = Number(src.version);
               const cloudVer = Number(cloudRow.version);
@@ -2376,8 +2466,12 @@ class SupabaseService {
         const nextBatch = this.pendingBatchQueue.get(firstKey);
         this.pendingBatchQueue.delete(firstKey);
         setTimeout(() => this.syncBatchPatients(nextBatch.array, nextBatch.date, nextBatch.options), 300);
-      } else {
-        this.pendingBatchQueue?.clear();
+      } else if (this.pendingBatchQueue && this.pendingBatchQueue.size > 0) {
+        // Đang offline: đánh dấu pendingSync cho các mẻ đang xếp hàng trước khi dọn queue để không mất dữ liệu
+        this.pendingBatchQueue.forEach(batch => {
+          (batch?.array || []).forEach(p => { if (p?.id) this.markPendingSync(p.id); });
+        });
+        this.pendingBatchQueue.clear();
       }
 
       return {
@@ -2441,16 +2535,29 @@ class SupabaseService {
   /**
    * Xóa toàn bộ danh sách bệnh nhân trên Cloud theo ngày & phạm vi Bác sĩ (Soft delete an toàn)
    */
-  async clearAllPatients(targetDate = null, targetDoctor = null, isAll = false) {
+  async clearAllPatients(targetDate = null, targetDoctor = null, isAll = undefined) {
     const isoDate = this.formatDateToISO(targetDate || this.getCurrentWorkDate());
     const doctor = targetDoctor || window.patientController?.getEffectiveDoctor?.()?.doctor || null;
-    const clearAllScope = isAll || !!window.patientController?.getEffectiveDoctor?.()?.isAll;
+    const clearAllScope = isAll !== undefined ? !!isAll : !!window.patientController?.getEffectiveDoctor?.()?.isAll;
 
     try {
       localStorage.setItem(this._getClearedDateKey(doctor, clearAllScope), isoDate);
     } catch (e) { }
 
+    const markLocalScopedDeleted = () => {
+      const localList = window.patientController?.patientList || [];
+      localList.forEach(p => {
+        if (!p?.id) return;
+        if (clearAllScope || !doctor || this.matchesDoctorWorkspace(p, doctor)) {
+          this.clearPendingSync(p.id);
+          this.markPendingDelete(p.id);
+          this.markDeletedTombstone(p.id);
+        }
+      });
+    };
+
     if (!this.isCloudEnabled || !this.client) {
+      markLocalScopedDeleted();
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
       return { success: true, offlineSaved: true };
@@ -2505,6 +2612,7 @@ class SupabaseService {
       return { success: true };
     } catch (err) {
       console.warn('Lỗi xóa toàn bộ bệnh nhân trên cloud:', err);
+      markLocalScopedDeleted();
       return { success: false, error: err };
     }
   }
@@ -2514,7 +2622,13 @@ class SupabaseService {
    */
   async deletePatient(patientId) {
     if (!patientId) return { success: false };
-    this.recentlyDeletedPatientIds.set(patientId, Date.now());
+    const nowTs = Date.now();
+    this.recentlyDeletedPatientIds.set(patientId, nowTs);
+    if (this.recentlyDeletedPatientIds.size > 200) {
+      for (const [k, ts] of this.recentlyDeletedPatientIds.entries()) {
+        if (nowTs - ts > 60000) this.recentlyDeletedPatientIds.delete(k);
+      }
+    }
     this.clearPendingSync(patientId);
     this.markDeletedTombstone(patientId);
 
@@ -2572,7 +2686,7 @@ class SupabaseService {
         .eq('status', 'active')
         .order('report_date', { ascending: false })
         .limit(1)
-        .single();
+        .maybeSingle();
 
       if (data && data.report_date) {
         return data.report_date;
@@ -2809,41 +2923,60 @@ class SupabaseService {
     try {
       await this.ensureSession();
 
-      // 1. Xóa nhật ký bàn giao cũ (handover_logs) trước để đảm bảo toàn vẹn khóa ngoại
       let deletedLogs = 0;
-      const logRes = await this.client
-        .from('handover_logs')
-        .delete({ count: 'exact' })
-        .lt('report_date', cutoffInfo.cutoffIso);
-      if (logRes.error && !this._isMissingTableError(logRes.error)) {
-        throw logRes.error;
-      }
-      deletedLogs = typeof logRes.count === 'number' ? logRes.count : 0;
-
-      // 2. Xóa hồ sơ bệnh nhân cũ (patients) có report_date < cutoffIso
-      // AN TOÀN ĐA BÁC SĨ: Chỉ xóa ca ĐÃ XÓA MỀM hoặc ĐÃ RA VIỆN.
-      // Ca đang điều trị nhưng còn nằm ở ngày cũ (VD: bác sĩ nghỉ cuối tuần chưa mở app để chuyển ngày)
-      // tuyệt đối KHÔNG bị xóa, để lần mở app sau vẫn chuyển ngày được.
-      const patRes = await this.client
-        .from('patients')
-        .delete({ count: 'exact' })
-        .lt('report_date', cutoffInfo.cutoffIso)
-        .or('is_deleted.eq.true,is_discharged.eq.true');
-      if (patRes.error) {
-        throw patRes.error;
-      }
-      const deletedPatients = typeof patRes.count === 'number' ? patRes.count : 0;
-
-      // 3. Xóa phiên ngày làm việc cũ (work_days) có report_date < cutoffIso
+      let deletedPatients = 0;
       let deletedWorkDays = 0;
-      const dayRes = await this.client
-        .from('work_days')
-        .delete({ count: 'exact' })
-        .lt('report_date', cutoffInfo.cutoffIso);
-      if (dayRes.error && !this._isMissingTableError(dayRes.error)) {
-        throw dayRes.error;
+      let usedServerRpc = false;
+
+      // Ưu tiên gọi RPC purge_old_medical_data trên server (dùng giờ Postgres Asia/Ho_Chi_Minh, miễn nhiễm lệch đồng hồ máy client)
+      if (typeof this.client.rpc === 'function') {
+        try {
+          const rpcRes = await this.client.rpc('purge_old_medical_data', {
+            keep_previous_days: cutoffInfo.keepPreviousDays
+          });
+          if (!rpcRes.error && rpcRes.data) {
+            usedServerRpc = true;
+            deletedLogs = Number(rpcRes.data.handover_logs_deleted || 0);
+            deletedPatients = Number(rpcRes.data.patients_deleted || 0);
+            deletedWorkDays = Number(rpcRes.data.work_days_deleted || 0);
+          } else if (rpcRes.error && !this._isMissingRpcError(rpcRes.error)) {
+            throw rpcRes.error;
+          }
+        } catch (rpcErr) {
+          if (!this._isMissingRpcError(rpcErr)) throw rpcErr;
+        }
       }
-      deletedWorkDays = typeof dayRes.count === 'number' ? dayRes.count : 0;
+
+      if (!usedServerRpc) {
+        // Fallback nếu DB chưa cài RPC purge_old_medical_data
+        const logRes = await this.client
+          .from('handover_logs')
+          .delete({ count: 'exact' })
+          .lt('report_date', cutoffInfo.cutoffIso);
+        if (logRes.error && !this._isMissingTableError(logRes.error)) {
+          throw logRes.error;
+        }
+        deletedLogs = typeof logRes.count === 'number' ? logRes.count : 0;
+
+        const patRes = await this.client
+          .from('patients')
+          .delete({ count: 'exact' })
+          .lt('report_date', cutoffInfo.cutoffIso)
+          .or('is_deleted.eq.true,is_discharged.eq.true');
+        if (patRes.error) {
+          throw patRes.error;
+        }
+        deletedPatients = typeof patRes.count === 'number' ? patRes.count : 0;
+
+        const dayRes = await this.client
+          .from('work_days')
+          .delete({ count: 'exact' })
+          .lt('report_date', cutoffInfo.cutoffIso);
+        if (dayRes.error && !this._isMissingTableError(dayRes.error)) {
+          throw dayRes.error;
+        }
+        deletedWorkDays = typeof dayRes.count === 'number' ? dayRes.count : 0;
+      }
 
       // 4. Dọn cache ngày cũ trên thiết bị (chỉ xóa các ngày < cutoffIso, giữ nguyên Hôm nay & Hôm qua)
       let deletedLocalKeys = 0;
@@ -2858,9 +2991,7 @@ class SupabaseService {
             const keptLogs = localLogs.filter(l => {
               const dRaw = l?.report_date || l?.created_at || '';
               if (!dRaw) return true;
-              const iso = /^\d{4}-\d{2}-\d{2}/.test(String(dRaw))
-                ? String(dRaw).slice(0, 10)
-                : this.formatDateToISO(dRaw);
+              const iso = this.formatDateToISO(dRaw);
               return iso >= cutoffInfo.cutoffIso;
             });
             if (keptLogs.length !== localLogs.length) {
@@ -2931,6 +3062,8 @@ class SupabaseService {
   async maybeAutoPurgeOldData() {
     if (!this.isCloudEnabled || !this.client) return null;
     if (window.authController && !window.authController.isLoggedIn) return null;
+    // Chỉ Quản trị viên mới chạy tự động dọn dữ liệu toàn khoa trên Cloud
+    if (window.authController?.isDongAdmin && !window.authController.isDongAdmin()) return null;
 
     const cfg = this.getRetentionConfig();
     if (!cfg.autoPurgeEnabled) return null;

@@ -100,7 +100,7 @@
   .mobile-cards-view,
   .bottom-nav-bar,
   .action-btn-group,
-  .empty-state,
+  body:not(.printing-handover-only) .empty-state,
   #emptyMessage,
   .btn-calendar-trigger,
   #nativeDatePicker,
@@ -458,7 +458,7 @@
     white-space: nowrap !important;
   }
 
-  /* ĐỘ RỘNG CÁC CỘT TRÊN BẢN IN A4 (TỔNG VỪA KHÍT 100%, NHỎ GỌN TIẾT KIỆM GIẤY) */
+  /* ĐỘ RỘNG CÁC CỘT TRÊN BẢN IN A4 (TỔNG 6 CỘT HIỂN THỊ = 100%, NHỎ GỌN TIẾT KIỆM GIẤY) */
   table.med-table th.col-stt,
   table.med-table td.col-stt {
     width: 3% !important;
@@ -469,14 +469,14 @@
 
   table.med-table th.col-admin,
   table.med-table td.col-admin {
-    width: 9.5% !important;
+    width: 10% !important;
     font-size: 8pt !important;
     vertical-align: top !important;
   }
 
   table.med-table th.col-s,
   table.med-table td.col-s {
-    width: 11% !important;
+    width: 12% !important;
     font-size: 8pt !important;
     line-height: 1.2 !important;
     vertical-align: top !important;
@@ -484,7 +484,7 @@
 
   table.med-table th.col-o,
   table.med-table td.col-o {
-    width: 38% !important;
+    width: 39.5% !important;
     font-size: 8pt !important;
     line-height: 1.2 !important;
     vertical-align: top !important;
@@ -492,7 +492,7 @@
 
   table.med-table th.col-a,
   table.med-table td.col-a {
-    width: 13.5% !important;
+    width: 15% !important;
     font-size: 8pt !important;
     line-height: 1.2 !important;
     vertical-align: top !important;
@@ -500,7 +500,7 @@
 
   table.med-table th.col-p,
   table.med-table td.col-p {
-    width: 18.5% !important;
+    width: 20.5% !important;
     font-size: 8pt !important;
     line-height: 1.2 !important;
     vertical-align: top !important;
@@ -609,10 +609,13 @@
   }
 
   mark.clinical-hl,
-  .med-cell-editor mark {
+  .med-cell-editor mark,
+  body.dark-theme table.med-table td mark.clinical-hl,
+  body.dark-theme table.med-table td mark {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
     background: #fef08a !important;
+    background-color: #fef08a !important;
     color: #000000 !important;
     padding: 0 2px !important;
     border-radius: 2px !important;
@@ -620,20 +623,26 @@
     border-bottom: 1.5px solid #ca8a04 !important;
   }
 
-  mark.clinical-hl.hl-red {
+  mark.clinical-hl.hl-red,
+  body.dark-theme table.med-table td mark.clinical-hl.hl-red {
     background: #fecdd3 !important;
+    background-color: #fecdd3 !important;
     color: #7f1d1d !important;
     border-bottom-color: #e11d48 !important;
   }
 
-  mark.clinical-hl.hl-green {
+  mark.clinical-hl.hl-green,
+  body.dark-theme table.med-table td mark.clinical-hl.hl-green {
     background: #bbf7d0 !important;
+    background-color: #bbf7d0 !important;
     color: #14532d !important;
     border-bottom-color: #16a34a !important;
   }
 
-  mark.clinical-hl.hl-blue {
+  mark.clinical-hl.hl-blue,
+  body.dark-theme table.med-table td mark.clinical-hl.hl-blue {
     background: #bae6fd !important;
+    background-color: #bae6fd !important;
     color: #0c4a6e !important;
     border-bottom-color: #0284c7 !important;
   }

@@ -42,6 +42,9 @@ class PatternLockController {
     this.firstPattern = null;
     this.isRecordDrawing = false;
     this.recordSelectedDots = [];
+    this._gateResetTimer = null;
+    this._recordTimer = null;
+    this._isUnlocking = false;
 
     this.init();
   }
@@ -71,9 +74,10 @@ class PatternLockController {
   }
 
   buildSvgMarkup(svg) {
+    const filterId = `dotGlow_${svg.id || 'default'}`;
     svg.innerHTML = `
       <defs>
-        <filter id="dotGlow" x="-30%" y="-30%" width="160%" height="160%">
+        <filter id="${filterId}" x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur stdDeviation="3" result="blur" />
           <feComposite in="SourceGraphic" in2="blur" operator="over" />
         </filter>
@@ -130,6 +134,18 @@ class PatternLockController {
     const onPointerDown = (e) => {
       if (e.cancelable) e.preventDefault();
       try { svg.setPointerCapture(e.pointerId); } catch (err) {}
+
+      // Hủy timer dọn cũ nếu người dùng bắt đầu vẽ ngay sau khi sai/chuyển bước
+      if (isRecord && this._recordTimer) {
+        clearTimeout(this._recordTimer);
+        this._recordTimer = null;
+        svg.classList.remove('pattern-success', 'pattern-error');
+      }
+      if (!isRecord && this._gateResetTimer) {
+        clearTimeout(this._gateResetTimer);
+        this._gateResetTimer = null;
+        svg.classList.remove('pattern-success', 'pattern-error');
+      }
 
       const pt = getPointInSvg(e);
       pointerDownPt = pt;
@@ -193,8 +209,8 @@ class PatternLockController {
         this.isRecordDrawing = false;
         this.renderSvgState(svg, this.recordSelectedDots, null);
 
-        // Nếu vuốt liên tục hoặc đã nối >= 3 điểm
-        if (hasMovedSignificantly || this.recordSelectedDots.length >= 3) {
+        // Chỉ tự nộp khi vuốt liên tục; nếu chạm từng nút (Tap mode) thì chờ người dùng chạm đủ số nút mong muốn rồi bấm Xác nhận
+        if (hasMovedSignificantly) {
           this.handleRecordPointerUp();
         } else {
           this.updateTapModeStatus(true);
@@ -203,11 +219,10 @@ class PatternLockController {
         this.isDrawing = false;
         this.renderSvgState(svg, this.selectedDots, null);
 
-        // Nếu vuốt liên tục hoặc đã nối đủ điểm chữ L (5 điểm)
-        if (hasMovedSignificantly || this.selectedDots.length >= 4) {
+        // Chỉ tự nộp khi vuốt liên tục; chế độ chạm từng nút (Tap mode) giữ nguyên để chạm đủ 4, 5, 7... nút rồi bấm MỞ KHÓA NGAY
+        if (hasMovedSignificantly) {
           this.handleGatePointerUp();
         } else if (this.selectedDots.length > 0) {
-          // Chế độ chạm từng nút (Tap mode): giữ nguyên và cho phép chạm tiếp
           this.updateTapModeStatus(false);
         }
       }
@@ -240,20 +255,25 @@ class PatternLockController {
   updateTapModeStatus(isRecord) {
     const list = isRecord ? this.recordSelectedDots : this.selectedDots;
     const statusEl = document.getElementById(isRecord ? 'patternRecordStatus' : 'gatePatternStatus');
-    const confirmBtn = document.getElementById('btnPatternConfirm');
+    const confirmBtn = document.getElementById(isRecord ? 'btnPatternRecordConfirm' : 'btnPatternConfirm');
 
     if (statusEl && list.length > 0) {
       statusEl.className = 'gate-pattern-status';
-      statusEl.innerHTML = `Đang nối: <strong style="color: #0284c7;">${list.join(' ➔ ')}</strong> (Chạm tiếp hoặc vuốt)`;
+      statusEl.innerHTML = `Đang nối: <strong style="color: #0284c7;">${list.join(' ➔ ')}</strong> (Chạm tiếp rồi bấm Xác nhận, hoặc vuốt liên tục)`;
     }
 
-    if (!isRecord && confirmBtn) {
-      if (list.length >= 3) {
-        confirmBtn.style.display = 'inline-flex';
-      } else {
-        confirmBtn.style.display = 'none';
-      }
+    if (confirmBtn) {
+      confirmBtn.style.display = list.length >= 3 ? 'inline-flex' : 'none';
     }
+  }
+
+  confirmRecordPattern() {
+    this.handleRecordPointerUp();
+  }
+
+  _getDoctorPatternKey(doc = null) {
+    const target = doc || window.authController?.getActiveDoctor?.() || window.authController?.getSelectedDoctor?.() || CONFIG.DEFAULT_DEMO_DOCTOR;
+    return `medward_pattern_${target?.id || target?.username || 'default'}`;
   }
 
   renderSvgState(svg, selectedDotIds, pointerPt = null) {
@@ -335,6 +355,7 @@ class PatternLockController {
 
   // Xử lý kiểm tra mở khóa trên màn hình đăng nhập chính
   handleGatePointerUp() {
+    if (this._isUnlocking) return;
     const statusEl = document.getElementById('gatePatternStatus');
     const svg = document.getElementById('patternLockSvg');
     const wrap = document.getElementById('patternLockWrap');
@@ -348,7 +369,8 @@ class PatternLockController {
         statusEl.innerText = '⚠️ Vui lòng nối ít nhất 3 điểm!';
       }
       this.triggerErrorFeedback(svg, wrap);
-      setTimeout(() => this.reset(), 500);
+      if (this._gateResetTimer) clearTimeout(this._gateResetTimer);
+      this._gateResetTimer = setTimeout(() => this.reset(), 500);
       return;
     }
 
@@ -356,17 +378,25 @@ class PatternLockController {
     const selectedDoc = window.authController?.getSelectedDoctor?.() || window.authController?.getActiveDoctor?.() || CONFIG.DEFAULT_DEMO_DOCTOR;
     const docSavedPattern = selectedDoc.pattern ||
                             localStorage.getItem(`medward_pattern_${selectedDoc.id}`) ||
-                            localStorage.getItem(`medward_pattern_${selectedDoc.username}`) ||
-                            localStorage.getItem('medward_pattern_lock');
+                            (selectedDoc.username ? localStorage.getItem(`medward_pattern_${selectedDoc.username}`) : null);
 
-    let isValid = false;
-    if (docSavedPattern) {
-      isValid = (patternCode === docSavedPattern);
-    } else {
-      isValid = this.defaultPatterns.includes(patternCode);
+    // Bảo mật: Tài khoản bác sĩ phải tự cài hình vẽ riêng trên thiết bị này sau khi đăng nhập PIN,
+    // không cho phép mẫu mặc định chung mở khóa mọi tài khoản bác sĩ khác!
+    if (!docSavedPattern) {
+      if (statusEl) {
+        statusEl.className = 'gate-pattern-status error';
+        statusEl.innerText = `🔒 Tài khoản "${selectedDoc.full_name}" chưa cài hình vẽ riêng trên máy này. Vui lòng mở khóa bằng mã PIN rồi cài hình vẽ trong Hồ sơ!`;
+      }
+      this.triggerErrorFeedback(svg, wrap);
+      if (this._gateResetTimer) clearTimeout(this._gateResetTimer);
+      this._gateResetTimer = setTimeout(() => this.reset(), 1800);
+      return;
     }
 
+    const isValid = (patternCode === docSavedPattern);
+
     if (isValid) {
+      this._isUnlocking = true;
       // Mở khóa thành công cho đúng tài khoản đang chọn!
       if (statusEl) {
         statusEl.className = 'gate-pattern-status success';
@@ -378,7 +408,9 @@ class PatternLockController {
         try { navigator.vibrate([30, 40, 30]); } catch (e) {}
       }
 
-      setTimeout(() => {
+      if (this._gateResetTimer) clearTimeout(this._gateResetTimer);
+      this._gateResetTimer = setTimeout(() => {
+        this._isUnlocking = false;
         window.authController?.unlockSession?.(selectedDoc);
         this.reset();
       }, 350);
@@ -389,7 +421,8 @@ class PatternLockController {
         statusEl.innerText = `❌ Hình vẽ mở khoá chưa đúng cho tài khoản "${selectedDoc.full_name}"!`;
       }
       this.triggerErrorFeedback(svg, wrap);
-      setTimeout(() => {
+      if (this._gateResetTimer) clearTimeout(this._gateResetTimer);
+      this._gateResetTimer = setTimeout(() => {
         this.reset();
         if (statusEl) {
           statusEl.className = 'gate-pattern-status';
@@ -413,6 +446,10 @@ class PatternLockController {
 
   // Đặt lại bàn vẽ về ban đầu
   reset() {
+    if (this._gateResetTimer) {
+      clearTimeout(this._gateResetTimer);
+      this._gateResetTimer = null;
+    }
     this.selectedDots = [];
     this.isDrawing = false;
     const svg = document.getElementById('patternLockSvg');
@@ -459,17 +496,24 @@ class PatternLockController {
   }
 
   closePatternChangeModal() {
+    if (this._recordTimer) {
+      clearTimeout(this._recordTimer);
+      this._recordTimer = null;
+    }
     const modal = document.getElementById('patternChangeModal');
     if (modal) modal.classList.remove('active');
     this.recordStep = 1;
     this.firstPattern = null;
     this.recordSelectedDots = [];
+    const recConfirmBtn = document.getElementById('btnPatternRecordConfirm');
+    if (recConfirmBtn) recConfirmBtn.style.display = 'none';
   }
 
   handleRecordPointerUp() {
     const svg = document.getElementById('patternRecordSvg');
     const wrap = document.getElementById('patternRecordWrap');
     const statusEl = document.getElementById('patternRecordStatus');
+    const recConfirmBtn = document.getElementById('btnPatternRecordConfirm');
 
     if (this.recordSelectedDots.length === 0) return;
 
@@ -479,10 +523,14 @@ class PatternLockController {
         statusEl.innerText = '⚠️ Hình vẽ quá ngắn! Vui lòng nối từ 3 điểm trở lên.';
       }
       this.triggerErrorFeedback(svg, wrap);
-      setTimeout(() => {
+      if (this._recordTimer) clearTimeout(this._recordTimer);
+      this._recordTimer = setTimeout(() => {
         this.recordSelectedDots = [];
-        this.renderSvgState(svg, []);
-        svg.classList.remove('pattern-error');
+        if (svg) {
+          this.renderSvgState(svg, []);
+          svg.classList.remove('pattern-error');
+        }
+        if (recConfirmBtn) recConfirmBtn.style.display = 'none';
       }, 500);
       return;
     }
@@ -494,12 +542,14 @@ class PatternLockController {
       this.firstPattern = currentPattern;
       this.recordStep = 2;
       if (svg) svg.classList.add('pattern-success');
+      if (recConfirmBtn) recConfirmBtn.style.display = 'none';
       if (statusEl) {
         statusEl.className = 'gate-pattern-status success';
         statusEl.innerText = '✓ Đã ghi nhận! Bước 2: Hãy vẽ lại lần nữa để xác nhận.';
       }
 
-      setTimeout(() => {
+      if (this._recordTimer) clearTimeout(this._recordTimer);
+      this._recordTimer = setTimeout(() => {
         this.recordSelectedDots = [];
         if (svg) {
           svg.classList.remove('pattern-success');
@@ -514,9 +564,16 @@ class PatternLockController {
     } else if (this.recordStep === 2) {
       // Xác nhận bước 2
       if (currentPattern === this.firstPattern) {
-        // Khớp! Lưu hình vẽ mới
-        localStorage.setItem('medward_pattern_lock', currentPattern);
+        // Khớp! Lưu hình vẽ riêng cho đúng bác sĩ đang đăng nhập
+        const activeDoc = window.authController?.getActiveDoctor?.();
+        const docKey = this._getDoctorPatternKey(activeDoc);
+        localStorage.setItem(docKey, currentPattern);
+        if (activeDoc && activeDoc.pattern) {
+          delete activeDoc.pattern;
+          window.authController?.saveActiveDoctor?.();
+        }
         if (svg) svg.classList.add('pattern-success');
+        if (recConfirmBtn) recConfirmBtn.style.display = 'none';
         if (statusEl) {
           statusEl.className = 'gate-pattern-status success';
           statusEl.innerText = '🎉 Cài đặt hình vẽ mở khoá 9 nút thành công!';
@@ -525,10 +582,11 @@ class PatternLockController {
         this.updateProfileBadge();
 
         if (window.showToast) {
-          window.showToast('✓ Đã cập nhật hình vẽ mở khoá 9 nút mới thành công!');
+          window.showToast('✓ Đã cập nhật hình vẽ mở khoá 9 nút riêng cho tài khoản của bạn!');
         }
 
-        setTimeout(() => {
+        if (this._recordTimer) clearTimeout(this._recordTimer);
+        this._recordTimer = setTimeout(() => {
           this.closePatternChangeModal();
         }, 800);
 
@@ -539,8 +597,10 @@ class PatternLockController {
           statusEl.innerText = '❌ Hình xác nhận không khớp! Vui lòng vẽ lại từ Bước 1.';
         }
         this.triggerErrorFeedback(svg, wrap);
+        if (recConfirmBtn) recConfirmBtn.style.display = 'none';
 
-        setTimeout(() => {
+        if (this._recordTimer) clearTimeout(this._recordTimer);
+        this._recordTimer = setTimeout(() => {
           this.recordStep = 1;
           this.firstPattern = null;
           this.recordSelectedDots = [];
@@ -558,10 +618,19 @@ class PatternLockController {
   }
 
   resetToDefaultPattern() {
+    const activeDoc = window.authController?.getActiveDoctor?.();
+    if (activeDoc) {
+      localStorage.removeItem(`medward_pattern_${activeDoc.id}`);
+      if (activeDoc.username) localStorage.removeItem(`medward_pattern_${activeDoc.username}`);
+      if (activeDoc.pattern) {
+        delete activeDoc.pattern;
+        window.authController?.saveActiveDoctor?.();
+      }
+    }
     localStorage.removeItem('medward_pattern_lock');
     this.updateProfileBadge();
     if (window.showToast) {
-      window.showToast('✓ Đã khôi phục hình vẽ mở khoá về mặc định');
+      window.showToast('✓ Đã xóa hình vẽ mở khoá cho tài khoản hiện tại (dùng mã PIN để đăng nhập)');
     }
     this.reset();
   }
@@ -569,13 +638,14 @@ class PatternLockController {
   updateProfileBadge() {
     const badge = document.getElementById('currentPatternBadge');
     if (!badge) return;
-    const custom = localStorage.getItem('medward_pattern_lock');
+    const activeDoc = window.authController?.getActiveDoctor?.();
+    const custom = (activeDoc && (activeDoc.pattern || localStorage.getItem(`medward_pattern_${activeDoc.id}`) || (activeDoc.username && localStorage.getItem(`medward_pattern_${activeDoc.username}`)))) || null;
     if (custom) {
       badge.innerText = 'Hình vẽ riêng (Đã cài)';
       badge.style.background = '#dcfce7';
       badge.style.color = '#15803d';
     } else {
-      badge.innerText = 'Hình vẽ mặc định';
+      badge.innerText = 'Chưa cài hình vẽ';
       badge.style.background = '#e0f2fe';
       badge.style.color = '#0369a1';
     }

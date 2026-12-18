@@ -180,10 +180,42 @@ declare
   v_clean_user text := lower(trim(coalesce(p_username, '')));
   v_hash text := null;
   v_id uuid;
+  v_caller_uid uuid := (select auth.uid());
+  v_caller_email text := lower(coalesce((select auth.jwt()->>'email'), ''));
+  v_caller_is_admin boolean := false;
+  v_existing_id uuid;
+  v_existing_role text;
+  v_target_role text;
 begin
+  if v_caller_uid is null or coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = true then
+    raise exception 'Authentication required';
+  end if;
+
   if v_clean_user = '' then
     raise exception 'username is required';
   end if;
+
+  select exists(
+    select 1 from public.profiles pr
+    where pr.role = 'admin'
+      and (pr.id = v_caller_uid or (v_caller_email <> '' and lower(coalesce(pr.email, '')) = v_caller_email) or (lower(pr.username) = 'dongnh' and v_caller_email = 'dongnh@thuduchospital.vn'))
+  ) into v_caller_is_admin;
+
+  select pr.id, pr.role into v_existing_id, v_existing_role
+  from public.profiles pr
+  where lower(pr.username) = v_clean_user
+  limit 1;
+
+  if v_existing_id is not null and not v_caller_is_admin then
+    if v_existing_id <> v_caller_uid and lower(coalesce((select pr2.email from public.profiles pr2 where pr2.id = v_existing_id), '')) <> v_caller_email then
+      raise exception 'Permission denied: cannot modify another doctor profile';
+    end if;
+  end if;
+
+  v_target_role := case
+    when v_caller_is_admin then coalesce(p_role, v_existing_role, 'doctor')
+    else coalesce(v_existing_role, 'doctor')
+  end;
 
   if p_pin is not null and length(trim(p_pin)) > 0 then
     v_hash := crypt(trim(p_pin), gen_salt('bf'));
@@ -194,7 +226,7 @@ begin
     role, pin, pin_hash, storage_limit_mb, updated_at
   )
   values (
-    coalesce(p_profile_id, auth.uid(), gen_random_uuid()),
+    coalesce(p_profile_id, v_existing_id, gen_random_uuid()),
     v_clean_user,
     coalesce(p_email, ''),
     coalesce(p_full_name, 'Bác sĩ điều trị'),
@@ -202,7 +234,7 @@ begin
     coalesce(p_department, 'Khoa Nhiễm'),
     coalesce(p_hospital, 'Bệnh viện Đa khoa Khu vực Thủ Đức'),
     coalesce(p_phone, ''),
-    coalesce(p_role, 'doctor'),
+    v_target_role,
     null,
     coalesce(v_hash, crypt('123456', gen_salt('bf'))),
     coalesce(p_storage_limit_mb, 100),
@@ -215,7 +247,7 @@ begin
     department = excluded.department,
     hospital = excluded.hospital,
     phone = excluded.phone,
-    role = excluded.role,
+    role = v_target_role,
     pin = null,
     pin_hash = coalesce(v_hash, public.profiles.pin_hash),
     storage_limit_mb = excluded.storage_limit_mb,
@@ -308,6 +340,10 @@ declare
   v_deleted_patients integer := 0;
   v_deleted_work_days integer := 0;
 begin
+  if session_user = 'authenticator' and ((select auth.uid()) is null or coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = true) then
+    raise exception 'Authentication required';
+  end if;
+
   delete from public.handover_logs where report_date < v_cutoff;
   get diagnostics v_deleted_logs = row_count;
 

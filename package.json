@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node server.js",
     "build": "node -e \"console.log('Build complete')\"",
-    "lint": "node -c server.js js/config.js js/cls_parser.js js/supabase_service.js js/pattern_lock.js js/auth.js js/patient_service.js js/handover_service.js js/clinical_hub.js js/app.js tests/test_patient_logic.js tests/test_cls_parser.js",
-    "test": "node tests/test_patient_logic.js && node tests/test_cls_parser.js",
+    "lint": "node -e \"import('node:child_process').then(({execFileSync})=>{for(const f of ['server.js','service-worker.js','js/config.js','js/cls_parser.js','js/supabase_service.js','js/pattern_lock.js','js/auth.js','js/patient_service.js','js/handover_service.js','js/clinical_hub.js','js/app.js','tests/test_patient_logic.js','tests/test_cls_parser.js','tests/test_bugfixes.cjs','tests/test_list_format.js','tests/test_soap.js','tests/test_sync.cjs']){execFileSync(process.execPath,['-c',f],{stdio:'inherit'})}console.log('All JS syntax checks passed!')})\"",
+    "test": "node tests/test_patient_logic.js && node tests/test_cls_parser.js && node tests/test_bugfixes.cjs && node tests/test_list_format.js && node tests/test_soap.js && node tests/test_sync.cjs",
     "start": "node server.js"
   },
   "dependencies": {

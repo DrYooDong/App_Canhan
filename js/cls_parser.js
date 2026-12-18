@@ -41,7 +41,7 @@
     return String(html)
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/(?:div|p|li|tr)>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
+      .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>/g, '')
       .replace(/&gt;/g, '>')
       .replace(/&lt;/g, '<')
       .replace(/&amp;/g, '&')
@@ -569,7 +569,10 @@
         return true;
       });
 
-    const patternParts = sortedAllAliases.map(e => escapeRegExp(e.alias));
+    const patternParts = sortedAllAliases.map(e => {
+      const esc = escapeRegExp(e.alias);
+      return e.isComposite ? esc.replace(/\\\//g, '\\s*\\/\\s*') : esc;
+    });
     // Khớp ranh giới trái không phải chữ/số (tránh khớp "65k" thành "k" hay "nacl" thành "na")
     combinedInlineRegex = new RegExp(
       `(?:^|[^a-z0-9])(${patternParts.join('|')})(?=$|[^a-z0-9]|\\s*[:=])`,
@@ -583,13 +586,18 @@
   // ============================================================================
   // 3. CHUẨN HÓA SỐ & ĐƠN VỊ XÉT NGHIỆM (UNIT NORMALIZATION)
   // ============================================================================
-  function parseRawNumber(numStr, key) {
+  function parseRawNumber(numStr, key, unitStr = '') {
     if (!numStr) return null;
     const trimmed = String(numStr).trim();
     const def = CLS_DICTIONARY[key];
+    const u = foldVietnamese(unitStr || '').replace(/\s+/g, '');
+
+    // Tránh hiểu nhầm số 3 chữ số thập phân (VD "12.500 G/L", "120.500 K/uL", "12.500 U/L") là dấu phân cách hàng nghìn
+    const isScaledUnit = /^k$|^k\/|g\/l|10\^?9|10\^?3/.test(u);
+    const isDecimalEnzyme = (key === 'ast' || key === 'alt') && /u\/l|ui\/l|iu\/l/.test(u) && /^\d{1,2}\.\d{3}$/.test(trimmed);
 
     // Xử lý dấu ngăn cách hàng nghìn: VD "85.000", "120,000", "14.500", "1.200.000"
-    if (def?.thousandsPossible && /^[1-9]\d{0,2}([.,]\d{3})+$/.test(trimmed)) {
+    if (def?.thousandsPossible && !isScaledUnit && !isDecimalEnzyme && /^[1-9]\d{0,2}([.,]\d{3})+$/.test(trimmed)) {
       const val = parseFloat(trimmed.replace(/[.,]/g, ''));
       return Number.isFinite(val) ? val : null;
     }
@@ -601,8 +609,8 @@
 
   function normalizeLabValue(key, rawVal, unitStr = '', matchedAlias = '') {
     if (rawVal === null || !Number.isFinite(rawVal)) return null;
-    const u = foldVietnamese(unitStr || '').replace(/\s+/g, '');
-    const al = foldVietnamese(matchedAlias || '');
+    const u = foldVietnamese(unitStr || '').replace(/\s+/g, '').replace(/μ/g, 'µ');
+    const al = foldVietnamese(matchedAlias || '').replace(/\s*\/\s*/g, '/');
     let val = rawVal;
     let isMgDl = /mg\/d?l/.test(u);
 
@@ -650,7 +658,7 @@
         break;
       }
       case 'ure': {
-        if (al === 'bun') {
+        if (al === 'bun' || al.startsWith('bun/')) {
           // BUN mg/dL -> Ure mmol/L (chia 2.8)
           if (isMgDl || (!/mmol/.test(u) && val > 5)) {
             val = Math.round((val / 2.8) * 10) / 10;
@@ -768,15 +776,16 @@
   // ============================================================================
   // 5. TRÍCH XUẤT CHUỖI DIỄN TIẾN CLS TỪ VĂN BẢN TỰ DO / HIS / ĐA DÒNG
   // ============================================================================
-  const UNIT_TOKEN_PATTERN = '(?:k\\/ul|k\\/µl|g\\/l|g\\/dl|mg\\/dl|mg\\/l|ng\\/ml|pg\\/ml|u\\/l|ui\\/l|iu\\/l|µmol\\/l|umol\\/l|mmol\\/l|meq\\/l|mmhg|l\\/l|t\\/l|\\/mm3|\\/ul|\\/µl|tb\\/mm3|10\\^?[39]\\/(?:l|ul)|%|k(?![+:=\\s]*[0-9])\\b|s\\b)';
+  const UNIT_TOKEN_PATTERN = '(?:k\\/[uµμ]l|g\\/l|g\\/dl|mg\\/dl|mg\\/l|ng\\/ml|pg\\/ml|u\\/l|ui\\/l|iu\\/l|[µμu]mol\\/l|mmol\\/l|meq\\/l|mmhg|l\\/l|t\\/l|\\/(?:mm3|[uµμ]l)|tb\\/mm3|10\\^?[39]\\/(?:l|[uµμ]l)|%|k(?![+:=\\s]*[0-9])(?![a-zA-ZÀ-ỹ0-9])|s(?![a-zA-ZÀ-ỹ0-9]))';
+  const UNIT_ONLY_RE = new RegExp(`^(${UNIT_TOKEN_PATTERN})$`, 'i');
   const ARROW_SPLIT_RE = /\s*(?:=>|->|>>|>|→)\s*/;
-  const PAREN_NOTE_PATTERN = '(?:\\s*\\([^)]{1,20}\\))?';
+  const PAREN_NOTE_PATTERN = '(?:\\s*\\([^)]{1,24}\\))?';
 
-  function parseSingleSeriesFromSnippet(snippet, key, matchedAlias = '') {
+  function parseSingleSeriesFromSnippet(snippet, key, matchedAlias = '', labelUnit = '') {
     if (!snippet) return { items: [], consumedLength: 0 };
     const results = [];
-    // Lấy chuỗi số nối bởi mũi tên (>, ->, =>, →) ở đầu đoạn snippet; cho phép chú thích ngoặc ngắn VD "38% (06h) -> 46% (16h)"
-    const singleSeg = `[0-9]+(?:[.,][0-9]+)*(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}`;
+    // Hỗ trợ dấu vượt ngưỡng (<, >, <=, >=, ≤, ≥), chú thích ngoặc trước hoặc sau đơn vị & khoảng tham chiếu tách bằng tab
+    const singleSeg = `(?:[<>≤≥]=?\\s*)?[0-9]+(?:[.,][0-9]+)*(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?`;
     const chainRe = new RegExp(
       `^(${singleSeg})(?:\\s*(?:=>|->|>>|>|→)\\s*${singleSeg})*`,
       'i'
@@ -785,29 +794,39 @@
     if (!match) return { items: [], consumedLength: 0 };
 
     const chainStr = match[0];
-    // Kiểm tra đơn vị cuối chuỗi (bỏ chú thích ngoặc ở cuối) áp dụng chung nếu các mốc trước không ghi đơn vị
-    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,20}\)\s*$/, '');
-    const tailUnitMatch = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
-    const sharedUnit = tailUnitMatch ? tailUnitMatch[1] : '';
+    // Tìm đơn vị ở cuối chuỗi (trước hoặc sau ngoặc) hoặc sau tab khoảng tham chiếu (VD "2.5\t0.2-1.2\tmg/dL")
+    const afterChain = snippet.slice(chainStr.length);
+    const tabUnitMatch = afterChain.match(/^\s*\t[^\t\n]{1,24}\t\s*([^\t\n]{1,18})/);
+    const tabUnit = (tabUnitMatch && UNIT_ONLY_RE.test(tabUnitMatch[1].trim())) ? tabUnitMatch[1].trim() : '';
+
+    const tailUnitAfterParen = chainStr.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,24}\)\s*$/, '');
+    const tailUnitBeforeParen = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const sharedUnit = (tailUnitAfterParen ? tailUnitAfterParen[1] : '') || (tailUnitBeforeParen ? tailUnitBeforeParen[1] : '') || tabUnit || labelUnit;
 
     const segments = chainStr.split(ARROW_SPLIT_RE);
     for (const seg of segments) {
-      const cleanSeg = seg.trim().replace(/\s*\([^)]{1,20}\)\s*$/, '').trim();
-      const m = cleanSeg.match(new RegExp(`^([0-9]+(?:[.,][0-9]+)*)(?:\\s*(${UNIT_TOKEN_PATTERN}))?`, 'i'));
+      const trimmedSeg = seg.trim();
+      const postParenUnitM = trimmedSeg.match(new RegExp(`\\)\\s*(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+      const cleanSeg = trimmedSeg.replace(/\s*\([^)]{1,24}\)\s*(?:[a-zA-Z0-9/%µμ^]+)?$/, '').trim();
+      const m = cleanSeg.match(new RegExp(`^(?:[<>≤≥]=?\\s*)?([0-9]+(?:[.,][0-9]+)*)(?:\\s*(${UNIT_TOKEN_PATTERN}))?`, 'i'));
       if (!m) continue;
-      const rawVal = parseRawNumber(m[1], key);
-      const unitForVal = m[2] || sharedUnit;
+      const unitForVal = m[2] || (postParenUnitM ? postParenUnitM[1] : '') || sharedUnit;
+      // Tránh nhận nhầm số bạch cầu trung tính tuyệt đối (G/L, K/uL) thành % NEU
+      if (key === 'neu' && /g\/l|k\/|10\^?9|\/mm3/i.test(unitForVal)) continue;
+      const rawVal = parseRawNumber(m[1], key, unitForVal);
       const norm = normalizeLabValue(key, rawVal, unitForVal, matchedAlias);
       if (norm) results.push(norm);
     }
     return { items: results, consumedLength: chainStr.length };
   }
 
-  function parseCompositeSeriesFromSnippet(snippet, keys, matchedAlias = '') {
+  function parseCompositeSeriesFromSnippet(snippet, keys, matchedAlias = '', labelUnit = '') {
     if (!snippet || !keys || keys.length < 2) return null;
     const count = keys.length;
-    const tupleRegexPart = Array(count).fill('[0-9]+(?:[.,][0-9]+)*').join('\\s*\\/\\s*');
-    const singleTupleSeg = `(?:${tupleRegexPart})(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}`;
+    const itemPart = `[0-9]+(?:[.,][0-9]+)*(?:\\s*(?:%|k\\/[uµμ]l|g\\/l|u\\/l))?`;
+    const tupleRegexPart = Array(count).fill(itemPart).join('\\s*\\/\\s*');
+    const singleTupleSeg = `(?:${tupleRegexPart})(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?${PAREN_NOTE_PATTERN}(?:\\s*(?:${UNIT_TOKEN_PATTERN}))?`;
     const chainRe = new RegExp(
       `^(${singleTupleSeg})(?:\\s*(?:=>|->|>>|>|→)\\s*${singleTupleSeg})*`,
       'i'
@@ -816,24 +835,30 @@
     if (!match) return null;
 
     const chainStr = match[0];
-    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,20}\)\s*$/, '');
-    const tailUnitMatch = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
-    const sharedUnit = tailUnitMatch ? tailUnitMatch[1] : '';
+    const tailUnitAfterParen = chainStr.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const chainWithoutTailParen = chainStr.replace(/\s*\([^)]{1,24}\)\s*$/, '');
+    const tailUnitBeforeParen = chainWithoutTailParen.match(new RegExp(`(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+    const sharedUnit = (tailUnitAfterParen ? tailUnitAfterParen[1] : '') || (tailUnitBeforeParen ? tailUnitBeforeParen[1] : '') || labelUnit;
     const segments = chainStr.split(ARROW_SPLIT_RE);
 
     const out = {};
     keys.forEach(k => { out[k] = []; });
 
     for (const seg of segments) {
-      const cleanSeg = seg.trim().replace(/\s*\([^)]{1,20}\)\s*$/, '').trim();
+      const trimmedSeg = seg.trim();
+      const postParenUnitM = trimmedSeg.match(new RegExp(`\\)\\s*(${UNIT_TOKEN_PATTERN})\\s*$`, 'i'));
+      const cleanSeg = trimmedSeg.replace(/\s*\([^)]{1,24}\)\s*(?:[a-zA-Z0-9/%µμ^]+)?$/, '').trim();
       const m = cleanSeg.match(new RegExp(`^(${tupleRegexPart})(?:\\s*(${UNIT_TOKEN_PATTERN}))?`, 'i'));
       if (!m) continue;
       const parts = m[1].split(/\s*\/\s*/);
-      const unitForVal = m[2] || sharedUnit;
+      const unitForVal = m[2] || (postParenUnitM ? postParenUnitM[1] : '') || sharedUnit;
       parts.forEach((pStr, idx) => {
         const k = keys[idx];
-        const rawVal = parseRawNumber(pStr, k);
-        const norm = normalizeLabValue(k, rawVal, unitForVal, matchedAlias);
+        const pm = pStr.trim().match(/^([0-9]+(?:[.,][0-9]+)*)(?:\s*(.*))?$/);
+        if (!pm) return;
+        const itemUnit = (pm[2] && pm[2].trim()) || unitForVal;
+        const rawVal = parseRawNumber(pm[1], k, itemUnit);
+        const norm = normalizeLabValue(k, rawVal, itemUnit, matchedAlias);
         if (norm) out[k].push(norm);
       });
     }
@@ -862,8 +887,11 @@
         const line = rawLine.trim();
         if (!line || /^[-–—]{3,}$/.test(line)) continue;
 
-        // Bỏ qua dòng chỉ định / hình ảnh học thuần không có số liệu máu (nhưng vẫn cho qua nếu có BC/TC/Hct dính kèm như sample patient!)
+        // Bỏ qua dòng xét nghiệm nước tiểu / dịch não tủy để không ghi đè chỉ số máu (WBC, Glu, pH...)
         const foldedLine = foldVietnamese(line);
+        if (/^(?:[-•*+]\s*)?(?:tptnt|nuoc tieu|tong phan tich nuoc tieu|dich nao tuy|dnt)\b/i.test(foldedLine)) {
+          continue;
+        }
 
         // Dùng scanner toàn dòng để bắt CẢ dạng "Label: val" lẫn dạng nhiều chỉ số trên 1 dòng ("CTM: BC 14.5k, Tiểu cầu 65k, Hct 44%, AST/ALT 85/92")
         combinedInlineRegex.lastIndex = 0;
@@ -879,21 +907,29 @@
           // Không quét đè lên vùng giá trị vừa tiêu thụ
           if (aliasStart < lastConsumedEnd) continue;
 
+          // Chống nhận nhầm từ tiếng Việt có dấu bị bỏ dấu trùng mã XN ("bùn"->bun, "nếu"->neu, "lắc"->lac)
+          const origAliasSlice = line.slice(aliasStart, aliasEnd).toLowerCase();
+          if (['bùn', 'nếu', 'lắc', 'lạc'].includes(origAliasSlice)) continue;
+
           // Kiểm tra ký tự trước alias (không phải chữ/số) và sau alias
           const afterAliasOrig = line.slice(aliasEnd);
-          // Cho phép chú thích ngoặc ngắn ngay sau tên chỉ số: VD "Số lượng tiểu cầu (PLT): 65" hoặc "HCT (08h): 44%"
-          const afterCleanedMatch = afterAliasOrig.match(/^(?:\s*\([^)]{1,24}\))?(?:\s*\[[^\]]{1,18}\])?\s*(?:[:=]\s*|\s+)/);
+          // Cho phép chú thích ngoặc ngắn ngay sau tên chỉ số: VD "Số lượng tiểu cầu (PLT): 65" hoặc "Bili TP (mg/dL): 2.5"
+          const afterCleanedMatch = afterAliasOrig.match(/^(?:\s*\(([^)]{1,24})\))?(?:\s*\[[^\]]{1,18}\])?\s*(?:[:=]\s*|\s+)/);
           if (!afterCleanedMatch) continue;
+
+          const parenContent = (afterCleanedMatch[1] || '').trim();
+          const labelUnit = (parenContent && UNIT_ONLY_RE.test(parenContent)) ? parenContent : '';
 
           const hasExplicitSep = /[:=]/.test(afterCleanedMatch[0]);
           const snippetStart = aliasEnd + afterCleanedMatch[0].length;
           const snippet = line.slice(snippetStart);
-          if (!snippet || !/^[0-9]/.test(snippet)) continue;
+          if (!snippet || !/^(?:[<>≤≥]=?\s*)?[0-9]/.test(snippet)) continue;
 
-          // 1. Thử khớp Composite trước (VD: AST/ALT 85/92, Na/K/Cl 135/3.5/100, Ure/Cre 8.5/145)
-          const compEntry = sortedAllAliases.find(e => e.isComposite && e.alias === aliasText.toLowerCase());
+          // 1. Thử khớp Composite trước (VD: AST/ALT 85/92, Na/K/Cl 135/3.5/100, Ure / Cre 8.5 / 145)
+          const normalizedCompAlias = aliasText.replace(/\s*\/\s*/g, '/').toLowerCase();
+          const compEntry = sortedAllAliases.find(e => e.isComposite && e.alias === normalizedCompAlias);
           if (compEntry) {
-            const compParsed = parseCompositeSeriesFromSnippet(snippet, compEntry.composite.keys, aliasText);
+            const compParsed = parseCompositeSeriesFromSnippet(snippet, compEntry.composite.keys, normalizedCompAlias, labelUnit);
             if (compParsed) {
               let maxLen = 0;
               for (const [ck, arr] of Object.entries(compParsed.data)) {
@@ -912,10 +948,14 @@
           if (!key) continue;
           const def = CLS_DICTIONARY[key];
 
+          // Chống nhận nhầm "TC: 2 lần" (tiêu chảy / triệu chứng) hoặc "PT: 12h" (phẫu thuật lúc 12h)
+          if (key === 'plt' && aliasText.toLowerCase() === 'tc' && /^[0-9]+\s*(?:lần|lan)\b/i.test(snippet)) continue;
+          if (key === 'pt' && aliasText.toLowerCase() === 'pt' && /^[0-9]{1,2}\s*(?:h|g|giờ|gio)\b/i.test(snippet)) continue;
+
           // Chống nhận nhầm với từ ngắn 1-2 chữ (VD "ca 1" = ca bệnh 1, "k 2" không có dấu : hoặc thập phân/đơn vị)
           if (def?.strictShort && aliasText.length <= 2 && !/[+-]/.test(aliasText) && !hasExplicitSep) {
             // Yêu cầu có số thập phân (VD "K 3.5", "Ca 2.15") hoặc đơn vị rõ ràng (VD "PT 75%")
-            if (!/^[0-9]+[.,][0-9]+|^[0-9]+\s*(?:%|mmol|mg\/dl|meq|s\b)/i.test(snippet)) {
+            if (!/^[0-9]+[.,][0-9]+|^[0-9]+\s*(?:%|mmol|mg\/dl|meq|s(?![a-zA-ZÀ-ỹ0-9]))/i.test(snippet)) {
               continue;
             }
           }
@@ -923,7 +963,7 @@
           // Chống nhận nhầm "NaCl 0.9%" (nếu alias là "na" nhưng ngay sau là "cl")
           if (key === 'na' && /^cl/i.test(line.slice(aliasEnd))) continue;
 
-          const parsedRes = parseSingleSeriesFromSnippet(snippet, key, aliasText);
+          const parsedRes = parseSingleSeriesFromSnippet(snippet, key, aliasText, labelUnit);
           if (parsedRes.items.length > 0) {
             parsedRes.items.forEach(item => pushNorm(key, item));
             lastConsumedEnd = snippetStart + Math.max(1, parsedRes.consumedLength);
@@ -1020,9 +1060,8 @@
     const combinedAll = `${combined}\n${cls}`;
     const vitals = {};
 
-    // Huyết áp (HA: 110/70, Huyết áp: 120/70 mmHg, BP: 90/60)
-    const bpMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:ha|huyết\s*áp|huyet\s*ap|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i);
-    if (bpMatch) {
+    // Huyết áp (lấy mốc MỚI NHẤT trong ghi chú diễn tiến: HA: 110/70, BP: 90/60)
+    for (const bpMatch of combined.matchAll(/(?:^|[^a-zA-ZÀ-ỹ])(?:ha|huyết\s*áp|huyet\s*ap|bp)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi)) {
       const sbp = parseInt(bpMatch[1], 10);
       const dbp = parseInt(bpMatch[2], 10);
       if (sbp >= 50 && sbp <= 260 && dbp >= 20 && dbp < sbp) {
@@ -1031,61 +1070,82 @@
       }
     }
 
-    // Mạch / Nhịp tim (M: 80 lần/phút, M 80 l/p, Mạch 108, HR: 112)
-    const hrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|nhip\s*tim|hr|m)\s*[:=]\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|hr|m)\s+(\d{2,3})\s*(?:l\/p|l\/ph|lần|lan|ck\/p|bpm)/i);
-    if (hrMatch) {
-      const hr = parseInt(hrMatch[1] || hrMatch[2], 10);
+    // Mạch / Nhịp tim (M: 80 lần/phút, M 80 l/p, Mạch 108, HR 112) — lấy mốc mới nhất
+    for (const hrMatch of combined.matchAll(/(?:^|[^a-zA-ZÀ-ỹ])(?:mạch|mach|nhịp\s*tim|nhip\s*tim|hr)\s*[:=]?\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])m\s*[:=]\s*(\d{2,3})\b|(?:^|[^a-zA-ZÀ-ỹ])m\s+(\d{2,3})\s*(?:l\/p|l\/ph|lần|lan|ck\/p|bpm)/gi)) {
+      const hr = parseInt(hrMatch[1] || hrMatch[2] || hrMatch[3], 10);
       if (hr >= 30 && hr <= 240) vitals.hr = hr;
     }
 
-    // Nhịp thở (NT: 18 lần/phút, Nhịp thở 26 l/p, RR: 22, TS thở 24)
-    const rrMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:nt|nhịp\s*thở|nhip\s*tho|ts\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b/i);
-    if (rrMatch) {
-      const rr = parseInt(rrMatch[1], 10);
+    // Nhịp thở (NT: 18 lần/phút, Nhịp thở 26 l/p, RR: 22) — tránh nhận nhầm "NT: 35 ml/h" (nước tiểu) hoặc "sốt NT 6" (ngày thứ)
+    for (const rrMatch of combined.matchAll(/(?:^|[^a-zA-ZÀ-ỹ])(nt|nhịp\s*thở|nhip\s*tho|ts\s*thở|rr)\s*[:=]?\s*(\d{1,2})\b(?:\s*([a-zA-ZÀ-ỹ\/]+))?/gi)) {
+      const lbl = (rrMatch[1] || '').toLowerCase();
+      const tailUnit = (rrMatch[3] || '').toLowerCase();
+      const prevCtx = combined.slice(Math.max(0, rrMatch.index - 12), rrMatch.index).toLowerCase();
+      if (lbl === 'nt' && (/^(?:ml|lít|lit|cc|ngày|ngay)\b/.test(tailUnit) || /(?:sốt|sot|bệnh|benh|nước\s*tiểu|nuoc\s*tieu)\s*$/.test(prevCtx))) {
+        continue;
+      }
+      const rr = parseInt(rrMatch[2], 10);
       if (rr >= 6 && rr <= 60) vitals.rr = rr;
     }
 
-    // Nhiệt độ (+ T: 37 độ C, T°: 38.8°C, Nhiệt độ 38.5, Nhiệt: 37,5, Temp 39, sốt 39.5°C)
-    const tempMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:t\s*[°º]|nhiệt\s*độ|nhiet\s*do|nhiệt|nhiet|temp|t\s*[:=])\s*[:=]?\s*(3[4-9]|4[0-2])(?:[.,](\d))?(?:\s*(?:[°º]\s*c?|độ\s*c?))?|(?:sốt(?:\s*cao)?)\s*(3[7-9]|4[0-2])(?:[.,](\d))?\s*(?:[°º]\s*c?|độ)/i);
-    if (tempMatch) {
+    // Nhiệt độ (+ T: 37 độ C, T°: 38.8°C, Nhiệt độ 38.5, Temp 39, sốt 39.5°C) — lấy mốc mới nhất
+    for (const tempMatch of combined.matchAll(/(?:^|[^a-zA-ZÀ-ỹ])(?:t\s*[°º]|nhiệt\s*độ|nhiet\s*do|nhiệt|nhiet|temp|t\s*[:=])\s*[:=]?\s*(3[4-9]|4[0-2])(?:[.,](\d))?(?:\s*(?:[°º]\s*c?|độ\s*c?))?|(?:sốt(?:\s*cao)?)\s*(3[7-9]|4[0-2])(?:[.,](\d))?\s*(?:[°º]\s*c?|độ)/gi)) {
       const intPart = tempMatch[1] || tempMatch[3];
       const decPart = tempMatch[2] || tempMatch[4] || '0';
       const tVal = parseFloat(`${intPart}.${decPart}`);
       if (tVal >= 34.0 && tVal <= 42.5) vitals.temp = tVal;
     }
 
-    // SpO2 (SpO2: 98%/KT, SpO2 95% khí trời, SpO2 94%/O2 3 l/p)
-    const spo2Match = combinedAll.match(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/i);
-    if (spo2Match) {
+    // SpO2 (SpO2: 98%/KT, SpO2 95% khí trời, SpO2 94%/O2 3 l/p) — lấy mốc mới nhất
+    for (const spo2Match of combinedAll.matchAll(/\bspo2\s*[:=]?\s*(\d{2,3})\s*%?/gi)) {
       const spo2 = parseInt(spo2Match[1], 10);
       if (spo2 >= 50 && spo2 <= 100) vitals.spo2 = spo2;
     }
 
-    // Kiểm tra Khí trời (/KT, khí trời) vs Hỗ trợ Oxy
-    const isRoomAir = /spo2[^\n]{0,18}(?:\/\s*kt\b|khí\s*trời|khi\s*troi|room\s*air)|\bthở\s*khí\s*trời\b/i.test(ls);
-    const o2FlowMatch = `${combined}\n${orders}`.match(/(?:oxy|o2|cannula|canula|mask)[^\n]{0,16}?(\d+(?:[.,]\d)?)\s*(?:l\/p|l\/ph|lít\/phút|lit\/phut|l\b)/i);
-    if (!isRoomAir && /(?:thở\s*oxy|oxy\s*kính|oxy\s*canula|cannula|oxy\s*mask|mask\s*túi|hfnc|thở\s*máy|đặt\s*nkq|nội\s*khí\s*quản|\/\s*o2\b|oxy\s*\d+\s*l)/i.test(`${combined}\n${orders}`)) {
+    // Kiểm tra Khí trời (/KT, khí trời) vs Hỗ trợ Oxy (có chống phủ định "không thở oxy", "ngưng oxy" & ưu tiên mốc sau cùng)
+    const oxySource = `${combined}\n${orders}`;
+    const hasNegatedOxy = /(?:không|khong|chưa|chua|ngưng|ngung|cai)\s*(?:cần\s*)?(?:thở\s*)?(?:oxy|o2)\b/i.test(oxySource);
+    const roomAirMatches = [...ls.matchAll(/spo2[^\n]{0,18}(?:\/\s*kt\b|khí\s*trời|khi\s*troi|room\s*air)|\bthở\s*khí\s*trời\b/gi)];
+    const oxyMatches = [...oxySource.matchAll(/(?:thở\s*oxy|oxy\s*kính|oxy\s*canula|cannula|oxy\s*mask|mask\s*túi|hfnc|thở\s*máy|đặt\s*nkq|nội\s*khí\s*quản|\/\s*o2\b|oxy\s*\d+\s*l)/gi)]
+      .filter(m => !/(?:không|khong|chưa|chua|ngưng|ngung|cai)\s*(?:cần\s*)?$/i.test(oxySource.slice(Math.max(0, m.index - 20), m.index)));
+    const lastRoomAirIdx = roomAirMatches.length ? roomAirMatches[roomAirMatches.length - 1].index : -1;
+    const lastOxyIdx = oxyMatches.length ? oxyMatches[oxyMatches.length - 1].index : -1;
+
+    if (lastOxyIdx > lastRoomAirIdx && !hasNegatedOxy) {
       vitals.onOxygen = true;
-      if (o2FlowMatch) {
-        const flow = parseFloat(o2FlowMatch[1].replace(',', '.'));
+      const o2FlowMatches = [...oxySource.matchAll(/(?:oxy|o2|cannula|canula|mask)[^\n]{0,16}?(\d+(?:[.,]\d)?)\s*(?:l\/p|l\/ph|lít\/phút|lit\/phut|l(?![a-zA-ZÀ-ỹ]))/gi)];
+      if (o2FlowMatches.length) {
+        const flow = parseFloat(o2FlowMatches[o2FlowMatches.length - 1][1].replace(',', '.'));
         if (flow > 0 && flow <= 60) vitals.o2Flow = flow;
       }
-    } else if (isRoomAir) {
+    } else if (lastRoomAirIdx >= 0 || hasNegatedOxy) {
       vitals.onOxygen = false;
     }
 
-    // Glasgow (GCS: 13)
-    const gcsMatch = combined.match(/\b(?:gcs|glasgow)\s*[:=]?\s*(\d{1,2})\b/i);
-    if (gcsMatch) {
+    // Glasgow (GCS: 13, GCS: 10T, Glasgow (GCS) = 12/15) — lấy mốc mới nhất
+    for (const gcsMatch of combined.matchAll(/\b(?:glasgow\s*\(\s*gcs\s*\)|gcs|glasgow)\s*[:=]?\s*(\d{1,2})\s*(?:t\b|\/\s*15\b|\b)/gi)) {
       const gcs = parseInt(gcsMatch[1], 10);
       if (gcs >= 3 && gcs <= 15) vitals.gcs = gcs;
     }
 
-    // Rối loạn tri giác & AVPU
-    if (/(?:^|[\s,;:.(\[-])(hôn\s*mê|hon\s*me)(?=$|[\s,;:.\/)\]-])/i.test(combined) || (vitals.gcs && vitals.gcs <= 8)) {
+    // Rối loạn tri giác & AVPU (có kiểm tra phủ định: "không lơ mơ", "không hôn mê", "không vật vã", "không RL tri giác")
+    const hasPositiveMentalMatch = (re) => {
+      for (const m of combined.matchAll(re)) {
+        const prefix = combined.slice(Math.max(0, m.index - 24), m.index + 1).toLowerCase();
+        if (/(?:không|khong|chưa|chua|hết|het|giảm|giam|k\s*$|-\s*$)\s*(?:còn\s*|có\s*|dấu\s*)?$/i.test(prefix.trim())) {
+          continue;
+        }
+        return true;
+      }
+      return false;
+    };
+    const isComa = hasPositiveMentalMatch(/(?:^|[\s,;:.(\[-])(hôn\s*mê|hon\s*me)(?=$|[\s,;:.\/)\]-])/gi);
+    const isConfused = hasPositiveMentalMatch(/(?:^|[\s,;:.(\[-])(lơ\s*mơ|lo\s*mo|lú\s*lẫn|lu\s*lan|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/gi);
+
+    if (isComa || (vitals.gcs && vitals.gcs <= 8)) {
       vitals.alteredMental = true;
       vitals.avpu = 'U';
-    } else if ((vitals.gcs && vitals.gcs < 15) || /(?:^|[\s,;:.(\[-])(lơ\s*mơ|lo\s*mo|lú\s*lẫn|lu\s*lan|vật\s*vã|li\s*bì|bứt\s*rứt|rối\s*loạn\s*tri\s*giác|tri\s*giác\s*giảm)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
+    } else if ((vitals.gcs && vitals.gcs < 15) || isConfused) {
       vitals.alteredMental = true;
       vitals.avpu = 'C';
     } else if (/(?:^|[\s,;:.(\[-])(tỉnh|tinh|tiếp\s*xúc\s*tốt)(?=$|[\s,;:.\/)\]-])/i.test(combined)) {
@@ -1093,15 +1153,15 @@
       vitals.avpu = 'A';
     }
 
-    // Cân nặng & Chiều cao (CN: 60kg, nặng 58 kg, CC: 165cm)
-    const weightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:cn|cân\s*nặng|can\s*nang|nặng)\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*(?:kg)?/i);
+    // Cân nặng & Chiều cao (CN: 60kg, cân nặng 58, nặng 58 kg — đòi hỏi 'kg' sau "nặng" và 'cm' sau "cao" để tránh "sốt nặng 39.5°C" / "HA cao 180/100")
+    const weightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:(?:cn|cân\s*nặng|can\s*nang)\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*(?:kg)?|nặng\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*kg)/i);
     if (weightMatch) {
-      const w = parseFloat(weightMatch[1].replace(',', '.'));
+      const w = parseFloat((weightMatch[1] || weightMatch[2]).replace(',', '.'));
       if (w >= 10 && w <= 250) vitals.weight = w;
     }
-    const heightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:cc|chiều\s*cao|chieu\s*cao|cao)\s*[:=]?\s*(\d{3})\s*(?:cm)?/i);
+    const heightMatch = combined.match(/(?:^|[^a-zA-ZÀ-ỹ])(?:(?:cc|chiều\s*cao|chieu\s*cao)\s*[:=]?\s*(\d{3})\s*(?:cm)?|cao\s*[:=]?\s*(\d{3})\s*cm)/i);
     if (heightMatch) {
-      const h = parseInt(heightMatch[1], 10);
+      const h = parseInt(heightMatch[1] || heightMatch[2], 10);
       if (h >= 100 && h <= 220) vitals.height = h;
     }
 
@@ -1366,25 +1426,32 @@
     const diagFolded = foldVietnamese(patient.chan_doan || '');
     const metrics = [];
 
-    // 1. ΔHct (Cô đặc máu Dengue)
+    // 1. ΔHct (Cô đặc máu Dengue hoặc cảnh báo tụt Hct xuất huyết nội)
     if (series.hct && series.hct.length >= 2) {
       const first = series.hct[0];
       const prev = series.hct[series.hct.length - 2];
       const latest = series.hct[series.hct.length - 1];
       const minVal = Math.min(...series.hct);
-      if (minVal > 0) {
-        const deltaPct = ((latest - minVal) / minVal) * 100;
+      const maxVal = Math.max(...series.hct);
+      const isDropping = latest < prev;
+      const refVal = isDropping ? maxVal : minVal;
+      if (refVal > 0) {
+        const deltaPct = ((latest - refVal) / refVal) * 100;
         const deltaPrev = latest - prev;
         const sign = deltaPct >= 0 ? '+' : '';
         const prevSign = deltaPrev >= 0 ? '+' : '';
-        const level = deltaPct >= 20 ? 'danger' : (deltaPct >= 10 ? 'warn' : 'ok');
+        const level = isDropping
+          ? (deltaPct <= -15 ? 'danger' : (deltaPct <= -10 ? 'warn' : 'ok'))
+          : (deltaPct >= 20 ? 'danger' : (deltaPct >= 10 ? 'warn' : 'ok'));
         metrics.push({
           key: 'delta_hct',
           toolId: 'tool_hct_concentrate',
           short: `ΔHct ${sign}${deltaPct.toFixed(1)}%`,
-          note: `ΔHct ${sign}${deltaPct.toFixed(1)}% (${minVal}→${latest}%)`,
+          note: `ΔHct ${sign}${deltaPct.toFixed(1)}% (${refVal}→${latest}%)`,
           level,
-          tooltip: `Cô đặc máu từ đáy ${minVal}% → ${latest}% (mốc đầu ${first}%, so với lần trước ${prevSign}${deltaPrev.toFixed(1)}%)`
+          tooltip: isDropping
+            ? `Hct giảm từ đỉnh ${refVal}% → ${latest}% (${deltaPct.toFixed(1)}%, cảnh giác xuất huyết nếu kèm mạch nhanh/tụt HA; so với lần trước ${prevSign}${deltaPrev.toFixed(1)}%)`
+            : `Cô đặc máu từ đáy ${refVal}% → ${latest}% (mốc đầu ${first}%, so với lần trước ${prevSign}${deltaPrev.toFixed(1)}%)`
         });
       }
     }
@@ -1515,8 +1582,8 @@
       }
     }
 
-    // 7. CURB-65 (khi chẩn đoán viêm phổi hoặc có Ure > 7 / điểm ≥ 2)
-    const isPneumonia = /viem phoi|\bvp\b|vpcd|\bcap\b/.test(diagFolded);
+    // 7. CURB-65 (khi chẩn đoán viêm phổi hoặc có Ure > 7 / điểm ≥ 2 — chỉ khớp CAP viết hoa, tránh chữ "cấp" bỏ dấu)
+    const isPneumonia = /viem phoi|\bvp\b|vpcd/.test(diagFolded) || /\bCAP\b/.test(patient.chan_doan || '');
     const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
     if (isPneumonia || latestUre !== undefined) {
       let cScore = 0;
@@ -1804,7 +1871,7 @@
 
     // 7. CURB-65 (khi có tuổi hoặc Ure hoặc HA/NT)
     const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
-    const isPneumonia = /viem phoi|\bvp\b|vpcd|\bcap\b/.test(foldVietnamese(patient.chan_doan || ''));
+    const isPneumonia = /viem phoi|\bvp\b|vpcd/.test(foldVietnamese(patient.chan_doan || '')) || /\bCAP\b/.test(patient.chan_doan || '');
     if (isPneumonia || latestUre !== undefined || (vitals.rr !== undefined && vitals.sbp !== undefined)) {
       let c = 0;
       const parts = [];
@@ -1830,7 +1897,7 @@
       const lvl = (vitals.bmi < 18.5 || vitals.bmi >= 30) ? 'warn' : 'ok';
       scores.push({
         key: 'bmi',
-        toolId: 'tool_bmi_bsa',
+        toolId: 'tool_bmi_ibw',
         label: `BMI ${vitals.bmi}`,
         sub: vitals.bmi < 18.5 ? 'Gầy' : (vitals.bmi < 23 ? 'BT' : (vitals.bmi < 25 ? 'Thừa cân' : 'Béo phì')),
         level: lvl,

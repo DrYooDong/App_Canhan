@@ -15,7 +15,9 @@
     <!-- Early Theme Check -->
     <script>
         try {
-            if (localStorage.getItem('medward_theme') === 'dark') {
+            const savedTheme = localStorage.getItem('medward_theme');
+            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
                 document.documentElement.classList.add('dark-theme');
             }
         } catch (e) { }
@@ -631,7 +633,7 @@
                     <input type="text" id="reportDate" placeholder="dd/mm/yyyy" maxlength="10" readonly
                         title="Bấm để chọn ngày làm việc hoặc xem lịch sử" aria-label="Ngày làm việc">
                     <input type="date" id="nativeDatePicker" style="position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none;">
-                    <span class="badge-today-pill" onclick="window.medWardApp?.openCalendarPicker?.()"
+                    <span class="badge-today-pill" onclick="window.medWardApp?.openCalendarPicker?.(true)"
                         data-tooltip="Bấm để chọn ngày hoặc quay về Hôm nay" title="Hôm nay">
                         <span class="today-dot" aria-hidden="true"></span>Hôm nay
                     </span>
@@ -663,8 +665,8 @@
                     </button>
 
                     <button type="button" class="kpi-pill kpi-pill-stable"
-                        onclick="window.patientController.setMobileFilter('all')"
-                        data-tooltip="Số ca diễn tiến ổn định" aria-label="Xem tình trạng ổn định">
+                        onclick="window.patientController.setMobileFilter('none')"
+                        data-tooltip="Lọc các ca diễn tiến ổn định (Alt+5)" aria-label="Lọc tình trạng ổn định">
                         <span class="kpi-pill-dot" aria-hidden="true"></span>
                         <span class="kpi-pill-label">Ổn định</span>
                         <strong class="kpi-pill-num tabular-nums" id="desktopStatStable">0</strong>
@@ -1159,7 +1161,7 @@
 
     <!-- 8. BOTTOM NAVIGATION BAR (ICON-ONLY CỐ ĐỊNH TRÊN SMARTPHONE) -->
     <nav class="bottom-nav-bar no-print">
-        <button class="bottom-nav-item active" data-tab="patients" onclick="window.patientController.scrollToTop()"
+        <button class="bottom-nav-item active" data-tab="patients"
             title="Danh sách Bệnh nhân" aria-label="Danh sách Bệnh nhân">
             <svg class="nav-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round">
@@ -1170,7 +1172,6 @@
             </svg>
         </button>
         <button class="bottom-nav-item" data-tab="handover_dash"
-            onclick="window.handoverController.openHandoverDashboard()"
             title="Bàn giao tua trực" aria-label="Bàn giao tua trực">
             <svg class="nav-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round">
@@ -1190,7 +1191,7 @@
                 </svg>
             </div>
         </button>
-        <button class="bottom-nav-item" data-tab="nurse_print" onclick="window.patientController.openNursePrintModal()"
+        <button class="bottom-nav-item" data-tab="nurse_print"
             title="Phiếu Điều dưỡng" aria-label="Phiếu Điều dưỡng">
             <svg class="nav-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1199,7 +1200,7 @@
                 <line x1="9" y1="12" x2="15" y2="12"></line>
             </svg>
         </button>
-        <button class="bottom-nav-item" data-tab="workspace" onclick="window.authController.openAuthModal('workspace')"
+        <button class="bottom-nav-item" data-tab="workspace"
             title="Không gian Bác sĩ" aria-label="Không gian Bác sĩ">
             <svg class="nav-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round">
@@ -1699,6 +1700,7 @@
                         <option value="note">📝 Lưu ý</option>
                         <option value="resolved">✅ Đã xong</option>
                         <option value="pending">⏳ Cần bàn giao</option>
+                        <option value="critical">🚨 Báo động đỏ (Nặng)</option>
                         <option value="discharged">🏠 Xuất viện</option>
                     </select>
                 </div>
@@ -1960,8 +1962,8 @@
         </div>
     </div>
 
-    <!-- MODAL 2: THIẾT LẬP BÀN GIAO CA TRỰC CHO 1 NGƯỜI BỆNH -->
-    <div class="modal-overlay" id="handoverModal">
+    <!-- MODAL 2: THIẾT LẬP BÀN GIAO CA TRỰC CHO 1 NGƯỜI BỆNH (z-index cao hơn Dashboard để mở đè lên trên) -->
+    <div class="modal-overlay" id="handoverModal" style="z-index: 1050;">
         <div class="modal-card">
             <div class="modal-header">
                 <div class="modal-title">🚨 Thiết Lập Bàn Giao Ca Trực</div>
@@ -2000,6 +2002,11 @@
                             <input type="radio" name="hoStatusRadio" value="pending"
                                 onchange="window.handoverController.onStatusRadioChange(this.value)">
                             <span>⏳ Cần bàn giao</span>
+                        </label>
+                        <label class="status-radio-item">
+                            <input type="radio" name="hoStatusRadio" value="critical"
+                                onchange="window.handoverController.onStatusRadioChange(this.value)">
+                            <span>🚨 Báo động đỏ</span>
                         </label>
                         <label class="status-radio-item">
                             <input type="radio" name="hoStatusRadio" value="discharged"
@@ -3005,6 +3012,13 @@
 
                 <div class="pattern-lock-wrap" id="patternRecordWrap" style="margin: 0 auto 14px;">
                     <svg id="patternRecordSvg" class="pattern-lock-svg" viewBox="0 0 300 300" touch-action="none"></svg>
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <button type="button" class="btn btn-primary btn-sm" id="btnPatternRecordConfirm"
+                        onclick="window.patternLock?.confirmRecordPattern()" style="display: none;">
+                        ✓ Xác nhận hình vừa chọn
+                    </button>
                 </div>
 
                 <div class="pattern-record-hint">

@@ -191,27 +191,237 @@ alter table public.department_settings enable row level security;
 drop policy if exists "Profiles access policy" on public.profiles;
 drop policy if exists "Profiles authenticated policy" on public.profiles;
 create policy "Profiles authenticated policy" on public.profiles
-  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+  for all to authenticated
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Work days access policy" on public.work_days;
 drop policy if exists "Work days authenticated policy" on public.work_days;
 create policy "Work days authenticated policy" on public.work_days
-  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+  for all to authenticated
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Patients access policy" on public.patients;
 drop policy if exists "Patients authenticated policy" on public.patients;
 create policy "Patients authenticated policy" on public.patients
-  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+  for all to authenticated
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Handover logs access policy" on public.handover_logs;
 drop policy if exists "Handover logs authenticated policy" on public.handover_logs;
 create policy "Handover logs authenticated policy" on public.handover_logs
-  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+  for all to authenticated
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Department settings access policy" on public.department_settings;
 drop policy if exists "Department settings authenticated policy" on public.department_settings;
 create policy "Department settings authenticated policy" on public.department_settings
-  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+  for all to authenticated
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
+
+-- ==============================================================================
+-- 8B. RPC BẢO MẬT DANH BẠ BÁC SĨ & XÁC THỰC PIN (ĐỒNG BỘ VỚI MIGRATION 2026)
+-- ==============================================================================
+create or replace function public.get_department_doctors()
+returns table (
+  id uuid,
+  username text,
+  email text,
+  full_name text,
+  title text,
+  department text,
+  hospital text,
+  phone text,
+  role text,
+  is_active boolean,
+  storage_limit_mb integer
+)
+language sql
+security definer
+set search_path = public
+as $$
+  select
+    p.id,
+    p.username,
+    p.email,
+    p.full_name,
+    p.title,
+    p.department,
+    p.hospital,
+    p.phone,
+    p.role,
+    coalesce(p.is_active, true) as is_active,
+    coalesce(p.storage_limit_mb, 100) as storage_limit_mb
+  from public.profiles p
+  where coalesce(p.is_active, true) = true
+  order by p.full_name asc;
+$$;
+
+grant execute on function public.get_department_doctors() to anon, authenticated;
+
+create or replace function public.verify_doctor_pin(p_username text, p_pin text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_hash text;
+  v_plain text;
+begin
+  if p_username is null or p_pin is null or length(trim(p_pin)) = 0 then
+    return false;
+  end if;
+
+  select pin_hash, pin
+  into v_hash, v_plain
+  from public.profiles
+  where lower(username) = lower(trim(p_username))
+    and coalesce(is_active, true) = true
+  limit 1;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_hash is not null and length(v_hash) > 0 then
+    return v_hash = crypt(trim(p_pin), v_hash);
+  end if;
+
+  if v_plain is not null and length(v_plain) > 0 then
+    return trim(p_pin) = v_plain;
+  end if;
+
+  return false;
+end;
+$$;
+
+grant execute on function public.verify_doctor_pin(text, text) to anon, authenticated;
+
+create or replace function public.upsert_doctor_profile(
+  p_username text,
+  p_email text default '',
+  p_full_name text default 'Bác sĩ điều trị',
+  p_title text default 'Bác sĩ điều trị',
+  p_department text default 'Khoa Nhiễm',
+  p_hospital text default 'Bệnh viện Đa khoa Khu vực Thủ Đức',
+  p_phone text default '',
+  p_role text default 'doctor',
+  p_pin text default null,
+  p_storage_limit_mb integer default 100,
+  p_profile_id uuid default null
+)
+returns table (
+  id uuid,
+  username text,
+  email text,
+  full_name text,
+  title text,
+  department text,
+  hospital text,
+  phone text,
+  role text,
+  storage_limit_mb integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_clean_user text := lower(trim(coalesce(p_username, '')));
+  v_hash text := null;
+  v_id uuid;
+  v_caller_uid uuid := (select auth.uid());
+  v_caller_email text := lower(coalesce((select auth.jwt()->>'email'), ''));
+  v_caller_is_admin boolean := false;
+  v_existing_id uuid;
+  v_existing_role text;
+  v_target_role text;
+begin
+  if v_caller_uid is null or coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = true then
+    raise exception 'Authentication required';
+  end if;
+
+  if v_clean_user = '' then
+    raise exception 'username is required';
+  end if;
+
+  -- Kiểm tra quyền quản trị viên của người gọi dựa trên hồ sơ trong DB
+  select exists(
+    select 1 from public.profiles pr
+    where pr.role = 'admin'
+      and (pr.id = v_caller_uid or (v_caller_email <> '' and lower(coalesce(pr.email, '')) = v_caller_email) or (lower(pr.username) = 'dongnh' and v_caller_email = 'dongnh@thuduchospital.vn'))
+  ) into v_caller_is_admin;
+
+  select pr.id, pr.role into v_existing_id, v_existing_role
+  from public.profiles pr
+  where lower(pr.username) = v_clean_user
+  limit 1;
+
+  -- Chỉ Admin mới được sửa hồ sơ người khác hoặc cấp quyền admin
+  if v_existing_id is not null and not v_caller_is_admin then
+    if v_existing_id <> v_caller_uid and lower(coalesce((select pr2.email from public.profiles pr2 where pr2.id = v_existing_id), '')) <> v_caller_email then
+      raise exception 'Permission denied: cannot modify another doctor profile';
+    end if;
+  end if;
+
+  v_target_role := case
+    when v_caller_is_admin then coalesce(p_role, v_existing_role, 'doctor')
+    else coalesce(v_existing_role, 'doctor')
+  end;
+
+  if p_pin is not null and length(trim(p_pin)) > 0 then
+    v_hash := crypt(trim(p_pin), gen_salt('bf'));
+  end if;
+
+  insert into public.profiles (
+    id, username, email, full_name, title, department, hospital, phone,
+    role, pin, pin_hash, storage_limit_mb, updated_at
+  )
+  values (
+    coalesce(p_profile_id, v_existing_id, gen_random_uuid()),
+    v_clean_user,
+    coalesce(p_email, ''),
+    coalesce(p_full_name, 'Bác sĩ điều trị'),
+    coalesce(p_title, 'Bác sĩ điều trị'),
+    coalesce(p_department, 'Khoa Nhiễm'),
+    coalesce(p_hospital, 'Bệnh viện Đa khoa Khu vực Thủ Đức'),
+    coalesce(p_phone, ''),
+    v_target_role,
+    null,
+    coalesce(v_hash, crypt('123456', gen_salt('bf'))),
+    coalesce(p_storage_limit_mb, 100),
+    timezone('utc'::text, now())
+  )
+  on conflict (username) do update set
+    email = case when excluded.email <> '' then excluded.email else public.profiles.email end,
+    full_name = excluded.full_name,
+    title = excluded.title,
+    department = excluded.department,
+    hospital = excluded.hospital,
+    phone = excluded.phone,
+    role = v_target_role,
+    pin = null,
+    pin_hash = coalesce(v_hash, public.profiles.pin_hash),
+    storage_limit_mb = excluded.storage_limit_mb,
+    updated_at = timezone('utc'::text, now())
+  returning public.profiles.id into v_id;
+
+  return query
+  select
+    pr.id, pr.username, pr.email, pr.full_name, pr.title,
+    pr.department, pr.hospital, pr.phone, pr.role, pr.storage_limit_mb
+  from public.profiles pr
+  where pr.id = v_id;
+end;
+$$;
+
+revoke execute on function public.upsert_doctor_profile(text, text, text, text, text, text, text, text, text, integer, uuid) from public;
+grant execute on function public.upsert_doctor_profile(text, text, text, text, text, text, text, text, text, integer, uuid) to authenticated;
 
 -- ==============================================================================
 -- 9. KÍCH HOẠT REPLICA IDENTITY FULL & SUPABASE REALTIME AN TOÀN
@@ -324,7 +534,8 @@ declare
   v_deleted_patients integer := 0;
   v_deleted_work_days integer := 0;
 begin
-  if current_user = 'authenticated' and (select auth.uid()) is null then
+  -- Kiểm tra xác thực thực tế (session_user/auth.jwt thay vì current_user vốn luôn là postgres trong SECURITY DEFINER)
+  if session_user = 'authenticator' and ((select auth.uid()) is null or coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = true) then
     raise exception 'Authentication required';
   end if;
 

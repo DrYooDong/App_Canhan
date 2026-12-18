@@ -98,14 +98,27 @@ class ClinicalHub {
     if (!modal) return;
 
     if (preselectToolId) {
+      let resolvedId = preselectToolId;
       if (preselectToolId === 'tool_delta_plt') {
         this.state.hctTab = 'plt';
-        this.activeToolId = 'tool_hct_concentrate';
-        this.recordRecentTool('tool_hct_concentrate');
-      } else {
-        if (preselectToolId === 'tool_hct_concentrate') this.state.hctTab = 'hct';
-        this.activeToolId = preselectToolId;
-        this.recordRecentTool(preselectToolId);
+        resolvedId = 'tool_hct_concentrate';
+      } else if (preselectToolId === 'tool_hct_concentrate') {
+        this.state.hctTab = 'hct';
+      } else if (preselectToolId === 'tool_bmi_bsa') {
+        resolvedId = 'tool_bmi_ibw';
+      }
+      this.activeToolId = resolvedId;
+      this.recordRecentTool(resolvedId);
+
+      // Đảm bảo công cụ được chỉ định không bị ẩn bởi bộ lọc / từ khóa tìm kiếm cũ
+      if (!this.getFilteredTools().some(t => t.id === resolvedId)) {
+        this.searchQuery = '';
+        this.currentCategory = 'all';
+        const searchEl = document.getElementById('hubSearchInput');
+        if (searchEl) searchEl.value = '';
+        document.querySelectorAll('#clinicalHubModal .hub-cat-tab').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.cat === 'all');
+        });
       }
     }
     this._prefilledStateKey = '';
@@ -170,7 +183,7 @@ class ClinicalHub {
       if (!modal || !modal.classList.contains('active')) return;
 
       const activeTag = document.activeElement?.tagName;
-      const inNumericOrSelect = activeTag === 'SELECT' || (activeTag === 'INPUT' && document.activeElement?.id !== 'hubSearchInput');
+      const inNumericOrSelect = activeTag === 'SELECT' || activeTag === 'TEXTAREA' || (activeTag === 'INPUT' && document.activeElement?.id !== 'hubSearchInput');
       if (!inNumericOrSelect && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         const filtered = this.getFilteredTools();
         if (filtered.length <= 1) return;
@@ -276,9 +289,19 @@ class ClinicalHub {
     this.renderPatientMeta();
   }
 
+  resetPatientScopedStates() {
+    this.state.cp = { bili: 1, alb: 1, inr: 1, asc: 1, enc: 1 };
+    this.state.news2 = { rr: 'rr0', spo2Scale: 1, spo2: 's0', o2: 'o0', sbp: 'bp0', hr: 'hr0', avpu: 'a0', temp: 't0' };
+    this.state.gcsE = 4;
+    this.state.gcsV = 5;
+    this.state.gcsIntubated = false;
+    this.state.gcsM = 6;
+  }
+
   selectPatient(patientId) {
     this.linkedPatientId = patientId || '';
     this._prefilledStateKey = '';
+    this.resetPatientScopedStates();
     const select = document.getElementById('hubPatientSelect');
     if (select && select.value !== this.linkedPatientId) {
       select.value = this.linkedPatientId;
@@ -443,7 +466,11 @@ class ClinicalHub {
     } else if (this.activeToolId === 'tool_hct_concentrate') {
       if (series.hct?.length) {
         const latestHct = series.hct[series.hct.length - 1];
-        const baseHct = series.hct.length >= 2 ? Math.min(...series.hct) : null;
+        const prevHct = series.hct.length >= 2 ? series.hct[series.hct.length - 2] : null;
+        // Nếu Hct đang tụt (nghi xuất huyết), lấy mốc đỉnh để phản ánh đúng mức giảm âm thay vì Math.min (= +0%)
+        const baseHct = series.hct.length >= 2
+          ? (latestHct < prevHct ? Math.max(...series.hct) : Math.min(...series.hct))
+          : null;
         if (setVal('hctCurrent', latestHct)) filled.push(`Hct ${latestHct}%`);
         if (baseHct !== null && setVal('hctBaseline', baseHct)) filled.push(`Hct nền ${baseHct}%`);
       }
@@ -452,8 +479,13 @@ class ClinicalHub {
         const prevPlt = series.plt.length >= 2 ? series.plt[series.plt.length - 2] : null;
         const peakPlt = series.plt.length >= 2 ? Math.max(...series.plt) : null;
         if (setVal('pltCurrent', latestPlt)) filled.push(`PLT ${latestPlt}`);
-        if (peakPlt !== null && setVal('pltBaseline', latestPlt <= prevPlt ? peakPlt : Math.min(...series.plt))) {
-          filled.push(`PLT mốc ${latestPlt <= prevPlt ? peakPlt : Math.min(...series.plt)}`);
+        if (peakPlt !== null) {
+          const refPlt = latestPlt <= prevPlt ? peakPlt : Math.min(...series.plt);
+          if (setVal('pltBaseline', refPlt)) filled.push(`PLT mốc ${refPlt}`);
+        } else {
+          // Chỉ có 1 mốc PLT: không giữ số nền giả 140
+          const pltBaseEl = document.getElementById('pltBaseline');
+          if (pltBaseEl) pltBaseEl.value = '';
         }
       }
       this.calcHct();
@@ -587,13 +619,16 @@ class ClinicalHub {
     if (window.patientController) {
       window.patientController.saveLocalCache?.();
       if (window.supabaseService) {
-        window.supabaseService.savePatient(p, window.patientController.currentDate).catch(() => {});
+        window.supabaseService.savePatient(p, window.patientController.currentDate).catch((err) => {
+          console.warn('Lỗi đồng bộ kết quả Clinical Hub lên Cloud:', err);
+        });
       }
       if (isEditingThisPatient) {
         const taEl = document.getElementById(meta.textareaId);
         if (taEl) {
           taEl.value = updated;
           window.patientController.syncModalRichEditorsFromTextareas?.();
+          window.patientController.updateModalDiagnosisMetricsPreview?.();
         }
       }
       window.patientController.render?.();
@@ -1119,13 +1154,16 @@ class ClinicalHub {
         this.calcDengueClassify();
         break;
       case 'tool_news2': {
-        const key = `tool_news2:${this.linkedPatientId}`;
-        if (this.linkedPatientId && this._prefilledStateKey !== key) {
+        const key = `tool_news2:${this.linkedPatientId || ''}`;
+        if (this._prefilledStateKey !== key) {
           this._prefilledStateKey = key;
-          const ctx = this.getLinkedPatientContext();
-          if (ctx && window.CLSParser?.computeNews2FromVitals) {
-            const n2 = window.CLSParser.computeNews2FromVitals(ctx.vitals);
-            if (n2.measured > 0) this.state.news2 = { ...n2.selections };
+          this.state.news2 = { rr: 'rr0', spo2Scale: 1, spo2: 's0', o2: 'o0', sbp: 'bp0', hr: 'hr0', avpu: 'a0', temp: 't0' };
+          if (this.linkedPatientId) {
+            const ctx = this.getLinkedPatientContext();
+            if (ctx && window.CLSParser?.computeNews2FromVitals) {
+              const n2 = window.CLSParser.computeNews2FromVitals(ctx.vitals);
+              if (n2.measured > 0) this.state.news2 = { ...n2.selections };
+            }
           }
         }
         detailContainer.innerHTML = this.templateToolNews2();
@@ -1161,10 +1199,13 @@ class ClinicalHub {
         this.calcGlasgow();
         break;
       case 'tool_child_pugh': {
-        const key = `tool_child_pugh:${this.linkedPatientId}`;
-        if (this.linkedPatientId && this._prefilledStateKey !== key) {
+        const key = `tool_child_pugh:${this.linkedPatientId || ''}`;
+        if (this._prefilledStateKey !== key) {
           this._prefilledStateKey = key;
-          this.prefillChildPughStateFromPatient();
+          this.state.cp = { bili: 1, alb: 1, inr: 1, asc: 1, enc: 1 };
+          if (this.linkedPatientId) {
+            this.prefillChildPughStateFromPatient();
+          }
         }
         detailContainer.innerHTML = this.templateToolChildPugh();
         this.calcChildPugh();
@@ -2083,7 +2124,7 @@ class ClinicalHub {
       ${agCorr !== null ? `
         <div class="calc-result-details">
           <span class="calc-badge-res">AG thô: ${ag} mmol/L</span>
-          <span class="calc-badge-res">Albumin: ${alb} g/L → +${Math.round(0.25 * (40 - alb) * 10) / 10} mmol/L</span>
+          <span class="calc-badge-res">Albumin: ${alb} g/L → ${(0.25 * (40 - alb)) >= 0 ? '+' : ''}${Math.round(0.25 * (40 - alb) * 10) / 10} mmol/L</span>
         </div>
       ` : ''}
       <div class="calc-stage-title ${evalClass}">${evalText}</div>
@@ -2187,15 +2228,19 @@ class ClinicalHub {
     let pfHtml = '';
     let pfCopy = '';
     let worstCls = isNarrowPP || map < 65 ? 'res-critical' : mapCls;
+    if (worstCls === 'res-good' && ppCls === 'res-moderate') {
+      worstCls = 'res-moderate';
+    }
 
-    if (pao2 !== null && !isNaN(pao2) && pao2 > 0 && fio2 >= 21) {
-      const pf = Math.round(pao2 / (fio2 / 100));
+    const fio2Pct = (fio2 > 0 && fio2 <= 1) ? Math.round(fio2 * 100) : fio2;
+    if (pao2 !== null && !isNaN(pao2) && pao2 > 0 && fio2Pct >= 21 && fio2Pct <= 100) {
+      const pf = Math.round(pao2 / (fio2Pct / 100));
       let pfCls = 'res-good', pfStatus = 'Bình thường (> 300)';
       if (pf <= 100) { pfCls = 'res-critical'; pfStatus = 'ARDS Nặng (≤ 100)'; worstCls = 'res-critical'; }
       else if (pf <= 200) { pfCls = 'res-severe'; pfStatus = 'ARDS Trung bình (101–200)'; if (worstCls !== 'res-critical') worstCls = 'res-severe'; }
       else if (pf <= 300) { pfCls = 'res-moderate'; pfStatus = 'ARDS Nhẹ / Giảm oxy hóa (201–300)'; if (worstCls === 'res-good') worstCls = 'res-moderate'; }
 
-      pfCopy = ` | P/F = ${pf} mmHg (PaO2 ${pao2}, FiO2 ${fio2}% — ${pfStatus})`;
+      pfCopy = ` | P/F = ${pf} mmHg (PaO2 ${pao2}, FiO2 ${fio2Pct}% — ${pfStatus})`;
       pfHtml = `
         <div class="calc-metric-card">
           <div class="calc-metric-lbl">P/F Ratio</div>
@@ -2304,6 +2349,10 @@ class ClinicalHub {
       document.querySelectorAll('#hubToolDetail .calc-seg-tab').forEach((btn, idx) => {
         btn.classList.toggle('active', (idx === 0 && this.state.hctTab === 'hct') || (idx === 1 && this.state.hctTab === 'plt'));
       });
+      const copyBtn = document.querySelector('#hubToolDetail .calc-actions .btn-primary');
+      if (copyBtn) {
+        copyBtn.textContent = this.state.hctTab === 'plt' ? '📋 Sao chép ΔPLT' : '📋 Sao chép ΔHct';
+      }
       this.calcHct();
     } else {
       this.renderActiveTool();
@@ -2587,15 +2636,19 @@ class ClinicalHub {
         ${this.renderCopyPreview(copyText)}
       `;
     } else {
-      // Holliday-Segar (M)
-      let maint24 = 0;
-      if (w <= 10) maint24 = w * 100;
-      else if (w <= 20) maint24 = 1000 + (w - 10) * 50;
-      else maint24 = 1500 + (w - 20) * 20;
+      // Holliday-Segar (M) theo WHO / Bộ Y tế: trần 48h = 1 × M + 5% thiếu dịch (giới hạn cân nặng 50kg cho người lớn)
+      const calcHS = (kg) => {
+        if (kg <= 10) return kg * 100;
+        if (kg <= 20) return 1000 + (kg - 10) * 50;
+        return 1500 + (kg - 20) * 20;
+      };
+      const wCap = Math.min(w, 50);
+      const maint24 = Math.round(calcHS(w));
+      const maint24Cap = Math.round(calcHS(wCap));
       const maintPerH = Math.round(maint24 / 24);
       const maintDrops = Math.round((maintPerH * 20) / 60);
-      const deficit5 = Math.round(Math.min(w, 50) * 50); // M + 5% (giới hạn 5% tại 50kg cho người lớn)
-      const total48 = Math.round(maint24 * 2 + deficit5);
+      const deficit5 = Math.round(wCap * 50); // 5% thiếu dịch (50 ml/kg, giới hạn 50kg)
+      const total48 = Math.round(maint24Cap + deficit5); // M + 5% (VD: 50kg -> 2100 + 2500 = 4600 ml/48h)
       const m5PerH = Math.round(total48 / 48);
 
       this.setResultSeverity(resBox, 'res-mild');
@@ -3498,10 +3551,18 @@ class ClinicalHub {
     }
     const paco2 = series.paco2?.length ? series.paco2[series.paco2.length - 1] : undefined;
     if (rrEl && (vitals.rr !== undefined || paco2 !== undefined)) {
-      const hit = (vitals.rr !== undefined && vitals.rr > 20) || (paco2 !== undefined && paco2 < 32);
+      const rrHit = vitals.rr !== undefined && vitals.rr > 20;
+      const paco2Hit = paco2 !== undefined && paco2 < 32;
+      const hit = rrHit || paco2Hit;
       rrEl.checked = hit;
       filledCount++;
-      badges.push(vitals.rr !== undefined ? `NT: ${vitals.rr}${hit ? ' (+1đ)' : ''}` : `PaCO2: ${paco2}${hit ? ' (+1đ)' : ''}`);
+      if (paco2Hit && !rrHit) {
+        badges.push(`PaCO2: ${paco2} (+1đ)`);
+      } else if (vitals.rr !== undefined) {
+        badges.push(`NT: ${vitals.rr}${rrHit ? ' (+1đ)' : ''}`);
+      } else {
+        badges.push(`PaCO2: ${paco2}${paco2Hit ? ' (+1đ)' : ''}`);
+      }
     }
     if (wbcEl && series.wbc?.length) {
       const wbc = series.wbc[series.wbc.length - 1];
@@ -3618,7 +3679,7 @@ class ClinicalHub {
             <div class="cls-dict-custom-tags">
               ${customList.map(c => {
                 const info = dict[c.key];
-                return `<span class="cls-custom-tag"><b>${this.escapeHtml(c.alias)}</b> → ${this.escapeHtml(info?.code || c.key)} <button type="button" onclick="window.clinicalHub.removeCustomClsAliasFromHub('${this.escapeHtml(c.alias)}')" title="Xóa">✕</button></span>`;
+                return `<span class="cls-custom-tag"><b>${this.escapeHtml(c.alias)}</b> → ${this.escapeHtml(info?.code || c.key)} <button type="button" data-alias="${this.escapeHtml(c.alias)}" onclick="window.clinicalHub.removeCustomClsAliasFromHub(this.dataset.alias)" title="Xóa">✕</button></span>`;
               }).join('')}
             </div>
           ` : ''}
@@ -3838,14 +3899,27 @@ class ClinicalHub {
     const resBox = document.getElementById('gcsResultBox');
     if (!resBox) return;
 
-    const effectiveScore = isT ? (e + m + 1) : total;
     let level = '', levelClass = '', note = '';
-    if (effectiveScore >= 13 && !isT) {
+    if (isT) {
+      if (total >= 9) {
+        level = 'Đang đặt NKQ — Tỉnh / đáp ứng tốt (E+M = ' + total + 'T)';
+        levelClass = 'res-good';
+        note = 'Người bệnh đang đặt nội khí quản nhưng mở mắt và vận động tốt (tối đa 10T). Đánh giá mức độ an thần (RASS) và tiêu chuẩn cai máy thở.';
+      } else if (total >= 7) {
+        level = 'Đang đặt NKQ — Rối loạn tri giác trung bình (' + totalLabel + ')';
+        levelClass = 'res-moderate';
+        note = 'Người bệnh đang đặt NKQ có giảm đáp ứng mở mắt/vận động. Kiểm tra mức độ an thần, khí máu, đường huyết & nguyên nhân thần kinh.';
+      } else {
+        level = '🚨 ĐANG ĐẶT NKQ — HÔN MÊ / TRI GIÁC NẶNG (' + totalLabel + ')';
+        levelClass = 'res-critical';
+        note = 'Đáp ứng mở mắt & vận động rất kém dù đang đặt NKQ. Kiểm tra an thần, đồng tử, phản xạ thân não, khí máu và chỉ định chẩn đoán hình ảnh sọ não nếu nghi ngờ tổn thương nội sọ.';
+      }
+    } else if (total >= 13) {
       level = 'Tri giác nhẹ / Tỉnh táo (GCS 13–15)';
       levelClass = 'res-good';
       note = 'Tri giác ổn định. Tiếp tục theo dõi sinh hiệu và đánh giá thần kinh định kỳ.';
-    } else if (effectiveScore >= 9) {
-      level = isT ? 'Đang đặt NKQ — Tri giác trung bình' : 'Rối loạn tri giác trung bình — Li bì / lơ mơ (GCS 9–12)';
+    } else if (total >= 9) {
+      level = 'Rối loạn tri giác trung bình — Li bì / lơ mơ (GCS 9–12)';
       levelClass = 'res-moderate';
       note = 'Theo dõi sát nguy cơ hít sặc, đường thở, kiểm tra đường huyết mao mạch, khí máu & nguyên nhân tổn thương não/nhiễm độc.';
     } else {
@@ -3881,6 +3955,7 @@ class ClinicalHub {
   // 15. THANG ĐIỂM CHILD-PUGH XƠ GAN (CHỌN 1 CHẠM)
   // ============================================================================
   prefillChildPughStateFromPatient() {
+    this.state.cp = { bili: 1, alb: 1, inr: 1, asc: 1, enc: 1 };
     const ctx = this.getLinkedPatientContext();
     if (!ctx) return;
     const { series } = ctx;

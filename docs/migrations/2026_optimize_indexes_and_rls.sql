@@ -160,8 +160,8 @@ declare
   v_deleted_patients integer := 0;
   v_deleted_work_days integer := 0;
 begin
-  -- Chỉ cho phép phiên đã xác thực (hoặc service_role/postgres chạy pg_cron)
-  if current_user = 'authenticated' and (select auth.uid()) is null then
+  -- Chỉ cho phép phiên đã xác thực thực sự (hoặc service_role/postgres chạy pg_cron)
+  if session_user = 'authenticator' and ((select auth.uid()) is null or coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = true) then
     raise exception 'Authentication required';
   end if;
 

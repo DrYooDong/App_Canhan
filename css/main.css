@@ -26,6 +26,7 @@
   --critical-border: #fecaca;
   --critical-text: #dc2626;
   --critical-badge: #dc2626;
+  --danger: #dc2626;
 
   /* Pending / Needs Handover / Caution */
   --pending-bg: #fffbeb;
@@ -1802,6 +1803,7 @@ body.dark-theme .med-o-bottom-row.has-content {
 /* ==============================================================================
    5.1B CLINICAL NUMBERING, CLS BRACKETS & MICRO TOOLS
    ============================================================================== */
+.med-s-cell,
 .med-cd-cell {
   display: flex;
   flex-direction: column;
@@ -1809,10 +1811,12 @@ body.dark-theme .med-o-bottom-row.has-content {
   min-height: 48px;
 }
 
-.med-cd-header {
+.med-cd-header,
+.med-cell-tools-header {
   min-height: 20px;
 }
 
+.med-s-cell .s-editor,
 .med-cd-cell .cd-editor {
   flex: 1;
 }
@@ -4955,6 +4959,7 @@ body.dark-theme {
   --border: #1e3152;
   --border-dark: #2a436e;
   --border-light: #16243f;
+  --danger: #f87171;
 
   /* Status Colors (Optimized for dark backgrounds with WCAG AA compliance) */
   --critical-bg: #2d1116;
@@ -5503,9 +5508,29 @@ body.dark-theme .mobile-ward-summary {
 }
 
 body.dark-theme .mobile-summary-item {
+  background: #14223d !important;
+  border-color: #24385c !important;
   color: #cbd5e1 !important;
 }
 
+body.dark-theme .mobile-summary-item.critical {
+  background: rgba(220, 38, 38, 0.18) !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+  color: #fca5a5 !important;
+}
+
+body.dark-theme .mobile-summary-item.pending {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border-color: rgba(251, 191, 36, 0.35) !important;
+  color: #fcd34d !important;
+}
+
+body.dark-theme .mobile-search-wrapper {
+  background: #0a1322 !important;
+  border-color: #24385c !important;
+}
+
+body.dark-theme #mobileSearchInput,
 body.dark-theme .mobile-search-input {
   background: #0a1322 !important;
   border-color: #24385c !important;
@@ -5524,7 +5549,7 @@ body.dark-theme .mobile-filter-chip {
   color: #cbd5e1 !important;
 }
 
-body.dark-theme .mobile-filter-chip.active {
+body.dark-theme .mobile-filter-chip.active:not(.chip-critical):not(.chip-pending):not(.chip-waiting-cls):not(.chip-note) {
   background: #0284c7 !important;
   border-color: #0284c7 !important;
   color: #ffffff !important;
@@ -5532,8 +5557,16 @@ body.dark-theme .mobile-filter-chip.active {
 
 body.dark-theme .mobile-patient-card {
   background: #0f192c !important;
-  border-color: var(--border) !important;
+  border-color: var(--border);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+}
+
+body.dark-theme .mobile-patient-card.card-critical {
+  border-color: rgba(248, 113, 113, 0.65) !important;
+}
+
+body.dark-theme .mobile-patient-card.card-pending {
+  border-color: rgba(251, 191, 36, 0.6) !important;
 }
 
 body.dark-theme .card-room-badge {

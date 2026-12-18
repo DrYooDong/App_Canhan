@@ -63,17 +63,21 @@ class HandoverController {
       </div>
     `;
 
-    // Radio status
+    // Radio status (xóa trạng thái checked cũ trước khi chọn trạng thái của NB hiện tại)
     const status = p.handover_status || CONFIG.HANDOVER_STATUS.NONE;
+    document.querySelectorAll('input[name="hoStatusRadio"]').forEach(r => { r.checked = false; });
     const radio = document.querySelector(`input[name="hoStatusRadio"][value="${status}"]`);
     if (radio) radio.checked = true;
     this.onStatusRadioChange(status);
 
-    document.getElementById('hoIssues').value = p.handover_issues || '';
-    document.getElementById('hoActions').value = p.handover_actions || '';
+    const issuesEl = document.getElementById('hoIssues');
+    const actionsEl = document.getElementById('hoActions');
+    const docFromEl = document.getElementById('hoDoctorFrom');
+    if (issuesEl) issuesEl.value = p.handover_issues || '';
+    if (actionsEl) actionsEl.value = p.handover_actions || '';
 
-    const currentDoc = window.authController?.currentUser?.full_name || 'BS điều trị';
-    document.getElementById('hoDoctorFrom').value = p.handover_by || currentDoc;
+    const currentDoc = window.authController?.getActiveDoctor?.()?.full_name || window.authController?.currentUser?.full_name || 'BS điều trị';
+    if (docFromEl) docFromEl.value = p.handover_by || currentDoc;
 
     modal.classList.add('active');
   }
@@ -123,10 +127,10 @@ class HandoverController {
 
     const p = window.patientController.patientList.find(item => item.id === this.currentPatientId);
     const selectedRadio = document.querySelector('input[name="hoStatusRadio"]:checked');
-    const status = selectedRadio ? selectedRadio.value : CONFIG.HANDOVER_STATUS.NONE;
-    const issues = document.getElementById('hoIssues').value.trim();
-    const actions = document.getElementById('hoActions').value.trim();
-    const docFrom = document.getElementById('hoDoctorFrom').value.trim();
+    const status = selectedRadio ? selectedRadio.value : (p?.handover_status || CONFIG.HANDOVER_STATUS.NONE);
+    const issues = (document.getElementById('hoIssues')?.value || '').trim();
+    const actions = (document.getElementById('hoActions')?.value || '').trim();
+    const docFrom = (document.getElementById('hoDoctorFrom')?.value || '').trim();
     const activeDocName = window.authController?.getActiveDoctor?.()?.full_name || window.authController?.currentUser?.full_name || 'Bác sĩ trực';
 
     const updateFields = {
@@ -141,6 +145,9 @@ class HandoverController {
     if (status === CONFIG.HANDOVER_STATUS.RESOLVED) {
       updateFields.handover_resolved_at = new Date().toISOString();
       updateFields.handover_resolved_by = activeDocName;
+    } else {
+      updateFields.handover_resolved_at = null;
+      updateFields.handover_resolved_by = '';
     }
 
     await window.patientController.updatePatient(this.currentPatientId, updateFields);
@@ -148,21 +155,25 @@ class HandoverController {
     if (p && status !== CONFIG.HANDOVER_STATUS.NONE && window.supabaseService?.saveHandoverLog) {
       window.supabaseService.saveHandoverLog({
         patient_id: p.id,
-        report_date: p.report_date || window.patientController.getTodayIso(),
+        report_date: p.report_date || window.patientController.currentDate || window.patientController.getTodayIso(),
         patient_name: p.ten || '',
         phong_giuong: p.phong_giuong || '',
         status,
         issues,
         actions,
         doctor_from: docFrom || activeDocName,
-        doctor_id: p.doctor_id,
-        doctor_name: p.doctor_name,
         resolved_by: updateFields.handover_resolved_by || '',
         resolved_at: updateFields.handover_resolved_at || null
-      }).catch(() => {});
+      }).catch(err => console.warn('Không thể ghi nhật ký bàn giao lên Cloud:', err));
     }
 
     this.closeHandoverModal();
+
+    // Cập nhật lại Dashboard nếu đang mở phía dưới
+    const dashModal = document.getElementById('handoverDashboardModal');
+    if (dashModal && dashModal.classList.contains('active')) {
+      this.renderHandoverDashboard();
+    }
 
     if (window.showToast) {
       window.showToast('✓ Đã cập nhật trạng thái bàn giao ca trực!');
@@ -179,6 +190,7 @@ class HandoverController {
       const resolvedAt = new Date().toISOString();
       await window.patientController.updatePatient(patientId, {
         handover_status: CONFIG.HANDOVER_STATUS.RESOLVED,
+        is_discharged: false,
         handover_resolved_at: resolvedAt,
         handover_resolved_by: currentDoc
       });
@@ -186,18 +198,16 @@ class HandoverController {
       if (window.supabaseService?.saveHandoverLog) {
         window.supabaseService.saveHandoverLog({
           patient_id: p.id,
-          report_date: p.report_date || window.patientController.getTodayIso(),
+          report_date: p.report_date || window.patientController.currentDate || window.patientController.getTodayIso(),
           patient_name: p.ten || '',
           phong_giuong: p.phong_giuong || '',
           status: CONFIG.HANDOVER_STATUS.RESOLVED,
           issues: p.handover_issues || '',
           actions: p.handover_actions || '',
           doctor_from: p.handover_by || currentDoc,
-          doctor_id: p.doctor_id,
-          doctor_name: p.doctor_name,
           resolved_by: currentDoc,
           resolved_at: resolvedAt
-        }).catch(() => {});
+        }).catch(err => console.warn('Không thể ghi nhật ký xử trí xong lên Cloud:', err));
       }
 
       this.renderHandoverDashboard();
@@ -239,9 +249,12 @@ class HandoverController {
     const resolvedList = patients.filter(p => p.handover_status === CONFIG.HANDOVER_STATUS.RESOLVED);
 
     // Cập nhật thống kê
-    document.getElementById('statCriticalCount').innerText = criticalList.length;
-    document.getElementById('statPendingCount').innerText = pendingList.length;
-    document.getElementById('statResolvedCount').innerText = resolvedList.length;
+    const critStatEl = document.getElementById('statCriticalCount');
+    const pendStatEl = document.getElementById('statPendingCount');
+    const resStatEl = document.getElementById('statResolvedCount');
+    if (critStatEl) critStatEl.innerText = criticalList.length;
+    if (pendStatEl) pendStatEl.innerText = pendingList.length;
+    if (resStatEl) resStatEl.innerText = resolvedList.length;
 
     const totalUnresolved = criticalList.length + pendingList.length;
     const emptyNotice = document.getElementById('handoverDashboardEmpty');
@@ -289,13 +302,13 @@ class HandoverController {
           <div class="ho-card-bottom">
             <span class="ho-doc-note">BS bàn giao: <strong>${this.escape(p.handover_by || 'BS điều trị')}</strong></span>
             <div class="ho-action-btns">
-              <button class="btn-icon" data-tooltip="Copy qua Zalo ca này" onclick="window.handoverController.copySinglePatientZalo('${p.id}')">
+              <button type="button" class="btn-icon" data-tooltip="Copy qua Zalo ca này" data-pid="${this.escape(p.id)}" onclick="window.handoverController.copySinglePatientZalo(this.dataset.pid)">
                 📋
               </button>
-              <button class="btn-icon" data-tooltip="Xác nhận đã xử trí xong" onclick="window.handoverController.markAsResolved('${p.id}')">
+              <button type="button" class="btn-icon" data-tooltip="Xác nhận đã xử trí xong" data-pid="${this.escape(p.id)}" onclick="window.handoverController.markAsResolved(this.dataset.pid)">
                 ✅
               </button>
-              <button class="btn-icon" data-tooltip="Cập nhật bàn giao" onclick="window.handoverController.openHandoverModal('${p.id}')">
+              <button type="button" class="btn-icon" data-tooltip="Cập nhật bàn giao" data-pid="${this.escape(p.id)}" onclick="window.handoverController.openHandoverModal(this.dataset.pid)">
                 ✏️
               </button>
             </div>
@@ -414,16 +427,21 @@ class HandoverController {
         console.log(successMsg);
       }
     } catch (e) {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.left = '-9999px';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      if (window.showToast) window.showToast(successMsg);
+      let copied = false;
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch (err) {}
+      if (window.showToast) {
+        window.showToast(copied ? successMsg : '⚠️ Trình duyệt chặn quyền sao chép tự động, vui lòng copy thủ công.');
+      }
     }
   }
 

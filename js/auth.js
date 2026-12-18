@@ -351,13 +351,11 @@ class AuthController {
     const username = (target.username || '').toLowerCase().trim();
     const email = (target.email || '').toLowerCase().trim();
     const id = (target.id || '').toLowerCase().trim();
-    const fullName = (target.full_name || '').toLowerCase().trim();
 
+    // Chỉ xác định quản trị viên theo định danh duy nhất (không so theo họ tên tránh giả mạo quyền Admin)
     return username === 'dongnh' ||
            id === 'doc_dongnh' ||
-           email === 'nguyenhuudongy18@gmail.com' ||
-           fullName.includes('nguyễn hữu đông') ||
-           fullName.includes('nguyen huu dong');
+           email === 'nguyenhuudongy18@gmail.com';
   }
 
   // ============================================================================
@@ -452,14 +450,14 @@ class AuthController {
   // ============================================================================
   // MÀN HÌNH MỞ KHÓA / ĐĂNG NHẬP / ĐĂNG KÝ (GATE CONTROLLER)
   // ============================================================================
-  checkLoginGate() {
+  checkLoginGate(targetView = 'unlock') {
     const overlay = document.getElementById('loginGateOverlay');
     if (!this.isLoggedIn) {
       document.body.classList.add('app-locked');
       if (overlay) {
         overlay.style.display = 'flex';
       }
-      this.showGateView('unlock');
+      this.showGateView(targetView || 'unlock');
     } else {
       document.body.classList.remove('app-locked');
       if (overlay) {
@@ -760,13 +758,20 @@ class AuthController {
       if (cloudCheck && cloudCheck.supported) {
         return !!cloudCheck.verified;
       }
+      // Nếu lỗi mạng/server khi xác thực tài khoản Cloud không có PIN lưu cục bộ, tuyệt đối không fallback về '123456'
+      if (cloudCheck?.error && !doc.pin && !localStorage.getItem(`medward_pin_${doc.id}`)) {
+        return false;
+      }
     }
     return this.verifyDoctorPin(doc, cleanPin);
   }
 
   verifyDoctorPin(doc, inputPin) {
     if (!doc || !inputPin) return false;
-    const expectedPin = String(doc.pin || localStorage.getItem(`medward_pin_${doc.id}`) || '123456');
+    const localPin = doc.pin || localStorage.getItem(`medward_pin_${doc.id}`);
+    // Chỉ dùng mặc định '123456' cho chế độ offline demo thuần khi chưa kết nối Cloud
+    const expectedPin = localPin ? String(localPin) : (!window.supabaseService?.isCloudEnabled ? '123456' : '');
+    if (!expectedPin) return false;
     return String(inputPin).trim() === expectedPin;
   }
 
@@ -935,7 +940,7 @@ class AuthController {
         if (nameFeed) {
           nameFeed.style.display = 'block';
           nameFeed.className = 'field-feedback-wrap error';
-          nameFeed.innerHTML = `⚠️ ${dupCheck.message}`;
+          nameFeed.innerText = `⚠️ ${dupCheck.message}`;
         }
         document.getElementById('regFullName')?.focus();
       } else if (dupCheck.field === 'username') {
@@ -943,7 +948,7 @@ class AuthController {
         if (userFeed) {
           userFeed.style.display = 'block';
           userFeed.className = 'field-feedback-wrap error';
-          userFeed.innerHTML = `⚠️ ${dupCheck.message}`;
+          userFeed.innerText = `⚠️ ${dupCheck.message}`;
         }
         document.getElementById('regUsername')?.focus();
       }
@@ -956,7 +961,7 @@ class AuthController {
       username: username,
       full_name: fullName,
       pin: pin,
-      email: email || `${username}@medward.local`,
+      email: email || `${username}@thuduchospital.vn`,
       phone: phone || '',
       department: dept,
       title: title,
@@ -977,19 +982,33 @@ class AuthController {
     this.saveKnownDoctors();
     this.selectedDoctor = newDoctor;
 
-    // Thiết lập phiên Supabase Auth trước khi đồng bộ hồ sơ (đáp ứng RLS chỉ cho phép authenticated)
-    if (window.supabaseService?.ensureAuthenticatedSession) {
-      await window.supabaseService.ensureAuthenticatedSession(newDoctor, pin).catch(() => {});
+    // Đăng xuất phiên Supabase cũ (nếu có) rồi tạo phiên mới cho đúng bác sĩ vừa đăng ký
+    if (window.supabaseService?.isCloudEnabled) {
+      try { await window.supabaseService.signOut?.(); } catch (e) {}
+      if (window.supabaseService.ensureAuthenticatedSession) {
+        await window.supabaseService.ensureAuthenticatedSession(newDoctor, pin).catch(() => {});
+      }
     }
 
     // Đồng bộ hồ sơ Bác sĩ mới lên Supabase Cloud (bảng profiles - băm PIN trên server)
+    let cloudProfileErr = null;
     if (window.supabaseService?.upsertDoctorProfile) {
-      window.supabaseService.upsertDoctorProfile(newDoctor).then(() => {
+      const upRes = await window.supabaseService.upsertDoctorProfile(newDoctor).catch(err => ({ error: err }));
+      if (upRes?.error) {
+        cloudProfileErr = upRes.error;
+        console.warn('Không thể đồng bộ hồ sơ bác sĩ mới lên Cloud:', upRes.error);
+      } else {
         this.saveKnownDoctors();
-      }).catch(() => {});
+      }
     }
 
-    this.showMsg(msgEl, `✓ Đăng ký thành công! Đang chuyển vào không gian điều trị của ${fullName}...`, 'success');
+    this.showMsg(
+      msgEl,
+      cloudProfileErr
+        ? `⚠️ Đã tạo tài khoản cục bộ cho ${fullName} nhưng chưa đồng bộ được lên Cloud (${cloudProfileErr.message || 'kiểm tra mạng/RPC'}).`
+        : `✓ Đăng ký thành công! Đang chuyển vào không gian điều trị của ${fullName}...`,
+      cloudProfileErr ? 'warning' : 'success'
+    );
 
     setTimeout(() => {
       this.unlockSession(newDoctor, pin);
@@ -1005,10 +1024,17 @@ class AuthController {
     const pinInput = document.getElementById('gatePinInput');
     if (pinInput) pinInput.value = '';
 
+    const prevDoctorUsername = (this.activeDoctor?.username || '').toLowerCase().trim();
     if (doctor) {
       this.activeDoctor = { ...doctor };
     } else if (!this.activeDoctor) {
       this.activeDoctor = { ...CONFIG.DEFAULT_DEMO_DOCTOR };
+    }
+    const nextDoctorUsername = (this.activeDoctor?.username || '').toLowerCase().trim();
+
+    // Nếu chuyển sang tài khoản bác sĩ khác, đăng xuất phiên Auth cũ để không dùng nhầm JWT/Auth user của bác sĩ trước
+    if (window.supabaseService?.isCloudEnabled && prevDoctorUsername && nextDoctorUsername && prevDoctorUsername !== nextDoctorUsername) {
+      try { await window.supabaseService.signOut?.(); } catch (e) {}
     }
 
     // Đảm bảo có phiên Supabase Auth (JWT authenticated) trước khi tải dữ liệu bệnh nhân
@@ -1018,6 +1044,7 @@ class AuthController {
 
     this.saveActiveDoctor();
     this.updateUserUI();
+    window.patternLock?.updateProfileBadge?.();
     this.checkLoginGate();
     this.resetAutoLockTimer(true);
 
@@ -1037,9 +1064,14 @@ class AuthController {
     }
   }
 
-  showGateOverlay() {
+  showGateOverlay(targetView = 'unlock') {
+    this.clearAutoLockTimers();
+    try {
+      sessionStorage.removeItem('medward_session_unlocked');
+      sessionStorage.removeItem('medward_last_activity_at');
+    } catch (e) {}
     this.isLoggedIn = false;
-    this.checkLoginGate();
+    this.checkLoginGate(targetView);
   }
 
   getInitials(name) {
@@ -1221,14 +1253,14 @@ class AuthController {
 
           <div class="doc-item-actions">
             ${isAdmin ? `
-              <button type="button" class="btn btn-secondary btn-sm btn-icon-only" onclick="window.patientController.switchWorkspaceDoctor('${doc.id || doc.username}'); window.authController.closeAuthModal();" title="Xem không gian làm việc của bác sĩ này" aria-label="Xem không gian bác sĩ">
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-only" data-doc-id="${this.escape(doc.id || doc.username)}" onclick="window.patientController.switchWorkspaceDoctor(this.dataset.docId); window.authController.closeAuthModal();" title="Xem không gian làm việc của bác sĩ này" aria-label="Xem không gian bác sĩ">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
               </button>
-              <button type="button" class="btn btn-secondary btn-sm btn-icon-only" onclick="window.authController.openDoctorEditModal('${doc.id || doc.username}')" title="Sửa thông tin" aria-label="Sửa thông tin bác sĩ">
+              <button type="button" class="btn btn-secondary btn-sm btn-icon-only" data-doc-id="${this.escape(doc.id || doc.username)}" onclick="window.authController.openDoctorEditModal(this.dataset.docId)" title="Sửa thông tin" aria-label="Sửa thông tin bác sĩ">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
               </button>
               ${!isDong ? `
-                <button type="button" class="btn btn-danger btn-sm btn-icon-only" onclick="window.authController.deleteDoctor('${doc.id || doc.username}')" title="Xóa tài khoản này" aria-label="Xóa tài khoản bác sĩ">
+                <button type="button" class="btn btn-danger btn-sm btn-icon-only" data-doc-id="${this.escape(doc.id || doc.username)}" onclick="window.authController.deleteDoctor(this.dataset.docId)" title="Xóa tài khoản này" aria-label="Xóa tài khoản bác sĩ">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                 </button>
               ` : ''}
@@ -1251,7 +1283,7 @@ class AuthController {
     if (isAdmin) {
       html += `
         <div style="display: flex; justify-content: flex-end; margin-top: 12px;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="window.authController.showGateView('register'); window.authController.closeAuthModal(); window.authController.showGateOverlay();">
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.authController.closeAuthModal(); window.authController.showGateOverlay('register');">
             ➕ Thêm Bác Sĩ Mới
           </button>
         </div>
@@ -1335,11 +1367,14 @@ class AuthController {
       }).catch(() => {});
     }
 
-    // Nếu sửa trúng bác sĩ đang hoạt động, cập nhật luôn UI
+    // Nếu sửa trúng bác sĩ đang hoạt động, cập nhật luôn UI & đồng bộ mật khẩu Auth nếu đổi PIN của chính mình
     if (this.activeDoctor && (this.activeDoctor.id === docId || this.activeDoctor.username === docId)) {
       this.activeDoctor = { ...this.activeDoctor, ...doc };
       this.saveActiveDoctor();
       this.updateUserUI();
+      if (pin && window.supabaseService?.updateAuthPasswordForPin) {
+        window.supabaseService.updateAuthPasswordForPin(this.activeDoctor.username, pin).catch(() => {});
+      }
     }
 
     if (window.showToast) {
@@ -1366,12 +1401,21 @@ class AuthController {
       return;
     }
 
-    this.knownDoctors = this.knownDoctors.filter(d => d.id !== doc.id && d.username !== doc.username);
+    this.knownDoctors = this.knownDoctors.filter(d => d.id !== doc.id && !(doc.username && d.username === doc.username));
     this.saveKnownDoctors();
     this.renderDoctorManagementTab();
 
+    if (window.patientController) {
+      if (window.patientController.activeWorkspaceDoctorId === doc.id || (doc.username && window.patientController.activeWorkspaceDoctorId === doc.username)) {
+        window.patientController.switchWorkspaceDoctor(this.activeDoctor?.id || 'doc_dongnh');
+      }
+      window.patientController.updateDoctorFilterDropdown?.();
+    }
+
     if (window.supabaseService?.deleteDoctorProfile) {
-      window.supabaseService.deleteDoctorProfile(doc).catch(() => {});
+      window.supabaseService.deleteDoctorProfile(doc).catch(err => {
+        console.warn('Không thể xóa hồ sơ bác sĩ trên Cloud:', err);
+      });
     }
 
     if (window.showToast) {
@@ -1495,7 +1539,7 @@ class AuthController {
                 <span>👑 ĐIỀU HÀNH KHÔNG GIAN CỦA ADMIN</span>
               </div>
               <span class="ws-admin-scope-pill">
-                Hiện tại: ${isAllMode ? '🌐 Toàn Khoa' : effectiveDoc.full_name}
+                Hiện tại: ${isAllMode ? '🌐 Toàn Khoa' : this.escape(effectiveDoc.full_name)}
               </span>
             </div>
             <p class="ws-admin-desc">
@@ -1625,16 +1669,31 @@ class AuthController {
     }
 
     // Đồng bộ hồ sơ & mã PIN mới lên Supabase Cloud
+    let cloudSyncErr = null;
     if (window.supabaseService?.upsertDoctorProfile) {
-      await window.supabaseService.upsertDoctorProfile(this.activeDoctor);
+      const res = await window.supabaseService.upsertDoctorProfile(this.activeDoctor).catch(err => ({ error: err }));
+      if (res?.error) {
+        cloudSyncErr = res.error;
+      } else {
+        if (this.activeDoctor.profile_uuid && idx !== -1) {
+          this.knownDoctors[idx].profile_uuid = this.activeDoctor.profile_uuid;
+        }
+        this.saveActiveDoctor();
+        this.saveKnownDoctors();
+      }
       if (pin && window.supabaseService?.updateAuthPasswordForPin) {
         await window.supabaseService.updateAuthPasswordForPin(this.activeDoctor.username, pin).catch(() => {});
       }
-      this.saveKnownDoctors();
     }
 
     this.updateUserUI();
-    this.showMsg(msgEl, '✓ Đã cập nhật hồ sơ cá nhân thành công!', 'success');
+    this.showMsg(
+      msgEl,
+      cloudSyncErr
+        ? `⚠️ Đã lưu hồ sơ cục bộ nhưng chưa đồng bộ Cloud: ${cloudSyncErr.message || 'Lỗi mạng'}`
+        : '✓ Đã cập nhật hồ sơ cá nhân thành công!',
+      cloudSyncErr ? 'warning' : 'success'
+    );
   }
 
   async handleGateOtherLogin() {
@@ -1670,12 +1729,23 @@ class AuthController {
   async handleLogout() {
     if (confirm('Khóa bảng theo dõi và đăng xuất khỏi ca trực?')) {
       this.clearAutoLockTimers();
+      // Lưu an toàn các thay đổi đang gõ dở trước khi đăng xuất
+      try {
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.closest?.('.app-container') &&
+          (activeEl.isContentEditable || activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+          activeEl.blur();
+        }
+        await window.patientController?.flushPendingAutoSaves?.().catch?.(() => {});
+        window.patientController?.saveLocalCache?.();
+      } catch (e) {}
       this.lockReason = null;
       try {
         await window.supabaseService?.signOut?.();
       } catch (e) {}
       sessionStorage.removeItem('medward_session_unlocked');
       sessionStorage.removeItem('medward_last_activity_at');
+      sessionStorage.removeItem('medward_session_pin');
       this.isLoggedIn = false;
       this.closeAuthModal();
       this.updateUserUI();
@@ -1781,7 +1851,7 @@ class AuthController {
             if (nameFeedback) {
               nameFeedback.style.display = 'block';
               nameFeedback.className = 'field-feedback-wrap warning';
-              nameFeedback.innerHTML = `⚠️ Bác sĩ "${dupNameCheck.existingDoc.full_name}" đã có tài khoản (@<strong>${dupNameCheck.existingDoc.username}</strong>). Bạn có thể quay lại đăng nhập!`;
+              nameFeedback.innerHTML = `⚠️ Bác sĩ "${this.escape(dupNameCheck.existingDoc.full_name)}" đã có tài khoản (@<strong>${this.escape(dupNameCheck.existingDoc.username)}</strong>). Bạn có thể quay lại đăng nhập!`;
             }
           } else {
             if (nameFeedback) nameFeedback.style.display = 'none';
@@ -1815,13 +1885,13 @@ class AuthController {
             if (userFeedback) {
               userFeedback.style.display = 'block';
               userFeedback.className = 'field-feedback-wrap error';
-              userFeedback.innerHTML = `⚠️ Tên đăng nhập "@<strong>${userVal}</strong>" đã có người dùng! Gợi ý: @<strong>${suggested}</strong>`;
+              userFeedback.innerHTML = `⚠️ Tên đăng nhập "@<strong>${this.escape(userVal)}</strong>" đã có người dùng! Gợi ý: @<strong>${this.escape(suggested)}</strong>`;
             }
           } else {
             if (userFeedback) {
               userFeedback.style.display = 'block';
               userFeedback.className = 'field-feedback-wrap success';
-              userFeedback.innerHTML = `✓ Tên đăng nhập "@<strong>${userVal}</strong>" khả dụng!`;
+              userFeedback.innerHTML = `✓ Tên đăng nhập "@<strong>${this.escape(userVal)}</strong>" khả dụng!`;
             }
           }
         } else {
@@ -1839,7 +1909,7 @@ class AuthController {
             if (emailFeedback) {
               emailFeedback.style.display = 'block';
               emailFeedback.className = 'field-feedback-wrap error';
-              emailFeedback.innerHTML = `⚠️ ${dupEmail.message}`;
+              emailFeedback.innerText = `⚠️ ${dupEmail.message}`;
             }
           } else {
             if (emailFeedback) emailFeedback.style.display = 'none';
@@ -1859,7 +1929,7 @@ class AuthController {
             if (phoneFeedback) {
               phoneFeedback.style.display = 'block';
               phoneFeedback.className = 'field-feedback-wrap error';
-              phoneFeedback.innerHTML = `⚠️ ${dupPhone.message}`;
+              phoneFeedback.innerText = `⚠️ ${dupPhone.message}`;
             }
           } else {
             if (phoneFeedback) phoneFeedback.style.display = 'none';
@@ -1869,15 +1939,6 @@ class AuthController {
         }
       });
     }
-
-    // Tự động thích ứng chế độ mở khóa khi thay đổi kích thước/thiết bị
-    window.addEventListener('resize', () => {
-      const overlay = document.getElementById('loginGateOverlay');
-      if (overlay && overlay.style.display !== 'none' && this.currentGateView === 'unlock') {
-        const targetMode = this.getDeviceUnlockMode();
-        this.switchGateMode(targetMode);
-      }
-    });
   }
 
   openCloudSettingsModal(focusSection = null) {
@@ -2111,8 +2172,8 @@ class AuthController {
   }
 
   handleSaveCloudConfig() {
-    const url = document.getElementById('cfgSupabaseUrl').value;
-    const key = document.getElementById('cfgSupabaseKey').value;
+    const url = document.getElementById('cfgSupabaseUrl')?.value || '';
+    const key = document.getElementById('cfgSupabaseKey')?.value || '';
     const msgEl = document.getElementById('cloudConfigMessage');
     const res = window.supabaseService?.configure?.(url, key);
     if (res?.success) {
@@ -2122,13 +2183,17 @@ class AuthController {
         if (window.patientController) {
           if (window.patientController.patientList && window.patientController.patientList.length > 0) {
             const { doctor, isAll } = window.patientController.getEffectiveDoctor();
-            await window.supabaseService?.syncBatchPatients?.(
+            const syncRes = await window.supabaseService?.syncBatchPatients?.(
               window.patientController.patientList,
               window.patientController.currentDate,
               { isFullReplace: false, doctor, isAll }
             );
             if (window.showToast) {
-              window.showToast(`✓ Đã đồng bộ ${window.patientController.patientList.length} người bệnh lên Supabase Cloud mới!`);
+              if (syncRes?.error || syncRes?.offlineSaved) {
+                window.showToast(`⚠️ Đã lưu cấu hình Cloud nhưng chưa đồng bộ được: ${syncRes?.networkWarning || syncRes?.error?.message || 'Kiểm tra kết nối'}`);
+              } else {
+                window.showToast(`✓ Đã đồng bộ ${window.patientController.patientList.length} người bệnh lên Supabase Cloud mới!`);
+              }
             }
           }
           window.patientController.reloadFromSource();
@@ -2152,7 +2217,8 @@ class AuthController {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 }
 

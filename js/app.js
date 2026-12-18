@@ -141,8 +141,8 @@ class MedWardApp {
           }
         }
 
-        // Ctrl + N: Thêm bệnh nhân mới & mở ngay form nhập liệu
-        if (lowerKey === 'n') {
+        // Ctrl + N: Thêm bệnh nhân mới & mở ngay form nhập liệu (chỉ khi không đang mở modal khác)
+        if (lowerKey === 'n' && !isModalOpen && !isInput) {
           e.preventDefault();
           window.patientController?.openAddPatientModal?.();
           return;
@@ -166,10 +166,12 @@ class MedWardApp {
           return;
         }
 
-        // Ctrl + F: Tìm kiếm nhanh bệnh nhân
-        if (lowerKey === 'f') {
+        // Ctrl + F: Tìm kiếm nhanh bệnh nhân (tự nhận diện ô tìm kiếm đang hiển thị giữa Desktop và Mobile)
+        if (lowerKey === 'f' && !isModalOpen) {
           e.preventDefault();
-          const searchInput = document.getElementById('searchInput') || document.getElementById('mobileSearchInput');
+          const deskSearch = document.getElementById('searchInput');
+          const mobSearch = document.getElementById('mobileSearchInput');
+          const searchInput = (deskSearch && deskSearch.offsetParent !== null) ? deskSearch : (mobSearch || deskSearch);
           if (searchInput) {
             searchInput.focus();
             searchInput.select?.();
@@ -180,17 +182,19 @@ class MedWardApp {
         // Ctrl + Shift + H: Highlight đoạn văn bản bôi đen trong ô lâm sàng
         // Ctrl + H: Mở Bảng bàn giao ca trực
         if (lowerKey === 'h') {
-          e.preventDefault();
           if (e.shiftKey && isInput) {
+            e.preventDefault();
             window.patientController?.toggleHighlightFromShortcut?.();
-          } else if (!e.shiftKey) {
+            return;
+          } else if (!e.shiftKey && !isInput && !isModalOpen) {
+            e.preventDefault();
             window.handoverController?.openHandoverDashboard?.();
+            return;
           }
-          return;
         }
 
         // Ctrl + D: Chuyển sang ngày mới (Rollover) & Ctrl + Shift + D: Lọc trùng bệnh nhân
-        if (lowerKey === 'd') {
+        if (lowerKey === 'd' && !isInput && !isModalOpen) {
           e.preventDefault();
           if (e.shiftKey) {
             window.patientController?.openDuplicateModal?.();
@@ -200,15 +204,15 @@ class MedWardApp {
           return;
         }
 
-        // Ctrl + I: Nạp nhanh file Excel bệnh viện (HIS / eHospital)
-        if (lowerKey === 'i') {
+        // Ctrl + I: Nạp nhanh file Excel bệnh viện (chỉ khi không đang gõ chữ hoặc mở modal)
+        if (lowerKey === 'i' && !isInput && !isModalOpen) {
           e.preventDefault();
           document.getElementById('excelFileInput')?.click();
           return;
         }
 
         // Ctrl + E: Mở hộp thoại Xuất file Excel (.xlsx) / CSV sao lưu chống mất dữ liệu
-        if (lowerKey === 'e') {
+        if (lowerKey === 'e' && !isInput && !isModalOpen) {
           e.preventDefault();
           window.patientController?.openExportBackupModal?.();
           return;
@@ -234,7 +238,7 @@ class MedWardApp {
         }
 
         // Ctrl + M: Đổi chế độ xem (Bảng lâm sàng ↔ Thẻ người bệnh)
-        if (lowerKey === 'm') {
+        if (lowerKey === 'm' && !isInput && !isModalOpen) {
           e.preventDefault();
           this.toggleViewMode();
           return;
@@ -268,53 +272,55 @@ class MedWardApp {
 
       // 4. Các phím tắt kết hợp với Alt (Lọc nhanh 1 chạm & thao tác soạn thảo)
       if (e.altKey && !isCtrlOrCmd) {
-        // Alt + 1: Tất cả người bệnh
-        if (key === '1') {
-          e.preventDefault();
-          window.patientController?.setMobileFilter?.('all');
-          if (window.showToast) window.showToast('📋 Bộ lọc: Tất cả người bệnh');
-          return;
-        }
-        // Alt + 2: Báo động đỏ (Cấp cứu / Ca nặng)
-        if (key === '2') {
-          e.preventDefault();
-          window.patientController?.setMobileFilter?.('critical');
-          if (window.showToast) window.showToast('🚨 Bộ lọc: Báo động đỏ (Ca nặng)');
-          return;
-        }
-        // Alt + 3: Cần bàn giao
-        if (key === '3') {
-          e.preventDefault();
-          window.patientController?.setMobileFilter?.('pending');
-          if (window.showToast) window.showToast('⏳ Bộ lọc: Cần bàn giao');
-          return;
-        }
-        // Alt + 4: Chờ kết quả CLS
-        if (key === '4') {
-          e.preventDefault();
-          window.patientController?.setMobileFilter?.('waiting_cls');
-          if (window.showToast) window.showToast('🔬 Bộ lọc: Chờ kết quả CLS');
-          return;
-        }
-        // Alt + 5: Diễn tiến ổn định
-        if (key === '5') {
-          e.preventDefault();
-          window.patientController?.setMobileFilter?.('none');
-          if (window.showToast) window.showToast('🟢 Bộ lọc: Diễn tiến ổn định');
-          return;
-        }
-        // Alt + G: Bật / Tắt gom buồng
-        if (lowerKey === 'g') {
-          e.preventDefault();
-          const chk = document.getElementById('toggleRoomGroup');
-          if (chk) {
-            chk.checked = !chk.checked;
-            chk.dispatchEvent(new Event('change'));
-            if (window.showToast) {
-              window.showToast(chk.checked ? '🚪 Đã bật Gom nhóm buồng bệnh' : '📋 Đã tắt Gom nhóm buồng bệnh');
-            }
+        if (!isInput && !isModalOpen) {
+          // Alt + 1: Tất cả người bệnh
+          if (key === '1') {
+            e.preventDefault();
+            window.patientController?.setMobileFilter?.('all');
+            if (window.showToast) window.showToast('📋 Bộ lọc: Tất cả người bệnh');
+            return;
           }
-          return;
+          // Alt + 2: Báo động đỏ (Cấp cứu / Ca nặng)
+          if (key === '2') {
+            e.preventDefault();
+            window.patientController?.setMobileFilter?.('critical');
+            if (window.showToast) window.showToast('🚨 Bộ lọc: Báo động đỏ (Ca nặng)');
+            return;
+          }
+          // Alt + 3: Cần bàn giao
+          if (key === '3') {
+            e.preventDefault();
+            window.patientController?.setMobileFilter?.('pending');
+            if (window.showToast) window.showToast('⏳ Bộ lọc: Cần bàn giao');
+            return;
+          }
+          // Alt + 4: Chờ kết quả CLS
+          if (key === '4') {
+            e.preventDefault();
+            window.patientController?.setMobileFilter?.('waiting_cls');
+            if (window.showToast) window.showToast('🔬 Bộ lọc: Chờ kết quả CLS');
+            return;
+          }
+          // Alt + 5: Diễn tiến ổn định
+          if (key === '5') {
+            e.preventDefault();
+            window.patientController?.setMobileFilter?.('none');
+            if (window.showToast) window.showToast('🟢 Bộ lọc: Diễn tiến ổn định');
+            return;
+          }
+          // Alt + G: Bật / Tắt gom buồng
+          if (lowerKey === 'g') {
+            e.preventDefault();
+            const chk = document.getElementById('toggleRoomGroup');
+            if (chk) {
+              chk.checked = !chk.checked;
+              chk.dispatchEvent(new Event('change'));
+              if (window.showToast) {
+                window.showToast(chk.checked ? '🚪 Đã bật Gom nhóm buồng bệnh' : '📋 Đã tắt Gom nhóm buồng bệnh');
+              }
+            }
+            return;
+          }
         }
         // Alt + T: Mở Từ điển viết tắt Y khoa
         if (lowerKey === 't') {
@@ -322,20 +328,23 @@ class MedWardApp {
           this.openAbbreviationModal();
           return;
         }
-        // Alt + M: Chèn nhanh tiền tố [Máu] khi đang trong ô nhập CLS
+        // Alt + M: Chèn nhanh tiền tố [Máu] CHỈ khi con trỏ đang trong ô nhập CLS (không ghi đè cột khác)
         if (lowerKey === 'm' && isInput) {
-          e.preventDefault();
           const targetId = activeEl.id;
           const modalTaId = activeEl.dataset?.textareaId;
-          if (modalTaId) {
+          const cellField = activeEl.dataset?.field;
+          if (modalTaId === 'editClsHienCo' || modalTaId === 'editClsCanLam') {
+            e.preventDefault();
             window.patientController?.insertClsTag?.(modalTaId, '[Máu]');
-          } else if (targetId) {
+          } else if (targetId === 'editClsHienCo' || targetId === 'editClsCanLam') {
+            e.preventDefault();
             window.patientController?.insertClsTag?.(targetId, '[Máu]');
-          } else if (activeEl.classList.contains('col-editable')) {
+          } else if (activeEl.classList.contains('col-editable') && (cellField === 'cls_hien_co' || cellField === 'cls_can_lam')) {
+            e.preventDefault();
             const row = activeEl.closest('tr');
-            const pId = row?.dataset?.id;
+            const pId = row?.dataset?.id || activeEl.dataset?.patientId;
             if (pId) {
-              window.patientController?.insertClsTagToCell?.(activeEl, pId, 'cls_hien_co', '[Máu] ');
+              window.patientController?.insertClsTagToCell?.(activeEl, pId, cellField, '[Máu] ');
             }
           }
           return;
@@ -438,11 +447,17 @@ class MedWardApp {
     window.patientController?.closeNextDayModal?.();
     window.patientController?.closeNursePrintModal?.();
     window.patientController?.closeExportBackupModal?.();
+    window.patientController?.closeSmartSoapPasteModal?.();
+    window.patientController?.closeDuplicateModal?.();
+    window.patientController?.closeDuplicateAlertModal?.();
+    window.patientController?.closeAdminWorkspaceSwitcherModal?.();
     window.handoverController?.closeHandoverModal?.();
     window.handoverController?.closeHandoverDashboard?.();
     window.authController?.closeAuthModal?.();
     window.authController?.closeCloudSettingsModal?.();
+    window.authController?.closeDoctorEditModal?.();
     window.clinicalHub?.closeModal?.();
+    this.closeImportModal?.();
     this.closeAbbreviationModal?.();
     this.closeShortcutsModal?.();
     window.patternLock?.closePatternChangeModal?.();
@@ -491,10 +506,10 @@ class MedWardApp {
     this.updatePrintDateNote();
   }
 
-  openCalendarPicker() {
+  openCalendarPicker(fromTodayBadge = false) {
     const todayBadge = document.querySelector('.badge-today-pill');
-    // Nếu đang xem lịch sử ngày cũ và bấm vào badge, quay về Hôm nay
-    if (todayBadge && todayBadge.classList.contains('badge-history-date')) {
+    // Chỉ tự động quay về Hôm nay khi bấm trực tiếp vào huy hiệu badge-today-pill; bấm vào ô ngày/mobile luôn mở lịch chọn ngày
+    if (fromTodayBadge && todayBadge && todayBadge.classList.contains('badge-history-date')) {
       if (window.patientController && typeof window.patientController.goToToday === 'function') {
         window.patientController.goToToday();
         return;
@@ -792,8 +807,10 @@ class MedWardApp {
 
   applyMetaToDom(meta) {
     if (!meta || typeof meta !== 'object') return;
-    if (document.getElementById('reportDate')) {
-      document.getElementById('reportDate').value = this.formatToDMY(new Date());
+    const reportDateEl = document.getElementById('reportDate');
+    // Chỉ gán ngày hôm nay khi ô ngày đang trống, KHÔNG ghi đè khi bác sĩ đang xem ngày lịch sử
+    if (reportDateEl && !reportDateEl.value) {
+      reportDateEl.value = this.formatToDMY(new Date());
     }
     if (meta.unit && document.querySelector('.unit-name')) {
       document.querySelector('.unit-name').innerText = meta.unit;
@@ -909,9 +926,12 @@ class MedWardApp {
       }
     });
 
-    // Chuyển đổi gom nhóm buồng
+    // Chuyển đổi gom nhóm buồng (đồng bộ trạng thái checkbox ban đầu theo cài đặt đã lưu)
     const toggleGroup = document.getElementById('toggleRoomGroup');
     if (toggleGroup) {
+      if (window.patientController && typeof window.patientController.isGroupedByRoom === 'boolean') {
+        toggleGroup.checked = window.patientController.isGroupedByRoom;
+      }
       toggleGroup.addEventListener('change', (e) => {
         if (window.patientController) {
           window.patientController.isGroupedByRoom = e.target.checked;
@@ -971,7 +991,7 @@ class MedWardApp {
             const lines = textBefore.split(/\r?\n/);
             const curLine = lines[lines.length - 1] || '';
 
-            const numMatch = curLine.match(/^(\s*)(\d+)([\.\/\)])(\s*)(.*)$/);
+            const numMatch = curLine.match(/^(\s*)(\d+)([\.\/\)])(\s+|$)(.*)$/);
             const bulletMatch = !numMatch ? curLine.match(/^(\s*)([-–•])(\s+)(.*)$/) : null;
             if (numMatch || bulletMatch) {
               e.preventDefault();
@@ -1024,8 +1044,16 @@ class MedWardApp {
       return;
     }
 
+    if (tabName === 'nurse_print') {
+      window.patientController?.openNursePrintModal?.();
+      return;
+    }
+
     if (tabName === 'all' || tabName === 'patients') {
       window.patientController?.scrollToTop();
+      document.querySelectorAll('.bottom-nav-item').forEach(item => {
+        item.classList.toggle('active', item.dataset.tab === 'patients');
+      });
       return;
     }
 
@@ -1075,14 +1103,9 @@ class MedWardApp {
     }
 
     if (window.authController && !window.authController.isLoggedIn) {
-      const gateOverlay = document.getElementById('loginGateOverlay');
-      if (gateOverlay && gateOverlay.style.display !== 'none') {
-        window.authController?.showGateOverlay?.();
-        if (e?.target) e.target.value = '';
-        return;
-      } else {
-        window.authController.isLoggedIn = true;
-      }
+      window.authController?.showGateOverlay?.();
+      if (e?.target) e.target.value = '';
+      return;
     }
 
     const file = e.target.files?.[0];
@@ -1227,25 +1250,26 @@ class MedWardApp {
       `;
     }
 
+    const safeSourceName = this.escape(options.sourceName || 'File Excel');
     bodyEl.innerHTML = `
-      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-start;">
+      <div class="import-summary-card" style="background: var(--bg-subtle, rgba(16, 185, 129, 0.1)); border: 1px solid var(--border, #bbf7d0); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-start;">
         <div style="font-size: 22px; line-height: 1;">📊</div>
-        <div style="font-size: 13.5px; line-height: 1.5; color: #166534;">
-          <div>Nguồn dữ liệu: <strong>${options.sourceName || 'File Excel'}</strong></div>
-          <div>Đã đọc được: <strong style="font-size: 15px; color: #047857;">${imported.length}</strong> người bệnh trong bảng tính.</div>
-          <div style="margin-top: 4px; color: #374151;">Danh sách hiện tại trên máy đang có <strong>${curCount}</strong> người bệnh.</div>
+        <div style="font-size: 13.5px; line-height: 1.5; color: var(--text-main);">
+          <div>Nguồn dữ liệu: <strong>${safeSourceName}</strong></div>
+          <div>Đã đọc được: <strong style="font-size: 15px; color: var(--accent, #047857);">${imported.length}</strong> người bệnh trong bảng tính.</div>
+          <div style="margin-top: 4px; color: var(--text-muted);">Danh sách hiện tại trên máy đang có <strong>${curCount}</strong> người bệnh.</div>
         </div>
       </div>
 
-      <div style="background: var(--bg-card, #f8fafc); border: 1px solid var(--border-color, #e2e8f0); border-radius: 8px; padding: 12px 14px; font-size: 13px;">
+      <div style="background: var(--bg-card, var(--bg-surface)); border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 12px 14px; font-size: 13px;">
         <div style="font-weight: 700; margin-bottom: 8px; color: var(--text-main); display: flex; align-items: center; gap: 6px;">
           <span>🔍 Phân tích trùng lặp thông minh:</span>
         </div>
         <div style="display: flex; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
-          <span style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 13px;">
+          <span style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: var(--text-main); padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 13px;">
             ➕ ${newCount} ca mới chưa có
           </span>
-          <span style="background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 13px;">
+          <span style="background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--text-main); padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 13px;">
             🔄 ${existingMatchCount} ca đã có trong danh sách
           </span>
         </div>
@@ -1574,6 +1598,11 @@ class MedWardApp {
     let list = [...(CONFIG.CUSTOM_ABBREVIATIONS || [])];
 
     if (editId) {
+      const dupOther = list.find(x => x.id !== editId && x.abbr.toLowerCase() === abbr);
+      if (dupOther) {
+        alert(`Từ viết tắt "${abbr}" đã tồn tại trong danh sách cá nhân!`);
+        return;
+      }
       const idx = list.findIndex(x => x.id === editId);
       if (idx !== -1) {
         list[idx] = { ...list[idx], abbr, full, desc, category, updated_at: new Date().toISOString() };
@@ -1645,6 +1674,16 @@ class MedWardApp {
         window.showToast('✓ Đã khôi phục từ điển viết tắt về mặc định!');
       }
     }
+  }
+
+  escape(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   renderAbbreviationList() {
@@ -1922,6 +1961,10 @@ window.showToast = function(input) {
 window.updateSaveStatus = function(msg, type = 'saved') {
   const statusEl = document.getElementById('saveStatus');
   if (!statusEl) return;
+  if (window._saveStatusTimer) {
+    clearTimeout(window._saveStatusTimer);
+    window._saveStatusTimer = null;
+  }
   statusEl.innerText = msg;
   statusEl.className = 'status-tag highlight';
   if (type === 'saving') {
@@ -1929,7 +1972,8 @@ window.updateSaveStatus = function(msg, type = 'saved') {
     return;
   }
   statusEl.style.color = '';
-  setTimeout(() => {
+  window._saveStatusTimer = setTimeout(() => {
+    window._saveStatusTimer = null;
     statusEl.className = 'status-tag';
     statusEl.style.color = '';
     if (window.authController?.updateCloudStatusUI && window.supabaseService?.getConnectionStatus) {
