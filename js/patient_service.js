@@ -323,6 +323,7 @@ class PatientController {
 
     let changeCount = 0;
     const conflictedNames = [];
+    const pendingToPush = [];
     const localMap = new Map();
     this.patientList.forEach(p => localMap.set(p.id, p));
 
@@ -392,7 +393,7 @@ class PatientController {
             changeCount++;
           } else {
             mergedList.push(localP);
-            window.supabaseService.savePatient(localP, isoDate).catch(() => {});
+            pendingToPush.push(localP);
           }
         }
         localMap.delete(cloudP.id);
@@ -426,9 +427,15 @@ class PatientController {
 
       if (shouldKeepAndSync) {
         mergedList.push(localP);
-        window.supabaseService.savePatient(localP, isoDate).catch(() => {});
+        pendingToPush.push(localP);
       } else {
         changeCount++;
+      }
+    }
+
+    if (pendingToPush.length > 0) {
+      for (const localP of pendingToPush) {
+        await window.supabaseService.savePatient(localP, isoDate).catch(() => {});
       }
     }
 
@@ -787,7 +794,41 @@ class PatientController {
           const cloudAll = await window.supabaseService.fetchPatients(null, reqDate);
           if (cloudAll && Array.isArray(cloudAll)) {
             const deletedTombstones = window.supabaseService.getDeletedTombstoneIds();
+            const pendingSyncIds = window.supabaseService.getPendingSyncIds();
             data = cloudAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id));
+
+            // Bảo toàn các thay đổi offline chưa đẩy lên Cloud khi xem Toàn Khoa
+            if (pendingSyncIds.size > 0) {
+              const allDocs = window.authController?.getKnownDoctors?.() || [CONFIG.DEFAULT_DEMO_DOCTOR];
+              const dataMap = new Map(data.map(p => [p.id, p]));
+              for (const d of allDocs) {
+                let localRaw = [];
+                try {
+                  const rawStr = localStorage.getItem(this.getDoctorSpaceKey(d.id));
+                  if (rawStr) localRaw = JSON.parse(rawStr) || [];
+                } catch (e) { }
+                for (const localP of localRaw) {
+                  if (!localP?.id || localP.is_deleted || deletedTombstones.has(localP.id)) continue;
+                  if (!pendingSyncIds.has(localP.id)) continue;
+                  const cloudP = dataMap.get(localP.id);
+                  if (!cloudP) {
+                    data.push(localP);
+                    dataMap.set(localP.id, localP);
+                    window.supabaseService.savePatient(localP, reqDate).catch(() => { });
+                  } else {
+                    const localTime = new Date(localP.updated_at || localP.client_updated_at || 0).getTime();
+                    const cloudTime = new Date(cloudP.updated_at || cloudP.client_updated_at || 0).getTime();
+                    if (localTime >= cloudTime) {
+                      const idx = data.findIndex(x => x.id === localP.id);
+                      if (idx >= 0) data[idx] = localP;
+                      window.supabaseService.savePatient(localP, reqDate).catch(() => { });
+                    } else {
+                      window.supabaseService.clearPendingSync(localP.id);
+                    }
+                  }
+                }
+              }
+            }
           }
         } catch (err) {
           console.warn('Lưu ý kết nối Cloud (Toàn Khoa):', err);
@@ -3544,8 +3585,9 @@ class PatientController {
 
     this.patientList[idx].updated_at = new Date().toISOString();
 
-    // 2. Lưu ngay vào localStorage (phòng ngừa F5/đóng tab)
+    // 2. Lưu ngay vào localStorage và đánh dấu pendingSync (bảo vệ trong khoảng debounce 800ms)
     this.saveLocalCache();
+    window.supabaseService?.markPendingSync?.(patientId);
 
     // 3. Báo trạng thái đang lưu
     if (window.updateSaveStatus) {
@@ -5943,8 +5985,8 @@ class PatientController {
     // Đồng bộ lên Supabase Cloud (Tuyệt đối không xóa bất kỳ bệnh nhân hay dữ liệu cũ nào)
     if (window.supabaseService) {
       const { doctor, isAll } = this.getEffectiveDoctor();
-      // Đồng bộ danh sách ngày hôm nay
-      window.supabaseService.syncBatchPatients(this.patientList, todayIso, {
+      // Đồng bộ danh sách ngày hôm nay và chờ hoàn tất để tránh đụng độ với syncWithCloudOnResume
+      await window.supabaseService.syncBatchPatients(this.patientList, todayIso, {
         isFullReplace: false,
         doctor,
         isAll
@@ -6001,7 +6043,7 @@ class PatientController {
   }
 
   // 7. THEO DÕI 0H REALTIME (KHI BÁC SĨ MỞ MÁY QUA ĐÊM)
-  checkMidnightRollover() {
+  async checkMidnightRollover() {
     const todayIso = this.getTodayIso();
     const lastActive = localStorage.getItem('medward_last_active_date');
     if (lastActive && lastActive !== todayIso) {
@@ -6010,13 +6052,14 @@ class PatientController {
       const d2 = new Date(todayIso);
       let diffDays = Math.round((d2 - d1) / (1000 * 60 * 60 * 24));
       if (isNaN(diffDays) || diffDays < 1) diffDays = 1;
-      this.performSmartDailyRollover(diffDays, lastActive, todayIso, false).then(() => {
+      try {
+        await this.performSmartDailyRollover(diffDays, lastActive, todayIso, false);
         if (window.authController?.isLoggedIn && window.supabaseService?.maybeAutoPurgeOldData) {
           setTimeout(() => {
             window.supabaseService.maybeAutoPurgeOldData().catch(() => {});
           }, 2000);
         }
-      }).catch(() => {});
+      } catch (e) { }
       return;
     }
     // Kể cả khi chưa cần rollover, nếu đã sang ngày dương lịch mới -> tự động re-render để nhảy ngày SXH & Kháng sinh

@@ -27,8 +27,10 @@ class MedWardApp {
     // 1. Khi người dùng mở lại tab hoặc mở lại màn hình điện thoại (Wake-up / Resume)
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        setTimeout(() => {
-          window.patientController?.checkMidnightRollover?.();
+        setTimeout(async () => {
+          try {
+            await window.patientController?.checkMidnightRollover?.();
+          } catch (e) {}
           window.patientController?.syncWithCloudOnResume?.(false);
         }, 150);
       }
@@ -1928,10 +1930,14 @@ window.updateSaveStatus = function(msg, type = 'saved') {
   }
   statusEl.style.color = '';
   setTimeout(() => {
-    const isCloud = window.supabaseService?.isCloudEnabled;
-    statusEl.innerText = isCloud ? '🟢 Cloud Realtime kết nối tốt (Đã đồng bộ)' : '🟢 Lưu trữ bộ nhớ thiết bị (Tự động lưu)';
     statusEl.className = 'status-tag';
     statusEl.style.color = '';
+    if (window.authController?.updateCloudStatusUI && window.supabaseService?.getConnectionStatus) {
+      window.authController.updateCloudStatusUI(window.supabaseService.getConnectionStatus());
+    } else {
+      const isCloud = window.supabaseService?.isCloudEnabled;
+      statusEl.innerText = isCloud ? '🟢 Cloud Realtime kết nối tốt (Đã đồng bộ)' : '🟢 Lưu trữ bộ nhớ thiết bị (Tự động lưu)';
+    }
   }, 3500);
 };
 

@@ -29,7 +29,9 @@ create table if not exists public.profiles (
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
-create index if not exists idx_profiles_username on public.profiles(username);
+-- username đã có unique constraint (profiles_username_key) -> chỉ cần expression index lower(username) & email
+create index if not exists idx_profiles_lower_username on public.profiles(lower(username));
+create index if not exists idx_profiles_email on public.profiles(email) where email is not null and email <> '';
 create index if not exists idx_profiles_role on public.profiles(role);
 
 -- ==============================================================================
@@ -48,7 +50,7 @@ create table if not exists public.work_days (
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
-create index if not exists idx_work_days_status on public.work_days(status);
+create index if not exists idx_work_days_active_date on public.work_days(report_date desc) where status = 'active';
 
 -- ==============================================================================
 -- 4. BẢNG DANH SÁCH BỆNH NHÂN & Y LỆNH (PATIENTS)
@@ -114,13 +116,14 @@ alter table public.patients alter column patient_uid set not null;
 alter table public.patients add column if not exists dengue_trends jsonb default '[]'::jsonb;
 alter table public.patients add column if not exists clinical_dates jsonb default '{}'::jsonb;
 
--- INDEXES TỐI ƯU TRUY VẤN THEO NGÀY VÀ BÁC SĨ
-create index if not exists idx_patients_patient_uid on public.patients(patient_uid);
+-- INDEXES TỐI ƯU TRUY VẤN THEO NGÀY, BÁC SĨ, ROLLOVER & RETENTION (SUPABASE BEST PRACTICES)
 create unique index if not exists idx_patients_uid_report_date on public.patients(patient_uid, report_date);
-create index if not exists idx_patients_report_date on public.patients(report_date);
-create index if not exists idx_patients_date_doctor on public.patients(report_date, doctor_id);
+create index if not exists idx_patients_report_date_order on public.patients(report_date, sort_order, created_at);
+create index if not exists idx_patients_date_doctor_active on public.patients(report_date, doctor_id, sort_order) where is_deleted = false;
 create index if not exists idx_patients_date_deleted on public.patients(report_date, is_deleted);
-create index if not exists idx_patients_handover_status on public.patients(handover_status);
+create index if not exists idx_patients_active_rollover on public.patients(report_date desc, sort_order asc) where is_deleted = false and (is_discharged is null or is_discharged = false);
+create index if not exists idx_patients_purgeable_date on public.patients(report_date desc) where is_deleted = true or is_discharged = true;
+create index if not exists idx_patients_handover_active on public.patients(report_date, handover_status) where is_deleted = false and handover_status <> 'none';
 
 -- ==============================================================================
 -- 5. BẢNG NHẬT KÝ BÀN GIAO TRỰC TOÀN KHOA (HANDOVER_LOGS)
@@ -143,6 +146,7 @@ create table if not exists public.handover_logs (
 );
 
 create index if not exists idx_handover_logs_date on public.handover_logs(report_date);
+create index if not exists idx_handover_logs_patient_id on public.handover_logs(patient_id);
 
 -- ==============================================================================
 -- 6. BẢNG THIẾT LẬP KHOA PHÒNG & TIÊU ĐỀ (DEPARTMENT_SETTINGS)
@@ -158,6 +162,8 @@ create table if not exists public.department_settings (
   updated_by uuid,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
+
+create index if not exists idx_department_settings_updated_at on public.department_settings(updated_at desc);
 
 -- ==============================================================================
 -- 7. CẤP QUYỀN TRUY CẬP (GRANTS) — CHẶN ANON TRUY CẬP TRỰC TIẾP BẢNG LÂM SÀNG
@@ -185,27 +191,27 @@ alter table public.department_settings enable row level security;
 drop policy if exists "Profiles access policy" on public.profiles;
 drop policy if exists "Profiles authenticated policy" on public.profiles;
 create policy "Profiles authenticated policy" on public.profiles
-  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
 
 drop policy if exists "Work days access policy" on public.work_days;
 drop policy if exists "Work days authenticated policy" on public.work_days;
 create policy "Work days authenticated policy" on public.work_days
-  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
 
 drop policy if exists "Patients access policy" on public.patients;
 drop policy if exists "Patients authenticated policy" on public.patients;
 create policy "Patients authenticated policy" on public.patients
-  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
 
 drop policy if exists "Handover logs access policy" on public.handover_logs;
 drop policy if exists "Handover logs authenticated policy" on public.handover_logs;
 create policy "Handover logs authenticated policy" on public.handover_logs
-  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
 
 drop policy if exists "Department settings access policy" on public.department_settings;
 drop policy if exists "Department settings authenticated policy" on public.department_settings;
 create policy "Department settings authenticated policy" on public.department_settings
-  for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+  for all to authenticated using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
 
 -- ==============================================================================
 -- 9. KÍCH HOẠT REPLICA IDENTITY FULL & SUPABASE REALTIME AN TOÀN
@@ -248,7 +254,10 @@ end $$;
 -- 10. TRIGGERS TỰ ĐỘNG CẬP NHẬT UPDATED_AT & TĂNG VERSION
 -- ==============================================================================
 create or replace function public.handle_patient_sync_version()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = public
+as $$
 begin
   new.updated_at = timezone('utc'::text, now());
   if old is not null then
@@ -256,7 +265,7 @@ begin
   end if;
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 drop trigger if exists set_patients_version_sync on public.patients;
 create trigger set_patients_version_sync
@@ -264,12 +273,15 @@ create trigger set_patients_version_sync
   for each row execute function public.handle_patient_sync_version();
 
 create or replace function public.handle_general_updated_at()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = public
+as $$
 begin
   new.updated_at = timezone('utc'::text, now());
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
@@ -302,6 +314,7 @@ create or replace function public.purge_old_medical_data(keep_previous_days inte
 returns jsonb
 language plpgsql
 security definer
+set search_path = public
 as $$
 declare
   v_today date := (now() at time zone 'Asia/Ho_Chi_Minh')::date;
@@ -311,6 +324,10 @@ declare
   v_deleted_patients integer := 0;
   v_deleted_work_days integer := 0;
 begin
+  if current_user = 'authenticated' and (select auth.uid()) is null then
+    raise exception 'Authentication required';
+  end if;
+
   delete from public.handover_logs where report_date < v_cutoff;
   get diagnostics v_deleted_logs = row_count;
 

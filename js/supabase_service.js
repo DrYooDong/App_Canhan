@@ -28,10 +28,15 @@ class SupabaseService {
     this._realtimeSeq = 0;
     this._connectingSince = 0;
     this._sessionAttempted = false;
+    this._sessionPromise = null;
+    this._realtimeSubscribedWithAuth = false;
+    this.hasAuthSession = false;
+    this.lastSyncError = null;
     this.supportsDengueTrendsCol = true;
     this.supportsClinicalDatesCol = true;
     this.supportsPatientUidCol = true;
     this.lastLocalSaveTimestamp = 0;
+    this.SAFE_PROFILE_COLS = 'id, email, username, full_name, title, department, hospital, phone, role, is_active, storage_limit_mb, created_at, updated_at';
 
     this.init();
   }
@@ -351,12 +356,31 @@ class SupabaseService {
         this.isCloudEnabled = true;
 
         // Đảm bảo session xác thực để thỏa mãn RLS Supabase
-        await this.ensureSession();
+        const initSession = await this.ensureSession();
+        this.hasAuthSession = !!initSession;
+        if (initSession?.access_token && this.client.realtime?.setAuth) {
+          try { this.client.realtime.setAuth(initSession.access_token); } catch (e) { }
+        }
         this.setupRealtimeSubscription();
 
         this.client.auth.onAuthStateChange(async (event, session) => {
           this._cachedUser = null;
           this._cachedUserAt = 0;
+          const hadAuth = this.hasAuthSession;
+          this.hasAuthSession = !!session;
+          if (session?.access_token) {
+            this.lastSyncError = null;
+            if (this.client?.realtime?.setAuth) {
+              try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
+            }
+            if (!hadAuth || !this._realtimeSubscribedWithAuth || event === 'SIGNED_IN') {
+              this.setupRealtimeSubscription();
+            }
+          } else if (event === 'SIGNED_OUT') {
+            if (this.client?.realtime?.setAuth) {
+              try { this.client.realtime.setAuth(''); } catch (e) { }
+            }
+          }
           this.notifyStateChange();
           if (window.authController) {
             window.authController.currentUser = await this.getCurrentUser();
@@ -364,16 +388,56 @@ class SupabaseService {
           }
         });
       } catch (err) {
+        this.lastSyncError = this._formatSyncError(err);
         console.warn('Lưu ý khởi tạo Supabase:', err?.message || err);
       }
     }
     this.notifyStateChange();
   }
 
+  _formatSyncError(err) {
+    if (!err) return null;
+    const code = String(err.code || '').toUpperCase();
+    const msg = String(err.message || err.details || err || '').trim();
+    const lower = msg.toLowerCase();
+    if (code === '42501' || lower.includes('permission denied') || lower.includes('row-level security')) {
+      return 'Chưa có phiên xác thực Supabase (RLS 42501). Hãy bật Anonymous sign-ins hoặc tắt Confirm email trên Supabase Dashboard.';
+    }
+    if (code === 'PGRST102' || lower.includes('all object keys must match')) {
+      return 'Cấu trúc dữ liệu đồng bộ không đồng nhất (PGRST102).';
+    }
+    if (code === '23505' || lower.includes('duplicate key')) {
+      return 'Xung đột khóa duy nhất bản ghi ngày làm việc (23505).';
+    }
+    if (lower.includes('anonymous sign-ins are disabled') || lower.includes('email not confirmed')) {
+      return 'Supabase Auth đang tắt Anonymous sign-ins và bật Confirm email.';
+    }
+    if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('offline')) {
+      return 'Mất kết nối mạng tới Supabase Cloud.';
+    }
+    return msg || 'Lỗi đồng bộ Supabase Cloud';
+  }
+
   _buildAuthPassword(username, pin) {
     const u = String(username || 'doctor').toLowerCase().trim();
     const p = String(pin || '').trim();
     return `MW#${u}#${p}`;
+  }
+
+  async updateAuthPasswordForPin(username, newPin) {
+    if (!this.isCloudEnabled || !this.client || !username || !newPin) return { error: null };
+    try {
+      const { data: { session } } = await this.client.auth.getSession();
+      if (!session || session.user?.is_anonymous) return { error: null };
+      const derivedPwd = this._buildAuthPassword(username, newPin);
+      const { error } = await this.client.auth.updateUser({ password: derivedPwd });
+      if (!error) {
+        try { sessionStorage.setItem('medward_session_pin', String(newPin).trim()); } catch (e) { }
+      }
+      return { error: error || null };
+    } catch (e) {
+      return { error: e };
+    }
   }
 
   _isMissingRpcError(err) {
@@ -388,9 +452,19 @@ class SupabaseService {
    */
   async ensureAuthenticatedSession(doctor = null, pin = null) {
     if (!this.client) return null;
+    if (pin) {
+      try { sessionStorage.setItem('medward_session_pin', String(pin).trim()); } catch (e) { }
+    }
     try {
       const { data: { session } } = await this.client.auth.getSession();
-      if (session) return session;
+      if (session) {
+        this.hasAuthSession = true;
+        this.lastSyncError = null;
+        if (session.access_token && this.client.realtime?.setAuth) {
+          try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
+        }
+        return session;
+      }
 
       const targetDoc = doctor || window.authController?.getActiveDoctor?.() || CONFIG.DEFAULT_DEMO_DOCTOR;
       const username = String(targetDoc?.username || '').toLowerCase().trim();
@@ -398,7 +472,11 @@ class SupabaseService {
       const authEmail = (rawEmail && rawEmail.includes('@') && !rawEmail.endsWith('@medward.local'))
         ? rawEmail
         : (username ? this.usernameToEmail(username) : '');
-      const cleanPin = String(pin || localStorage.getItem('medward_doctor_pin') || targetDoc?.pin || '').trim();
+      const sessionPin = (() => {
+        try { return sessionStorage.getItem('medward_session_pin') || ''; } catch (e) { return ''; }
+      })();
+      const cleanPin = String(pin || sessionPin || localStorage.getItem('medward_doctor_pin') || targetDoc?.pin || '').trim();
+      let authFailHint = null;
 
       if (authEmail && cleanPin) {
         const derivedPwd = this._buildAuthPassword(username || this.extractUsername(authEmail), cleanPin);
@@ -409,9 +487,16 @@ class SupabaseService {
           const { data, error } = await this.client.auth.signInWithPassword({ email: authEmail, password: pwd });
           if (!error && data?.session) {
             this._cachedUser = null;
+            this.hasAuthSession = true;
+            this.lastSyncError = null;
+            if (data.session.access_token && this.client.realtime?.setAuth) {
+              try { this.client.realtime.setAuth(data.session.access_token); } catch (e) { }
+            }
             this.setupRealtimeSubscription();
+            this.notifyStateChange();
             return data.session;
           }
+          if (error) authFailHint = error;
         }
 
         // Chưa có tài khoản trong auth.users -> tự động đăng ký (hoạt động khi tắt "Confirm email" trên Supabase)
@@ -428,8 +513,19 @@ class SupabaseService {
         });
         if (!signUpErr && signUpData?.session) {
           this._cachedUser = null;
+          this.hasAuthSession = true;
+          this.lastSyncError = null;
+          if (signUpData.session.access_token && this.client.realtime?.setAuth) {
+            try { this.client.realtime.setAuth(signUpData.session.access_token); } catch (e) { }
+          }
           this.setupRealtimeSubscription();
+          this.notifyStateChange();
           return signUpData.session;
+        }
+        if (!signUpErr && signUpData?.user && !signUpData?.session) {
+          authFailHint = new Error('Email not confirmed: cần tắt Confirm email hoặc bật Allow anonymous sign-ins trên Supabase Dashboard.');
+        } else if (signUpErr) {
+          authFailHint = signUpErr;
         }
       }
 
@@ -438,28 +534,61 @@ class SupabaseService {
         const { data: anonData, error: anonErr } = await this.client.auth.signInAnonymously();
         if (!anonErr && anonData?.session) {
           this._cachedUser = null;
+          this.hasAuthSession = true;
+          this.lastSyncError = null;
+          if (anonData.session.access_token && this.client.realtime?.setAuth) {
+            try { this.client.realtime.setAuth(anonData.session.access_token); } catch (e) { }
+          }
           this.setupRealtimeSubscription();
+          this.notifyStateChange();
           return anonData.session;
         }
+        if (anonErr) authFailHint = anonErr;
+      }
+
+      this.hasAuthSession = false;
+      if (authFailHint) {
+        this.lastSyncError = this._formatSyncError(authFailHint);
+        this.notifyStateChange();
       }
     } catch (e) {
-      // Không chặn luồng làm việc offline
+      this.hasAuthSession = false;
+      this.lastSyncError = this._formatSyncError(e);
+      this.notifyStateChange();
     }
     return null;
   }
 
-  // Đảm bảo có phiên xác thực hợp lệ trên cả Laptop và Mobile
-  async ensureSession() {
+  // Đảm bảo có phiên xác thực hợp lệ trên cả Laptop và Mobile (dùng single-flight promise chống race condition)
+  async ensureSession(forceRetry = false) {
     if (!this.client) return null;
     try {
       const { data: { session } } = await this.client.auth.getSession();
-      if (session) return session;
+      if (session) {
+        this.hasAuthSession = true;
+        return session;
+      }
 
-      if (this._sessionAttempted && (Date.now() - (this._lastSessionAttempt || 0) < 15000)) return null;
+      // Nếu đang có 1 luồng xác thực chạy dở -> cùng chờ kết quả thay vì trả về null sớm
+      if (this._sessionPromise) {
+        return await this._sessionPromise;
+      }
+
+      if (!forceRetry && this._sessionAttempted && (Date.now() - (this._lastSessionAttempt || 0) < 15000)) {
+        return null;
+      }
+
       this._sessionAttempted = true;
-      this._lastSessionAttempt = Date.now();
-
-      return await this.ensureAuthenticatedSession();
+      this._sessionPromise = (async () => {
+        try {
+          const s = await this.ensureAuthenticatedSession();
+          this._lastSessionAttempt = Date.now();
+          return s;
+        } finally {
+          this._sessionPromise = null;
+        }
+      })();
+      return await this._sessionPromise;
     } catch (e) {
       // Bỏ qua lỗi kết nối phiên để không gây nghẽn truy vấn dữ liệu
     }
@@ -559,6 +688,10 @@ class SupabaseService {
     return {
       isCloud: this.isCloudEnabled,
       isSyncing: this.isSyncing,
+      hasAuthSession: !!this.hasAuthSession,
+      lastSyncError: this.lastSyncError || null,
+      pendingSyncCount: this.getPendingSyncIds().size,
+      pendingDeleteCount: this.getPendingDeleteIds().size,
       lastSyncedAt: this.lastSyncedAt,
       realtimeStatus: this.realtimeStatus,
       clientId: this.clientId,
@@ -640,6 +773,7 @@ class SupabaseService {
     try {
       this.realtimeStatus = 'CONNECTING';
       this._connectingSince = Date.now();
+      this._realtimeSubscribedWithAuth = !!this.hasAuthSession;
       this.notifyStateChange();
 
       const channel = this.client
@@ -742,10 +876,13 @@ class SupabaseService {
         .order('created_at', { ascending: true });
 
       if (error) throw error;
+      this.lastSyncError = null;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
       return data || [];
     } catch (e) {
+      this.lastSyncError = this._formatSyncError(e);
+      this.notifyStateChange();
       console.warn(`Lỗi kéo dữ liệu ngày ${isoDate} từ Cloud:`, e);
       return null;
     }
@@ -812,7 +949,9 @@ class SupabaseService {
       if (error) throw error;
 
       if (data && data.user) {
-        const profilePayload = {
+        await this.upsertDoctorProfile({
+          id: data.user.id,
+          profile_uuid: data.user.id,
           email: data.user.email,
           username: cleanUsername,
           full_name: doctorData.full_name || '',
@@ -822,22 +961,7 @@ class SupabaseService {
           phone: doctorData.phone || '',
           role: doctorData.role || 'doctor',
           pin: doctorData.pin || '123456'
-        };
-        const { error: profileErr } = await this.client
-          .from('profiles')
-          .upsert({ id: data.user.id, ...profilePayload });
-        if (profileErr) {
-          // 23505: username đã tồn tại (hồ sơ tạo trước từ danh bạ bác sĩ) -> cập nhật theo username
-          if (profileErr.code === '23505') {
-            const { error: updErr } = await this.client
-              .from('profiles')
-              .update(profilePayload)
-              .eq('username', cleanUsername);
-            if (updErr) console.warn('Lưu ý cập nhật hồ sơ bác sĩ sau đăng ký:', updErr?.message || updErr);
-          } else {
-            console.warn('Lưu ý tạo hồ sơ bác sĩ sau đăng ký:', profileErr?.message || profileErr);
-          }
-        }
+        });
       }
 
       return { data, error: null };
@@ -872,11 +996,17 @@ class SupabaseService {
   }
 
   async signOut() {
+    try { sessionStorage.removeItem('medward_session_pin'); } catch (e) { }
+    this.hasAuthSession = false;
+    this._cachedUser = null;
+    this._cachedUserAt = 0;
     if (!this.isCloudEnabled || !this.client) {
       localStorage.removeItem(CONFIG.STORAGE_KEYS.AUTH_USER);
       return { error: null };
     }
-    return await this.client.auth.signOut();
+    const res = await this.client.auth.signOut();
+    this.notifyStateChange();
+    return res;
   }
 
   async getCurrentUser() {
@@ -895,7 +1025,7 @@ class SupabaseService {
 
       let { data: profile } = await this.client
         .from('profiles')
-        .select('*')
+        .select(this.SAFE_PROFILE_COLS)
         .eq('id', user.id)
         .maybeSingle();
 
@@ -903,7 +1033,7 @@ class SupabaseService {
       if (!profile && user.email) {
         const { data: byEmail } = await this.client
           .from('profiles')
-          .select('*')
+          .select(this.SAFE_PROFILE_COLS)
           .eq('email', user.email)
           .limit(1);
         if (Array.isArray(byEmail) && byEmail.length > 0) profile = byEmail[0];
@@ -952,6 +1082,7 @@ class SupabaseService {
     }
 
     try {
+      await this.ensureSession();
       const { data, error } = await this.client
         .from('profiles')
         .upsert({
@@ -959,7 +1090,7 @@ class SupabaseService {
           ...profileData,
           updated_at: new Date().toISOString()
         })
-        .select()
+        .select(this.SAFE_PROFILE_COLS)
         .single();
 
       return { data, error };
@@ -1116,6 +1247,7 @@ class SupabaseService {
   async deleteDoctorProfile(doc) {
     if (!this.isCloudEnabled || !this.client || !doc) return { success: true };
     try {
+      await this.ensureSession();
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       let query = this.client.from('profiles').delete();
       if (doc.profile_uuid && uuidRegex.test(doc.profile_uuid)) {
@@ -1141,6 +1273,7 @@ class SupabaseService {
   async fetchDepartmentSettings() {
     if (!this.isCloudEnabled || !this.client) return null;
     try {
+      await this.ensureSession();
       const { data, error } = await this.client
         .from('department_settings')
         .select('*')
@@ -1157,6 +1290,7 @@ class SupabaseService {
   async saveDepartmentSettings(meta) {
     if (!this.isCloudEnabled || !this.client || !meta) return { data: null, error: null };
     try {
+      await this.ensureSession();
       const existing = await this.fetchDepartmentSettings();
       const payload = {
         department: meta.dept || meta.department || 'KHOA NHIỄM',
@@ -1201,6 +1335,7 @@ class SupabaseService {
     if (!this.isCloudEnabled || !this.client) return { data: logEntry, error: null };
 
     try {
+      await this.ensureSession();
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       const payload = {
         report_date: this.formatDateToISO(logEntry.report_date || this.getCurrentWorkDate()),
@@ -1261,6 +1396,7 @@ class SupabaseService {
     const pendingIds = Array.from(this.getPendingDeleteIds());
     if (pendingIds.length === 0) return;
 
+    await this.ensureSession().catch(() => { });
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     const nowIso = new Date().toISOString();
     for (const pid of pendingIds) {
@@ -1347,6 +1483,7 @@ class SupabaseService {
             window.patientController.normalizePatientClsAndOrders(p);
           }
         });
+        this.lastSyncError = null;
         this.isSyncing = false;
         this.lastSyncedAt = new Date();
         this.notifyStateChange();
@@ -1412,8 +1549,10 @@ class SupabaseService {
               });
 
               // Lưu ngay các ca chuyển ngày lên Cloud để thiết bị khác và lần reload sau không bị mất danh sách
-              const rolloverPayloads = activeRecent.map((p, idx) =>
-                this.sanitizePatientForSupabase({ ...p, sort_order: idx }, isoDate)
+              const rolloverPayloads = this._normalizeBatchPayloads(
+                activeRecent.map((p, idx) =>
+                  this.sanitizePatientForSupabase({ ...p, sort_order: idx }, isoDate)
+                )
               );
               if (rolloverPayloads.length > 0) {
                 try {
@@ -1435,13 +1574,32 @@ class SupabaseService {
                   for (let attempt = 0; attempt < 3 && rolloverErr && this.stripUnsupportedColsFromError(rolloverErr, rolloverPayloads); attempt++) {
                     const retryRollover = await this.client
                       .from('patients')
-                      .upsert(rolloverPayloads, { onConflict: 'id', ignoreDuplicates: false })
+                      .upsert(this._normalizeBatchPayloads(rolloverPayloads), { onConflict: 'id', ignoreDuplicates: false })
                       .select();
                     rolloverSaved = retryRollover.data;
                     rolloverErr = retryRollover.error;
                   }
                   if (rolloverErr) {
-                    console.warn('Lưu ý lưu rollover lên Cloud:', rolloverErr?.message || rolloverErr);
+                    console.warn('Lưu ý lưu rollover mẻ lên Cloud, chuyển sang lưu từng ca:', rolloverErr?.message || rolloverErr);
+                    for (const rowPayload of rolloverPayloads) {
+                      try {
+                        let singleRes = await this.client
+                          .from('patients')
+                          .upsert(rowPayload, { onConflict: this.supportsPatientUidCol ? 'patient_uid,report_date' : 'id', ignoreDuplicates: this.supportsPatientUidCol })
+                          .select();
+                        if (singleRes.error && (singleRes.error.code === '42P10' || String(singleRes.error.message || '').includes('ON CONFLICT'))) {
+                          singleRes = await this.client
+                            .from('patients')
+                            .upsert(rowPayload, { onConflict: 'id', ignoreDuplicates: false })
+                            .select();
+                        }
+                        if (singleRes.error) {
+                          this.markPendingSync(rowPayload.id);
+                        }
+                      } catch (singleRollErr) {
+                        this.markPendingSync(rowPayload.id);
+                      }
+                    }
                   } else if (this.supportsPatientUidCol && Array.isArray(rolloverSaved) && rolloverSaved.length < rolloverPayloads.length) {
                     // Thiết bị khác vừa tạo một số ca cho hôm nay trước -> tải lại danh sách chuẩn của hôm nay để khớp ID
                     const { data: canonicalToday } = await this.client
@@ -1459,6 +1617,7 @@ class SupabaseService {
                           window.patientController.normalizePatientClsAndOrders(p);
                         }
                       });
+                      this.lastSyncError = null;
                       this.isSyncing = false;
                       this.lastSyncedAt = new Date();
                       this.notifyStateChange();
@@ -1467,9 +1626,11 @@ class SupabaseService {
                   }
                 } catch (rolloverEx) {
                   console.warn('Lưu ý lưu rollover lên Cloud:', rolloverEx?.message || rolloverEx);
+                  rolloverPayloads.forEach(r => { if (r?.id) this.markPendingSync(r.id); });
                 }
               }
 
+              this.lastSyncError = null;
               this.isSyncing = false;
               this.lastSyncedAt = new Date();
               this.notifyStateChange();
@@ -1481,11 +1642,13 @@ class SupabaseService {
         }
       }
 
+      this.lastSyncError = null;
       this.isSyncing = false;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
       return [];
     } catch (err) {
+      this.lastSyncError = this._formatSyncError(err);
       console.warn(`Lỗi tải dữ liệu bệnh nhân ngày ${isoDate} từ cloud:`, err);
       this.isSyncing = false;
       this.notifyStateChange();
@@ -1517,14 +1680,23 @@ class SupabaseService {
     if (this.supportsPatientUidCol) {
       allowedCols.push('patient_uid');
     }
+    const nullableClearCols = new Set(['handover_at', 'handover_resolved_at']);
     const out = {};
     for (const col of allowedCols) {
       if (p[col] !== undefined && p[col] !== null) {
         out[col] = p[col];
+      } else if (p[col] === null && nullableClearCols.has(col)) {
+        out[col] = null;
       }
     }
-    if (this.supportsDengueTrendsCol && out.dengue_trends !== undefined && !Array.isArray(out.dengue_trends)) {
-      delete out.dengue_trends;
+    if (this.supportsDengueTrendsCol) {
+      if (Array.isArray(out.dengue_trends)) {
+        // giữ nguyên
+      } else if (out.dengue_trends !== undefined) {
+        out.dengue_trends = [];
+      } else {
+        out.dengue_trends = [];
+      }
     }
     if (this.supportsClinicalDatesCol) {
       out.clinical_dates = this.buildClinicalDatesPayload(p);
@@ -1631,6 +1803,62 @@ class SupabaseService {
     return out;
   }
 
+  /**
+   * Chuẩn hóa đồng nhất tập key giữa mọi bản ghi trong 1 mảng bulk upsert
+   * để tránh lỗi PostgREST PGRST102 ("All object keys must match")
+   */
+  _normalizeBatchPayloads(records) {
+    if (!Array.isArray(records) || records.length <= 1) return records;
+    const allKeys = new Set();
+    for (const rec of records) {
+      if (rec && typeof rec === 'object') {
+        Object.keys(rec).forEach(k => allKeys.add(k));
+      }
+    }
+    const keysArr = Array.from(allKeys);
+    return records.map(rec => {
+      const normalized = {};
+      for (const k of keysArr) {
+        normalized[k] = (rec && Object.prototype.hasOwnProperty.call(rec, k) && rec[k] !== undefined)
+          ? rec[k]
+          : null;
+      }
+      return normalized;
+    });
+  }
+
+  _isPatientUidConflictError(err) {
+    if (!err) return false;
+    const msg = String(err.message || err.details || '').toLowerCase();
+    return err.code === '23505' && (msg.includes('patient_uid') || msg.includes('idx_patients_uid_report_date'));
+  }
+
+  async _resolvePatientUidConflict(payload, localPatient = null) {
+    if (!this.client || !payload?.patient_uid || !payload?.report_date) return false;
+    try {
+      const { data: existingByUid } = await this.client
+        .from('patients')
+        .select('id')
+        .eq('patient_uid', payload.patient_uid)
+        .eq('report_date', payload.report_date)
+        .maybeSingle();
+      if (existingByUid?.id && existingByUid.id !== payload.id) {
+        const oldId = payload.id;
+        payload.id = existingByUid.id;
+        if (localPatient) {
+          localPatient.id = existingByUid.id;
+          try { window.patientController?.saveLocalCache?.(); } catch (e) { }
+        }
+        if (oldId) {
+          this.clearPendingSync(oldId);
+          this.recentlySavedPatientIds.set(existingByUid.id, Date.now());
+        }
+        return true;
+      }
+    } catch (e) { }
+    return false;
+  }
+
   async savePatient(patient, targetDate = null) {
     if (!patient) return { data: null, error: new Error('Thiếu thông tin người bệnh') };
     this.lastLocalSaveTimestamp = Date.now();
@@ -1650,6 +1878,8 @@ class SupabaseService {
 
     this.clearDeletedTombstone(patient.id);
     this.clearPendingDelete(patient.id);
+    // Đánh dấu chờ đồng bộ ngay trước khi gọi mạng để không bị mất sửa đổi nếu tắt tab/app giữa chừng
+    this.markPendingSync(patient.id);
 
     this.isSyncing = true;
     this.notifyStateChange();
@@ -1659,7 +1889,6 @@ class SupabaseService {
     this._clearIntentionalEmptyFlag(isoDate, { id: patient.doctor_id, username: patient.doctor_id });
 
     if (!this.isCloudEnabled || !this.client) {
-      this.markPendingSync(patient.id);
       this.isSyncing = false;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
@@ -1676,20 +1905,23 @@ class SupabaseService {
       }
       payload.updated_at = new Date().toISOString();
 
-      // CHẶN KÉO LÙI NGÀY: Nếu ca này đã được chuyển sang ngày mới hơn trên Cloud (VD: đang sửa từ màn hình ngày cũ),
-      // vẫn lưu nội dung lâm sàng nhưng giữ nguyên ngày mới để ca không biến mất khỏi danh sách hôm nay.
-      try {
-        const { data: existingRow } = await this.client
-          .from('patients')
-          .select('report_date, sort_order, is_deleted')
-          .eq('id', payload.id)
-          .maybeSingle();
-        if (existingRow && !existingRow.is_deleted && existingRow.report_date && existingRow.report_date > payload.report_date) {
-          console.warn(`🛡️ [Chặn kéo lùi ngày] Ca ${payload.ten || payload.id} đang ở ngày ${existingRow.report_date} trên Cloud -> giữ nguyên ngày, không chuyển về ${payload.report_date}.`);
-          payload.report_date = existingRow.report_date;
-          if (typeof existingRow.sort_order === 'number') payload.sort_order = existingRow.sort_order;
-        }
-      } catch (guardErr) { }
+      // CHẶN KÉO LÙI NGÀY: Chỉ cần truy vấn kiểm tra khi đang lưu ở ngày lịch sử (< hôm nay),
+      // giúp giảm 50% số lượng round-trip Postgres khi tự động lưu trong ngày hiện hành.
+      const todayIsoGuard = this.getCurrentWorkDate();
+      if (payload.report_date && payload.report_date < todayIsoGuard) {
+        try {
+          const { data: existingRow } = await this.client
+            .from('patients')
+            .select('report_date, sort_order, is_deleted')
+            .eq('id', payload.id)
+            .maybeSingle();
+          if (existingRow && !existingRow.is_deleted && existingRow.report_date && existingRow.report_date > payload.report_date) {
+            console.warn(`🛡️ [Chặn kéo lùi ngày] Ca ${payload.ten || payload.id} đang ở ngày ${existingRow.report_date} trên Cloud -> giữ nguyên ngày, không chuyển về ${payload.report_date}.`);
+            payload.report_date = existingRow.report_date;
+            if (typeof existingRow.sort_order === 'number') payload.sort_order = existingRow.sort_order;
+          }
+        } catch (guardErr) { }
+      }
 
       let { data, error } = await this.client
         .from('patients')
@@ -1707,6 +1939,20 @@ class SupabaseService {
         error = retry.error;
       }
 
+      // Xử lý xung đột unique index (patient_uid, report_date) khi 2 máy cùng rollover tạo 2 UUID khác nhau
+      if (error && this.supportsPatientUidCol && this._isPatientUidConflictError(error)) {
+        const resolved = await this._resolvePatientUidConflict(payload, patient);
+        if (resolved) {
+          const retryUid = await this.client
+            .from('patients')
+            .upsert(payload, { onConflict: 'id' })
+            .select()
+            .single();
+          data = retryUid.data;
+          error = retryUid.error;
+        }
+      }
+
       if (error) throw error;
 
       this.clearPendingSync(patient.id);
@@ -1716,11 +1962,13 @@ class SupabaseService {
         if (data.report_date) patient.report_date = data.report_date;
       }
 
+      this.lastSyncError = null;
       this.isSyncing = false;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
       return { data: data || patient, error: null };
     } catch (err) {
+      this.lastSyncError = this._formatSyncError(err);
       console.warn('Lưu ý lưu bệnh nhân lên cloud:', err?.message || err);
       this.markPendingSync(patient.id);
       this.isSyncing = false;
@@ -1793,8 +2041,9 @@ class SupabaseService {
         return item;
       });
 
-      // Khử trùng lặp ID trong cùng 1 request (khớp đúng index rawSources)
+      // Khử trùng lặp ID và (patient_uid, report_date) trong cùng 1 request (tránh lỗi 21000 / 23505)
       const seenIds = new Set();
+      const seenUidDates = new Set();
       let deduplicatedRecords = [];
       for (let i = 0; i < rawRecords.length; i++) {
         const item = rawRecords[i];
@@ -1804,6 +2053,14 @@ class SupabaseService {
           if (rawSources[i]) rawSources[i].id = item.id;
         }
         seenIds.add(String(item.id).toLowerCase());
+        if (this.supportsPatientUidCol && item.patient_uid) {
+          const uidDateKey = `${String(item.patient_uid).toLowerCase()}::${item.report_date}`;
+          if (seenUidDates.has(uidDateKey)) {
+            item.patient_uid = item.id;
+            if (rawSources[i]) rawSources[i].patient_uid = item.patient_uid;
+          }
+          seenUidDates.add(`${String(item.patient_uid).toLowerCase()}::${item.report_date}`);
+        }
         deduplicatedRecords.push(item);
       }
 
@@ -1841,11 +2098,15 @@ class SupabaseService {
             }
           }
 
-          const cloudRows = await this._fetchPatientsByIds(deduplicatedRecords.map(r => r.id));
+          const checkStale = !options?.isFullReplace && !options?.preferLocal;
+          const todayIsoBatch = this.getCurrentWorkDate();
+          const needDateGuard = deduplicatedRecords.some(r => r.report_date && r.report_date < todayIsoBatch);
+          const cloudRows = (checkStale || needDateGuard)
+            ? await this._fetchPatientsByIds(deduplicatedRecords.map(r => r.id))
+            : [];
           if (cloudRows && cloudRows.length > 0) {
             const cloudMap = new Map(cloudRows.map(r => [String(r.id).toLowerCase(), r]));
             const pendingSyncNow = this.getPendingSyncIds();
-            const checkStale = !options?.isFullReplace && !options?.preferLocal;
             const skipIdx = new Set();
             let dateGuardCount = 0;
             for (let i = 0; i < deduplicatedRecords.length; i++) {
@@ -1905,17 +2166,27 @@ class SupabaseService {
       let batchFailureError = null;
 
       if (deduplicatedRecords.length > 0) {
+        // Đảm bảo không còn trùng ID sau bước ánh xạ uidToId và đồng nhất tập key chống PGRST102
+        const finalIdSet = new Set();
+        deduplicatedRecords = deduplicatedRecords.filter(r => {
+          const k = String(r.id).toLowerCase();
+          if (finalIdSet.has(k)) return false;
+          finalIdSet.add(k);
+          return true;
+        });
+        const batchPayloads = this._normalizeBatchPayloads(deduplicatedRecords);
+
         let upsertSuccess = false;
         try {
           let { data, error: upsertError } = await this.client
             .from('patients')
-            .upsert(deduplicatedRecords, { onConflict: 'id', ignoreDuplicates: false })
+            .upsert(batchPayloads, { onConflict: 'id', ignoreDuplicates: false })
             .select();
 
-          for (let attempt = 0; attempt < 3 && upsertError && this.stripUnsupportedColsFromError(upsertError, deduplicatedRecords); attempt++) {
+          for (let attempt = 0; attempt < 3 && upsertError && this.stripUnsupportedColsFromError(upsertError, batchPayloads); attempt++) {
             const retryBatch = await this.client
               .from('patients')
-              .upsert(deduplicatedRecords, { onConflict: 'id', ignoreDuplicates: false })
+              .upsert(this._normalizeBatchPayloads(batchPayloads), { onConflict: 'id', ignoreDuplicates: false })
               .select();
             data = retryBatch.data;
             upsertError = retryBatch.error;
@@ -1924,6 +2195,7 @@ class SupabaseService {
           if (!upsertError && data && data.length > 0) {
             syncedData = data;
             upsertSuccess = true;
+            this.lastSyncError = null;
             const syncedMap = new Map(data.map(d => [d.id, d]));
             rawSources.forEach(p => {
               if (!p?.id) return;
@@ -1951,6 +2223,13 @@ class SupabaseService {
               for (let attempt = 0; attempt < 3 && res.error && this.stripUnsupportedColsFromError(res.error, item); attempt++) {
                 res = await this.client.from('patients').upsert(item, { onConflict: 'id' }).select().single();
               }
+              if (res.error && this.supportsPatientUidCol && this._isPatientUidConflictError(res.error)) {
+                const srcMatch = rawSources.find(s => s?.id === item.id);
+                const resolved = await this._resolvePatientUidConflict(item, srcMatch);
+                if (resolved) {
+                  res = await this.client.from('patients').upsert(item, { onConflict: 'id' }).select().single();
+                }
+              }
               if (!res.error) {
                 const savedRow = res.data || item;
                 individuallySaved.push(savedRow);
@@ -1971,6 +2250,9 @@ class SupabaseService {
           }
           if (individuallySaved.length > 0) {
             syncedData = individuallySaved;
+            if (individuallySaved.length === deduplicatedRecords.length) {
+              this.lastSyncError = null;
+            }
           } else {
             throw (batchFailureError || new Error('Đồng bộ danh sách lên Cloud thất bại'));
           }
@@ -2082,6 +2364,7 @@ class SupabaseService {
 
       return { data: syncedData, error: null };
     } catch (err) {
+      this.lastSyncError = this._formatSyncError(err);
       console.warn('Lưu ý đồng bộ Cloud:', err?.message || err);
       patientsArray.forEach(p => { if (p?.id) this.markPendingSync(p.id); });
       this.batchSyncLock = false;
@@ -2282,6 +2565,7 @@ class SupabaseService {
       return this.getCurrentWorkDate();
     }
     try {
+      await this.ensureSession();
       const { data } = await this.client
         .from('work_days')
         .select('*')
@@ -2301,6 +2585,7 @@ class SupabaseService {
     if (!this.isCloudEnabled || !this.client) return;
     const isoDate = this.formatDateToISO(dateStr);
     try {
+      await this.ensureSession();
       await this.client.from('work_days').upsert({
         report_date: isoDate,
         department: 'Khoa Nhiễm',

@@ -56,22 +56,48 @@ function createFakeSupabaseClient(dbRows, options = {}) {
       let filters = [];
       let op = 'select';
       let opPayload = null;
+      let opOptions = null;
+      let selectCols = '*';
       let orderCols = [];
       let limitVal = null;
       let singleMode = false;
+      let maybeSingleMode = false;
 
       const exec = async () => {
         if (simulateOffline) {
           throw new Error('Network offline');
         }
-        if (table !== 'patients') {
-          return { data: [], error: null };
+        if (table === 'profiles') {
+          if (op === 'select' && String(selectCols).trim() === '*') {
+            return { data: null, error: { code: '42501', message: 'permission denied for table profiles' } };
+          }
+          return { data: singleMode || maybeSingleMode ? null : [], error: null };
         }
+        if (table !== 'patients') {
+          return { data: singleMode || maybeSingleMode ? null : [], error: null };
+        }
+
+        const evalOrClause = (row, expr) => {
+          const parts = String(expr || '').split(',').map(s => s.trim()).filter(Boolean);
+          return parts.some(part => {
+            const m = part.match(/^([a-zA-Z0-9_]+)\.(eq|is)\.(.+)$/);
+            if (!m) return false;
+            const [, col, kind, rawVal] = m;
+            if (kind === 'is' && rawVal === 'null') return row[col] === null || row[col] === undefined;
+            if (kind === 'eq') {
+              if (rawVal === 'true') return row[col] === true;
+              if (rawVal === 'false') return row[col] === false;
+              return String(row[col]) === rawVal;
+            }
+            return false;
+          });
+        };
 
         const matchesFilters = (row) => filters.every(f => {
           if (f.type === 'eq') return row[f.col] === f.val;
           if (f.type === 'lt') return String(row[f.col]) < String(f.val);
           if (f.type === 'in') return f.vals.includes(row[f.col]);
+          if (f.type === 'or') return evalOrClause(row, f.expr);
           return true;
         });
 
@@ -89,21 +115,52 @@ function createFakeSupabaseClient(dbRows, options = {}) {
             });
           }
           if (limitVal !== null) rows = rows.slice(0, limitVal);
-          return { data: singleMode ? (rows[0] || null) : rows, error: null };
+          return { data: (singleMode || maybeSingleMode) ? (rows[0] || null) : rows, error: null };
         }
 
         if (op === 'upsert') {
           const items = Array.isArray(opPayload) ? opPayload : [opPayload];
+          // Mô phỏng PostgREST PGRST102: tất cả object trong mảng bulk upsert phải có cùng tập key
+          if (Array.isArray(opPayload) && items.length > 1) {
+            const firstKeys = Object.keys(items[0]).sort().join(',');
+            for (let k = 1; k < items.length; k++) {
+              const curKeys = Object.keys(items[k]).sort().join(',');
+              if (curKeys !== firstKeys) {
+                return {
+                  data: null,
+                  error: { code: 'PGRST102', message: 'All object keys must match' }
+                };
+              }
+            }
+          }
           if (failDengueColOnce && items.some(it => it && 'dengue_trends' in it)) {
             return {
               data: null,
               error: { code: 'PGRST204', message: "Could not find the 'dengue_trends' column of 'patients' in the schema cache" }
             };
           }
+          const conflictMode = opOptions?.onConflict || 'id';
+          const ignoreDuplicates = !!opOptions?.ignoreDuplicates;
           const out = [];
           for (const item of items) {
-            const idx = dbRows.findIndex(r => r.id === item.id);
+            if (options.enforceUniqueUidDate && item.patient_uid && item.report_date && conflictMode === 'id') {
+              const uidDup = dbRows.find(r =>
+                r.patient_uid === item.patient_uid &&
+                r.report_date === item.report_date &&
+                r.id !== item.id
+              );
+              if (uidDup) {
+                return {
+                  data: null,
+                  error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_patients_uid_report_date"' }
+                };
+              }
+            }
+            const idx = (conflictMode === 'patient_uid,report_date')
+              ? dbRows.findIndex(r => r.patient_uid === item.patient_uid && r.report_date === item.report_date)
+              : dbRows.findIndex(r => r.id === item.id);
             if (idx >= 0) {
+              if (ignoreDuplicates) continue;
               const updated = {
                 ...dbRows[idx],
                 ...item,
@@ -117,7 +174,7 @@ function createFakeSupabaseClient(dbRows, options = {}) {
               out.push({ ...inserted });
             }
           }
-          return { data: singleMode ? out[0] : out, error: null };
+          return { data: (singleMode || maybeSingleMode) ? (out[0] || null) : out, error: null };
         }
 
         if (op === 'update') {
@@ -143,16 +200,18 @@ function createFakeSupabaseClient(dbRows, options = {}) {
       };
 
       const builder = {
-        select() { return builder; },
-        upsert(payload) { op = 'upsert'; opPayload = payload; return builder; },
+        select(cols = '*') { selectCols = cols; return builder; },
+        upsert(payload, opts = {}) { op = 'upsert'; opPayload = payload; opOptions = opts; return builder; },
         update(payload) { op = 'update'; opPayload = payload; return builder; },
         delete() { op = 'delete'; return builder; },
         eq(col, val) { filters.push({ type: 'eq', col, val }); return builder; },
         lt(col, val) { filters.push({ type: 'lt', col, val }); return builder; },
         in(col, vals) { filters.push({ type: 'in', col, vals }); return builder; },
+        or(expr) { filters.push({ type: 'or', expr }); return builder; },
         order(col, { ascending = true } = {}) { orderCols.push({ col, asc: ascending }); return builder; },
         limit(n) { limitVal = n; return builder; },
         single() { singleMode = true; return exec(); },
+        maybeSingle() { maybeSingleMode = true; return exec(); },
         then(resolve, reject) { return exec().then(resolve, reject); }
       };
       return builder;
@@ -665,7 +724,33 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 13: Chống Realtime stale overwrite, matchesDoctorWorkspace chặt chẽ & syncBatchPatients báo lỗi khi fail: PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 13 BỘ KIỂM THỬ ĐỒNG BỘ ĐỀU ĐẠT 100%!');
+  // TEST 14: Chống PGRST102 (đồng nhất key batch upsert) & tự hồi phục xung đột 23505 (patient_uid, report_date)
+  {
+    const canonicalId = '55555555-5555-4555-8555-000000000001';
+    const duplicateId = '55555555-5555-4555-8555-000000000002';
+    const sharedUid = '66666666-6666-4666-8666-000000000001';
+    const db = [
+      { id: canonicalId, patient_uid: sharedUid, report_date: todayIso, ten: 'BN DA CO TREN CLOUD', doctor_id: 'doc_dongnh', is_deleted: false, version: 1 }
+    ];
+    const env = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+
+    // Batch gồm 2 bản ghi có tập thuộc tính khác nhau (1 có handover_at + dengue_trends, 1 không) -> không được lỗi PGRST102
+    const batchRes = await env.sandbox.supabaseService.syncBatchPatients([
+      { id: idA1, ten: 'BN CO HANDOVER', doctor_id: 'doc_dongnh', handover_at: '2026-12-18T08:00:00Z', dengue_trends: [{ id: '1', hct: 40, tc: 100 }] },
+      { id: idA2, ten: 'BN KHONG HANDOVER', doctor_id: 'doc_dongnh', handover_at: null }
+    ], todayIso, { doctor: docA, isAll: false });
+    assert.strictEqual(batchRes.error, null, 'Batch khác key phải được chuẩn hóa đồng nhất, không bị PGRST102');
+
+    // savePatient với UUID khác nhưng cùng (patient_uid, report_date) -> phải tự nhận diện lỗi 23505 và đồng bộ về canonicalId
+    const conflictingLocal = { id: duplicateId, patient_uid: sharedUid, report_date: todayIso, ten: 'BN SUA TU MAY 2', doctor_id: 'doc_dongnh' };
+    const saveRes = await env.sandbox.supabaseService.savePatient(conflictingLocal, todayIso);
+    assert.strictEqual(saveRes.error, null, 'savePatient phải tự xử lý xung đột 23505 trên (patient_uid, report_date)');
+    assert.strictEqual(conflictingLocal.id, canonicalId);
+    assert.strictEqual(db.find(r => r.id === canonicalId).ten, 'BN SUA TU MAY 2');
+    console.log('✓ Test 14: Đồng nhất key chống PGRST102 & tự phục hồi xung đột 23505 (patient_uid, report_date): PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 14 BỘ KIỂM THỬ ĐỒNG BỘ ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

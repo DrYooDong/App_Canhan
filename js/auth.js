@@ -315,6 +315,7 @@ class AuthController {
     try {
       sessionStorage.removeItem('medward_session_unlocked');
       sessionStorage.removeItem('medward_last_activity_at');
+      sessionStorage.removeItem('medward_session_pin');
     } catch (e) {}
 
     this.isLoggedIn = false;
@@ -1113,11 +1114,31 @@ class AuthController {
     const statusText = document.getElementById('saveStatus');
     if (!indicator) return;
 
+    const pendingTotal = (status.pendingSyncCount || 0) + (status.pendingDeleteCount || 0);
+
     if (status.isCloud) {
       if (status.isSyncing) {
         indicator.className = 'btn-cloud-sync cloud-syncing';
         indicator.setAttribute('data-tooltip', 'Cloud: Đang đồng bộ...');
         if (statusText) statusText.innerText = '🟡 Đang đồng bộ với Cloud...';
+      } else if (status.lastSyncError || !status.hasAuthSession) {
+        const errHint = status.lastSyncError || 'Chưa có phiên xác thực Supabase (kiểm tra Auth / RLS)';
+        indicator.className = 'btn-cloud-sync cloud-offline';
+        indicator.setAttribute('data-tooltip', `Lỗi đồng bộ Cloud: ${errHint}${pendingTotal > 0 ? ` (${pendingTotal} mục chờ đồng bộ)` : ''}`);
+        if (statusText) {
+          statusText.innerText = pendingTotal > 0
+            ? `🔴 Lỗi đồng bộ Cloud (${pendingTotal} mục lưu tạm trên máy)`
+            : '🔴 Chưa đồng bộ được Cloud (nhấn biểu tượng đám mây để kiểm tra)';
+        }
+      } else if (pendingTotal > 0) {
+        indicator.className = 'btn-cloud-sync cloud-syncing';
+        indicator.setAttribute('data-tooltip', `Cloud: Còn ${pendingTotal} thay đổi chờ đồng bộ`);
+        if (statusText) statusText.innerText = `🟠 Còn ${pendingTotal} thay đổi lưu tạm chờ đồng bộ Cloud`;
+      } else if (status.realtimeStatus !== 'CONNECTED') {
+        const timeStr = status.lastSyncedAt ? new Date(status.lastSyncedAt).toLocaleTimeString('vi-VN') : 'vừa xong';
+        indicator.className = 'btn-cloud-sync cloud-syncing';
+        indicator.setAttribute('data-tooltip', `Cloud đã đồng bộ (${timeStr}) • Kênh Realtime đang kết nối lại...`);
+        if (statusText) statusText.innerText = `🟡 Cloud đã đồng bộ (${timeStr}) • Đang kết nối lại Realtime...`;
       } else {
         const timeStr = status.lastSyncedAt ? new Date(status.lastSyncedAt).toLocaleTimeString('vi-VN') : 'vừa xong';
         indicator.className = 'btn-cloud-sync cloud-connected';
@@ -1606,6 +1627,9 @@ class AuthController {
     // Đồng bộ hồ sơ & mã PIN mới lên Supabase Cloud
     if (window.supabaseService?.upsertDoctorProfile) {
       await window.supabaseService.upsertDoctorProfile(this.activeDoctor);
+      if (pin && window.supabaseService?.updateAuthPasswordForPin) {
+        await window.supabaseService.updateAuthPasswordForPin(this.activeDoctor.username, pin).catch(() => {});
+      }
       this.saveKnownDoctors();
     }
 
@@ -1713,7 +1737,7 @@ class AuthController {
 
     const loginForm = document.getElementById('loginForm');
     if (loginForm) {
-      loginForm.addEventListener('submit', (e) => {
+      loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const u = document.getElementById('loginUsername')?.value?.trim().toLowerCase() || '';
         const p = document.getElementById('loginPassword')?.value?.trim() || '';
@@ -1727,9 +1751,10 @@ class AuthController {
           this.showMsg(msgEl, `Không tìm thấy tài khoản "${u}"!`, 'error');
           return;
         }
-        if (this.verifyDoctorPin(found, p)) {
+        const ok = await this.verifyDoctorPinAsync(found, p);
+        if (ok) {
           this.closeAuthModal();
-          this.unlockSession(found);
+          await this.unlockSession(found, p);
         } else {
           this.showMsg(msgEl, `Mã PIN không đúng cho tài khoản "${found.full_name}"!`, 'error');
         }
@@ -1872,9 +1897,16 @@ class AuthController {
 
     if (dot && txt) {
       if (status.isCloud) {
-        const isConn = status.realtimeStatus === 'CONNECTED';
-        dot.style.background = isConn ? '#10b981' : '#f59e0b';
-        txt.innerText = isConn ? 'Đồng bộ Đa thiết bị Realtime (Đang kết nối)' : 'Đồng bộ Đa thiết bị Realtime (Đang kết nối lại...)';
+        if (status.lastSyncError || !status.hasAuthSession) {
+          dot.style.background = '#ef4444';
+          txt.innerText = status.lastSyncError
+            ? `Lỗi đồng bộ: ${status.lastSyncError}`
+            : 'Chưa có phiên xác thực Supabase (kiểm tra Anonymous sign-ins / Confirm email)';
+        } else {
+          const isConn = status.realtimeStatus === 'CONNECTED';
+          dot.style.background = isConn ? '#10b981' : '#f59e0b';
+          txt.innerText = isConn ? 'Đồng bộ Đa thiết bị Realtime (Đang kết nối)' : 'Đồng bộ Đa thiết bị Realtime (Đang kết nối lại...)';
+        }
       } else {
         dot.style.background = '#94a3b8';
         txt.innerText = 'Chế độ lưu nội bộ (Chưa bật Cloud)';
