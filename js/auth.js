@@ -1068,6 +1068,7 @@ class AuthController {
 
     if (window.patientController) {
       await window.patientController.switchWorkspaceDoctor(this.activeDoctor.id);
+      await window.patientController.checkAndExecuteAutoRollover?.();
     }
 
     // Tự động dọn dữ liệu cũ trên Supabase (chỉ giữ Hôm nay & Hôm qua) sau khi mở khóa & nạp dữ liệu an toàn

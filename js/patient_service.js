@@ -92,14 +92,20 @@ class PatientController {
     const mobSummaryDate = document.getElementById('mobileSummaryDate');
     if (mobSummaryDate) mobSummaryDate.innerText = this.currentDate;
 
-    // 1. Tải dữ liệu bệnh nhân hiện hành
-    await this.reloadFromSource(false, this.currentDate);
+    // 1. Chỉ tải dữ liệu & tự động chuyển ngày khi đã mở khóa phiên làm việc
+    // (Nếu đang ở màn hình khóa PIN chưa có Supabase Auth, unlockSession() sẽ tự tải từ Cloud sau khi đăng nhập)
+    const isUnlocked = !window.authController || window.authController.isLoggedIn;
+    if (isUnlocked) {
+      await this.reloadFromSource(false, this.currentDate);
 
-    // 2. Dọn dẹp các cache lưu trữ ngày cũ để chỉ duy trì danh sách hôm nay
-    this.cleanupLegacyOldDateStorage();
+      // 2. Dọn dẹp các cache lưu trữ ngày cũ để chỉ duy trì danh sách hôm nay
+      this.cleanupLegacyOldDateStorage();
 
-    // 3. Tự động kiểm tra và chuyển đổi thông minh nếu đã bước sang ngày mới (sau 0h)
-    await this.checkAndExecuteAutoRollover();
+      // 3. Tự động kiểm tra và chuyển đổi thông minh nếu đã bước sang ngày mới (sau 0h)
+      await this.checkAndExecuteAutoRollover();
+    } else {
+      this.cleanupLegacyOldDateStorage();
+    }
 
     // 4. Kích hoạt bộ theo dõi 0h Realtime (Midnight Watcher)
     if (this._midnightInterval) clearInterval(this._midnightInterval);
@@ -962,6 +968,7 @@ class PatientController {
 
               localFallback = localFallback.filter(localP => {
                 if (!localP || !localP.id || localP.is_deleted) return false;
+                if (localP.is_discharged === true || localP.handover_status === CONFIG.HANDOVER_STATUS.DISCHARGED) return false;
                 if (latestTombstones.has(localP.id) || pendingDeleteIds.has(localP.id)) return false;
                 if (cloudDeletedState?.deletedIds?.has(localP.id)) return false;
                 // Nếu trên Cloud hôm nay đã từng có dữ liệu và đã bị xóa sạch ở thiết bị khác,
@@ -971,10 +978,30 @@ class PatientController {
               });
 
               if (localFallback.length > 0) {
-                console.log(`🛡️ [Bảo toàn dữ liệu] Giữ nguyên ${localFallback.length} ca bệnh từ local cache khi Cloud ngày mới chưa có dữ liệu.`);
-                matched = localFallback;
+                const useDateSnapshot = !!window.supabaseService?.supportsPatientUidCol;
+                const nowIsoFb = new Date().toISOString();
+                const rolledFallback = localFallback.map(localP => {
+                  const lpDateIso = localP.report_date && window.supabaseService?.formatDateToISO
+                    ? window.supabaseService.formatDateToISO(localP.report_date)
+                    : localP.report_date;
+                  const needsRollover = lpDateIso && lpDateIso !== todayIso;
+                  if (!needsRollover) {
+                    return { ...localP, report_date: todayIso };
+                  }
+                  return {
+                    ...localP,
+                    id: useDateSnapshot ? (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()) : localP.id,
+                    patient_uid: localP.patient_uid || localP.id,
+                    report_date: todayIso,
+                    version: useDateSnapshot ? 1 : (localP.version || 1),
+                    created_at: useDateSnapshot ? nowIsoFb : (localP.created_at || nowIsoFb),
+                    updated_at: nowIsoFb
+                  };
+                });
+                console.log(`🛡️ [Bảo toàn dữ liệu] Chuyển ${rolledFallback.length} ca bệnh đang điều trị từ local cache sang ngày mới ${todayIso}.`);
+                matched = rolledFallback;
                 if (window.supabaseService) {
-                  window.supabaseService.syncBatchPatients(matched, reqDate, { isFullReplace: false, doctor, isAll: false }).catch(() => {});
+                  window.supabaseService.syncBatchPatients(matched, todayIso, { isFullReplace: false, doctor, isAll: false }).catch(() => {});
                 }
               }
             }
@@ -982,6 +1009,7 @@ class PatientController {
             data = matched;
             if (isToday) {
               localStorage.setItem(this.getDoctorSpaceKey(doctor.id), JSON.stringify(matched));
+              localStorage.setItem('medward_last_active_date', todayIso);
             } else {
               localStorage.setItem(this.getDoctorSpaceKey(doctor.id, reqDate), JSON.stringify(matched));
             }
@@ -4443,6 +4471,499 @@ class PatientController {
   }
 
   // ==============================================================================
+  // MẪU CLS THEO NHÓM BỆNH (BIỂU MẪU ĐIỀN KHUYẾT & NHẢY TAB THÔNG MINH)
+  // ==============================================================================
+
+  _foldTextForClsTemplate(str) {
+    if (!str) return '';
+    return String(str)
+      .normalize('NFC')
+      .replace(/[àáạảãâầấậẩẫăằắặẳẵ]/g, 'a')
+      .replace(/[ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴ]/g, 'a')
+      .replace(/[èéẹẻẽêềếệểễ]/g, 'e')
+      .replace(/[ÈÉẸẺẼÊỀẾỆỂỄ]/g, 'e')
+      .replace(/[ìíịỉĩ]/g, 'i')
+      .replace(/[ÌÍỊỈĨ]/g, 'i')
+      .replace(/[òóọỏõôồốộổỗơờớợởỡ]/g, 'o')
+      .replace(/[ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ]/g, 'o')
+      .replace(/[ùúụủũưừứựửữ]/g, 'u')
+      .replace(/[ÙÚỤỦŨƯỪỨỰỬỮ]/g, 'u')
+      .replace(/[ỳýỵỷỹ]/g, 'y')
+      .replace(/[ỲÝỴỶỸ]/g, 'y')
+      .replace(/[đĐ]/g, 'd')
+      .toLowerCase();
+  }
+
+  getClsTemplatesList() {
+    if (Array.isArray(CONFIG.CLS_TEMPLATES) && CONFIG.CLS_TEMPLATES.length > 0) {
+      return CONFIG.CLS_TEMPLATES;
+    }
+    return CONFIG.loadClsTemplates ? CONFIG.loadClsTemplates() : [];
+  }
+
+  matchClsTemplatesForDiagnosis(diagnosisText) {
+    const templates = this.getClsTemplatesList();
+    const normDiag = this._foldTextForClsTemplate(diagnosisText || '');
+    if (!normDiag.trim()) return [];
+    const matchedIds = [];
+    templates.forEach(tpl => {
+      const kws = Array.isArray(tpl.keywords) ? tpl.keywords : [];
+      const candidates = [...kws, tpl.name || '']
+        .map(k => this._foldTextForClsTemplate(k).trim())
+        .filter(Boolean);
+      if (candidates.some(k => normDiag.includes(k))) {
+        matchedIds.push(tpl.id);
+      }
+    });
+    return matchedIds;
+  }
+
+  toggleClsTemplatesBar() {
+    const bar = document.getElementById('modalClsTemplatesBar');
+    const btn = document.getElementById('btnToggleClsTemplatesBar');
+    if (!bar) return;
+    const willCollapse = !bar.classList.contains('is-collapsed');
+    bar.classList.toggle('is-collapsed', willCollapse);
+    if (btn) btn.classList.toggle('is-active', !willCollapse);
+    if (!willCollapse) {
+      this.renderModalClsTemplatesBar();
+    }
+  }
+
+  renderModalClsTemplatesBar() {
+    const bar = document.getElementById('modalClsTemplatesBar');
+    if (!bar) return;
+    const templates = this.getClsTemplatesList();
+    const diagText = document.getElementById('editDiagnosis')?.value || '';
+    const matchedIds = new Set(this.matchClsTemplatesForDiagnosis(diagText));
+
+    // Đưa các mẫu khớp chẩn đoán (A) lên đầu dải chip
+    const ordered = [
+      ...templates.filter(t => matchedIds.has(t.id)),
+      ...templates.filter(t => !matchedIds.has(t.id))
+    ];
+
+    const chipsHtml = ordered.map(tpl => {
+      const isSuggested = matchedIds.has(tpl.id);
+      const preview = (tpl.lines || []).join(' | ');
+      return `<button type="button" class="cls-tpl-chip ${isSuggested ? 'is-suggested' : ''}"
+        onmousedown="event.preventDefault()"
+        onclick="window.patientController.applyClsTemplateToModal('${this.escape(tpl.id)}')"
+        title="Chèn mẫu ${this.escape(tpl.name)}: ${this.escape(preview)}">
+        <span class="cls-tpl-chip-icon">${this.escape(tpl.icon || '🧪')}</span>
+        <span>${this.escape(tpl.name)}</span>
+        ${isSuggested ? '<span class="cls-tpl-suggest-dot" title="Gợi ý theo Chẩn đoán (A)">✨</span>' : ''}
+      </button>`;
+    }).join('');
+
+    bar.innerHTML = `
+      <div class="cls-tpl-bar-inner">
+        <span class="cls-tpl-bar-label" title="Bấm 1 chạm để chèn khung CLS, sau đó dùng Tab để nhảy qua từng ô trống">Mẫu CLS:</span>
+        <div class="cls-tpl-chips-wrap">
+          ${chipsHtml}
+          <button type="button" class="cls-tpl-chip cls-tpl-chip-manage"
+            onmousedown="event.preventDefault()"
+            onclick="window.patientController.openClsTemplateManagerModal()"
+            title="Thêm, sửa hoặc xóa Mẫu CLS theo nhóm bệnh">⚙️ Tùy chỉnh</button>
+        </div>
+      </div>
+    `;
+  }
+
+  applyClsTemplateToModal(templateId) {
+    const templates = this.getClsTemplatesList();
+    const tpl = templates.find(t => t.id === templateId);
+    if (!tpl) return;
+
+    this.syncAllTextareasFromModalRichEditors();
+    const ta = document.getElementById('editClsHienCo');
+    const rich = document.getElementById('editClsHienCoRich');
+    if (!ta) return;
+
+    const tplLines = (tpl.lines || []).map(l => String(l || '')).filter(l => l.trim().length > 0);
+    if (tplLines.length === 0) return;
+
+    const currentRaw = (ta.value || '').trim();
+    let linesToInsert = tplLines;
+
+    // Nếu ô đã có nội dung, chỉ chèn những dòng chưa có nhãn trùng để tránh lặp vô ý
+    if (currentRaw) {
+      const existingLabels = new Set(
+        currentRaw.split('\n')
+          .map(l => {
+            const idx = l.indexOf(':');
+            return idx > 0 ? this._foldTextForClsTemplate(l.slice(0, idx)).replace(/^[-•*\s]+/, '').trim() : '';
+          })
+          .filter(Boolean)
+      );
+      const filtered = tplLines.filter(l => {
+        const idx = l.indexOf(':');
+        if (idx <= 0) return true;
+        const lbl = this._foldTextForClsTemplate(l.slice(0, idx)).replace(/^[-•*\s]+/, '').trim();
+        return !existingLabels.has(lbl);
+      });
+      if (filtered.length > 0) {
+        linesToInsert = filtered;
+      }
+    }
+
+    const insertBlock = linesToInsert.join('\n');
+    const nextVal = currentRaw ? `${currentRaw}\n${insertBlock}` : insertBlock;
+
+    ta.value = nextVal;
+    if (rich) {
+      rich.innerHTML = this.formatClsDisplay(nextVal);
+      rich.focus();
+      // Đặt con trỏ vào ô trống đầu tiên của mẫu vừa chèn
+      this.jumpToNextClsTemplateSlot(rich, false, true);
+    }
+
+    this.updateModalDiagnosisMetricsPreview();
+    if (window.showToast) {
+      window.showToast(`Đã chèn mẫu CLS "${tpl.name}" — bấm Tab để nhảy nhanh qua từng dòng`);
+    }
+  }
+
+  _collectRichEditorTextMap(richEl) {
+    const segments = [];
+    let fullText = '';
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const txt = node.nodeValue || '';
+        segments.push({ node, start: fullText.length, end: fullText.length + txt.length });
+        fullText += txt;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'BR') {
+          fullText += '\n';
+        } else {
+          const isBlock = /^(DIV|P|LI)$/.test(node.tagName);
+          if (isBlock && fullText.length > 0 && !fullText.endsWith('\n')) {
+            fullText += '\n';
+          }
+          for (let i = 0; i < node.childNodes.length; i++) {
+            walk(node.childNodes[i]);
+          }
+          if (isBlock && !fullText.endsWith('\n')) {
+            fullText += '\n';
+          }
+        }
+      }
+    };
+    walk(richEl);
+    return { fullText, segments };
+  }
+
+  _getCaretGlobalOffset(richEl, segments) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return -1;
+    const range = sel.getRangeAt(0);
+    if (!richEl.contains(range.startContainer)) return -1;
+    for (let i = 0; i < segments.length; i++) {
+      if (segments[i].node === range.startContainer) {
+        return segments[i].start + range.startOffset;
+      }
+    }
+    return -1;
+  }
+
+  _setCaretGlobalOffset(segments, targetOffset) {
+    if (!segments.length) return false;
+    let chosen = segments[segments.length - 1];
+    let localOffset = chosen.end - chosen.start;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (targetOffset >= seg.start && targetOffset <= seg.end) {
+        chosen = seg;
+        localOffset = targetOffset - seg.start;
+        break;
+      }
+    }
+    try {
+      const range = document.createRange();
+      range.setStart(chosen.node, Math.max(0, Math.min(localOffset, chosen.node.nodeValue.length)));
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Nhảy con trỏ đến vị trí trống tiếp theo trong mẫu CLS (VD: "WBC: | K/uL", "HCT: | %", "NS1Ag: |")
+   * Trả về true nếu tìm thấy và đã nhảy, false để trình duyệt xử lý Tab mặc định.
+   */
+  jumpToNextClsTemplateSlot(richEl, reverse = false, fromStart = false) {
+    if (!richEl) return false;
+    const { fullText, segments } = this._collectRichEditorTextMap(richEl);
+    if (!fullText || !segments.length) return false;
+
+    const slots = [];
+    // Khớp ":  <đơn vị>" (>=2 khoảng trắng trước chữ) hoặc ": " ở cuối dòng
+    const slotRegex = /:([ \t]{2,})(?=\S)|:([ \t]*)(?=\n|$)/g;
+    let match;
+    while ((match = slotRegex.exec(fullText)) !== null) {
+      const colonPos = match.index;
+      const spaces = match[1] !== undefined ? match[1] : (match[2] || '');
+      // Đặt con trỏ ngay sau ": " (1 khoảng trắng sau dấu hai chấm)
+      const insertPos = colonPos + 1 + (spaces.length > 0 ? 1 : 0);
+      slots.push(insertPos);
+    }
+
+    if (slots.length === 0) return false;
+
+    if (fromStart) {
+      return this._setCaretGlobalOffset(segments, slots[0]);
+    }
+
+    const curPos = this._getCaretGlobalOffset(richEl, segments);
+    let nextSlot = null;
+    if (reverse) {
+      for (let i = slots.length - 1; i >= 0; i--) {
+        if (slots[i] < curPos) {
+          nextSlot = slots[i];
+          break;
+        }
+      }
+      if (nextSlot === null) nextSlot = slots[slots.length - 1];
+    } else {
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i] > curPos) {
+          nextSlot = slots[i];
+          break;
+        }
+      }
+      if (nextSlot === null) nextSlot = slots[0];
+    }
+
+    return this._setCaretGlobalOffset(segments, nextSlot);
+  }
+
+  /**
+   * Tự động trích khung biểu mẫu từ đoạn CLS thực tế (xóa số liệu/kết quả, giữ nhãn & đơn vị)
+   * VD: "WBC: 5.2 K/uL" -> "WBC:  K/uL", "HCT: 44%" -> "HCT:  %", "NS1Ag: Dương tính" -> "NS1Ag: "
+   */
+  extractTemplateLinesFromClsText(rawText) {
+    if (!rawText) return [];
+    const knownUnitRegex = /(K\/uL|G\/L|T\/L|10\^[0-9]+\/[a-zA-Z]+|mmol\/L|umol\/L|µmol\/L|mg\/dL|mg\/L|ng\/mL|pg\/mL|g\/dL|g\/L|U\/L|IU\/L|mL\/ph(?:út)?|mmHg|%)\s*$/i;
+    const lines = String(rawText).replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    const seen = new Set();
+
+    lines.forEach(line => {
+      const clean = line.replace(/^[-•*\s]+/, '').trim();
+      if (!clean || /^[-–—]{3,}$/.test(clean)) return;
+      const colonIdx = clean.indexOf(':');
+      let tplLine = '';
+      if (colonIdx > 0) {
+        const label = clean.slice(0, colonIdx).trim();
+        const rest = clean.slice(colonIdx + 1).trim();
+        const unitMatch = rest.match(knownUnitRegex);
+        tplLine = unitMatch ? `${label}:  ${unitMatch[1]}` : `${label}: `;
+      } else {
+        tplLine = `${clean}: `;
+      }
+      const key = this._foldTextForClsTemplate(tplLine.split(':')[0]);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        out.push(tplLine);
+      }
+    });
+    return out;
+  }
+
+  openClsTemplateManagerModal() {
+    const modal = document.getElementById('clsTemplateManagerModal');
+    if (!modal) return;
+    this.renderClsTemplateManagerList();
+    this.startNewClsTemplateForm();
+    modal.classList.add('active');
+  }
+
+  closeClsTemplateManagerModal() {
+    const modal = document.getElementById('clsTemplateManagerModal');
+    if (modal) modal.classList.remove('active');
+    this.renderModalClsTemplatesBar();
+  }
+
+  renderClsTemplateManagerList() {
+    const listEl = document.getElementById('clsTemplateManagerList');
+    const badgeEl = document.getElementById('clsTplCountBadge');
+    const templates = this.getClsTemplatesList();
+    if (badgeEl) badgeEl.textContent = String(templates.length);
+    if (!listEl) return;
+
+    if (templates.length === 0) {
+      listEl.innerHTML = '<div class="cls-tpl-empty">Chưa có mẫu nào. Bấm "+ Tạo mẫu mới" để thêm.</div>';
+      return;
+    }
+
+    listEl.innerHTML = templates.map(tpl => {
+      const linesPreview = (tpl.lines || []).slice(0, 4).join(' • ');
+      const moreCount = (tpl.lines || []).length > 4 ? ` (+${tpl.lines.length - 4})` : '';
+      return `
+        <div class="cls-tpl-item">
+          <div class="cls-tpl-item-main" onclick="window.patientController.editClsTemplateInModal('${this.escape(tpl.id)}')">
+            <div class="cls-tpl-item-title">
+              <span>${this.escape(tpl.icon || '🧪')} ${this.escape(tpl.name)}</span>
+              <span class="cls-tpl-item-count">${(tpl.lines || []).length} dòng</span>
+            </div>
+            <div class="cls-tpl-item-preview">${this.escape(linesPreview)}${this.escape(moreCount)}</div>
+          </div>
+          <div class="cls-tpl-item-actions">
+            <button type="button" class="btn-modal-tool" title="Chèn ngay vào CLS Hiện có"
+              onclick="window.patientController.applyClsTemplateToModal('${this.escape(tpl.id)}'); window.patientController.closeClsTemplateManagerModal();">⚡</button>
+            <button type="button" class="btn-modal-tool" title="Chỉnh sửa mẫu"
+              onclick="window.patientController.editClsTemplateInModal('${this.escape(tpl.id)}')">✏️</button>
+            <button type="button" class="btn-modal-tool" title="Xóa mẫu"
+              onclick="window.patientController.deleteClsTemplateById('${this.escape(tpl.id)}')">🗑️</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  startNewClsTemplateForm() {
+    const idEl = document.getElementById('clsTplEditId');
+    const iconEl = document.getElementById('clsTplEditIcon');
+    const nameEl = document.getElementById('clsTplEditName');
+    const kwEl = document.getElementById('clsTplEditKeywords');
+    const linesEl = document.getElementById('clsTplEditLines');
+    const titleEl = document.getElementById('clsTplEditorTitle');
+
+    if (idEl) idEl.value = '';
+    if (iconEl) iconEl.value = '🧪';
+    if (nameEl) nameEl.value = '';
+    if (kwEl) kwEl.value = '';
+    if (linesEl) linesEl.value = '';
+    if (titleEl) titleEl.textContent = 'Tạo mẫu CLS mới';
+  }
+
+  editClsTemplateInModal(templateId) {
+    const templates = this.getClsTemplatesList();
+    const tpl = templates.find(t => t.id === templateId);
+    if (!tpl) return;
+
+    const idEl = document.getElementById('clsTplEditId');
+    const iconEl = document.getElementById('clsTplEditIcon');
+    const nameEl = document.getElementById('clsTplEditName');
+    const kwEl = document.getElementById('clsTplEditKeywords');
+    const linesEl = document.getElementById('clsTplEditLines');
+    const titleEl = document.getElementById('clsTplEditorTitle');
+
+    if (idEl) idEl.value = tpl.id;
+    if (iconEl) iconEl.value = tpl.icon || '🧪';
+    if (nameEl) nameEl.value = tpl.name || '';
+    if (kwEl) kwEl.value = (tpl.keywords || []).join(', ');
+    if (linesEl) linesEl.value = (tpl.lines || []).join('\n');
+    if (titleEl) titleEl.textContent = `Chỉnh sửa: ${tpl.name}`;
+  }
+
+  captureCurrentClsAsTemplate() {
+    this.syncAllTextareasFromModalRichEditors();
+    const raw = document.getElementById('editClsHienCo')?.value || '';
+    const extracted = this.extractTemplateLinesFromClsText(raw);
+    if (extracted.length === 0) {
+      if (window.showToast) window.showToast('Ô CLS Hiện có đang trống, chưa có dòng nào để lấy mẫu', 'warning');
+      return;
+    }
+    const linesEl = document.getElementById('clsTplEditLines');
+    if (linesEl) linesEl.value = extracted.join('\n');
+
+    const nameEl = document.getElementById('clsTplEditName');
+    const diagText = (document.getElementById('editDiagnosis')?.value || '').trim();
+    if (nameEl && !nameEl.value.trim() && diagText) {
+      const firstDiagLine = diagText.split('\n')[0].replace(/^[-•*\d./\s]+/, '').trim();
+      if (firstDiagLine) nameEl.value = firstDiagLine.slice(0, 32);
+    }
+
+    if (window.showToast) {
+      window.showToast(`Đã trích ${extracted.length} dòng khung CLS (tự xóa số liệu cũ)`);
+    }
+  }
+
+  saveClsTemplateFromModal() {
+    const idVal = document.getElementById('clsTplEditId')?.value?.trim() || '';
+    const iconVal = document.getElementById('clsTplEditIcon')?.value?.trim() || '🧪';
+    const nameVal = document.getElementById('clsTplEditName')?.value?.trim() || '';
+    const kwRaw = document.getElementById('clsTplEditKeywords')?.value || '';
+    const linesRaw = document.getElementById('clsTplEditLines')?.value || '';
+
+    if (!nameVal) {
+      if (window.showToast) window.showToast('Vui lòng nhập tên nhóm bệnh / biểu mẫu', 'warning');
+      return;
+    }
+    const lines = linesRaw
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map(l => l.replace(/\s+$/, ''))
+      .filter(l => l.trim().length > 0)
+      .map(l => (l.endsWith(':') ? `${l} ` : l));
+
+    if (lines.length === 0) {
+      if (window.showToast) window.showToast('Vui lòng nhập ít nhất 1 dòng chỉ số CLS', 'warning');
+      return;
+    }
+
+    const keywords = kwRaw
+      .split(/[,;]+/)
+      .map(k => k.trim())
+      .filter(Boolean);
+
+    const list = [...this.getClsTemplatesList()];
+    if (idVal) {
+      const idx = list.findIndex(t => t.id === idVal);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], icon: iconVal, name: nameVal, keywords, lines };
+      } else {
+        list.push({ id: idVal, icon: iconVal, name: nameVal, keywords, lines });
+      }
+    } else {
+      list.push({
+        id: 'tpl_custom_' + Date.now(),
+        icon: iconVal,
+        name: nameVal,
+        keywords,
+        lines,
+        isDefault: false
+      });
+    }
+
+    CONFIG.saveClsTemplates(list);
+    this.renderClsTemplateManagerList();
+    this.renderModalClsTemplatesBar();
+    this.startNewClsTemplateForm();
+    if (window.showToast) window.showToast(`Đã lưu mẫu CLS "${nameVal}"`);
+  }
+
+  deleteClsTemplateById(templateId) {
+    const list = this.getClsTemplatesList();
+    const target = list.find(t => t.id === templateId);
+    if (!target) return;
+    if (!confirm(`Xóa mẫu CLS "${target.name}"?`)) return;
+    const next = list.filter(t => t.id !== templateId);
+    CONFIG.saveClsTemplates(next);
+    this.renderClsTemplateManagerList();
+    this.renderModalClsTemplatesBar();
+    if (document.getElementById('clsTplEditId')?.value === templateId) {
+      this.startNewClsTemplateForm();
+    }
+    if (window.showToast) window.showToast(`Đã xóa mẫu "${target.name}"`);
+  }
+
+  resetClsTemplatesToDefault() {
+    if (!confirm('Khôi phục toàn bộ danh sách Mẫu CLS về mặc định?')) return;
+    CONFIG.resetClsTemplates();
+    this.renderClsTemplateManagerList();
+    this.renderModalClsTemplatesBar();
+    this.startNewClsTemplateForm();
+    if (window.showToast) window.showToast('Đã khôi phục bộ Mẫu CLS mặc định');
+  }
+
+  // ==============================================================================
   // BỘ XỬ LÝ SỐ LIỆU TỰ ĐỘNG (ΔHct, ΔPLT, ΔWBC, qSOFA, SOFA, SIRS, CURB-65, NEWS2,
   // MAP, HIỆU ÁP, P/F, eGFR, Na+/Ca2+ HIỆU CHỈNH, AG) → GHI CHÚ (A)
   // Ủy quyền lõi nhận diện cho window.CLSParser (js/cls_parser.js)
@@ -4645,6 +5166,7 @@ class PatientController {
     if (vitalsSlot) {
       vitalsSlot.innerHTML = this._renderVitalScorePillsHtml(draft, draft.id || '', false);
     }
+    this.renderModalClsTemplatesBar();
   }
 
   /**
@@ -4748,6 +5270,9 @@ class PatientController {
 
       richEl.addEventListener('input', () => {
         this.syncTextareaFromRichEditor(richEl);
+        if (richEl.dataset.field === 'chan_doan') {
+          this.renderModalClsTemplatesBar();
+        }
       });
 
       richEl.addEventListener('blur', () => {
@@ -5676,6 +6201,15 @@ class PatientController {
       return;
     }
 
+    // 1b. Phím Tab / Shift+Tab trong ô CLS Hiện có: nhảy nhanh qua các vị trí trống của Mẫu CLS
+    if (e.key === 'Tab' && isModalRich && field === 'cls_hien_co') {
+      if (this.jumpToNextClsTemplateSlot(el, e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+
     // 2. Phím Alt+N hoặc Ctrl+Shift+7: Đánh số thứ tự
     if ((e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) || ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === '7' || e.key === '&'))) {
       e.preventDefault();
@@ -6028,6 +6562,10 @@ class PatientController {
 
   // 5. THỰC THI CHUYỂN ĐỔI NGÀY MỚI (LỌC THEO CÁC CA BỆNH ĐƯỢC CHỌN)
   async performSmartDailyRollover(diffDays = 1, fromDateStr = '', toDateStr = '', manualTrigger = false, selectedIds = null) {
+    if (window.authController && !window.authController.isLoggedIn) {
+      return;
+    }
+
     const todayIso = this.getTodayIso();
     const todayDMY = this.getTodayDMY();
 
@@ -6036,14 +6574,25 @@ class PatientController {
       return;
     }
 
-    // Nếu có selectedIds (chuyển ngày từ modal), chỉ giữ lại các bệnh nhân được chọn
+    // Nếu có selectedIds (chuyển ngày từ modal), chỉ giữ lại các bệnh nhân được chọn.
+    // Nếu là chuyển ngày tự động (manualTrigger === false), loại bỏ ca đã xuất viện để đồng nhất với Cloud rollover.
     let sourceList = this.patientList;
-    const removedIds = [];
+    const removedTodayIds = [];
     if (selectedIds && selectedIds instanceof Set) {
       sourceList.forEach(p => {
-        if (!selectedIds.has(p.id)) removedIds.push(p.id);
+        if (!selectedIds.has(p.id)) {
+          const prevIso = p.report_date && window.supabaseService?.formatDateToISO
+            ? window.supabaseService.formatDateToISO(p.report_date)
+            : p.report_date;
+          // CHỈ xóa mềm trên Cloud nếu bản ghi bị bỏ chọn đã thuộc NGÀY HÔM NAY (không xóa lịch sử ngày cũ!)
+          if (prevIso === todayIso) {
+            removedTodayIds.push(p.id);
+          }
+        }
       });
       sourceList = sourceList.filter(p => selectedIds.has(p.id));
+    } else if (!manualTrigger) {
+      sourceList = sourceList.filter(p => !p.is_deleted && p.is_discharged !== true && p.handover_status !== CONFIG.HANDOVER_STATUS.DISCHARGED);
     }
 
     const useDateSnapshot = !!window.supabaseService?.supportsPatientUidCol;
@@ -6084,9 +6633,9 @@ class PatientController {
     // Đồng bộ lên Supabase Cloud
     if (window.supabaseService) {
       const { doctor, isAll } = this.getEffectiveDoctor();
-      // Nếu người dùng chủ động bỏ chọn ca bệnh khi chuyển ngày trên danh sách hôm nay -> soft-delete trên Cloud để tránh hồi sinh
-      if (removedIds.length > 0) {
-        for (const remId of removedIds) {
+      // Chỉ soft-delete các ca đã thuộc ngày hôm nay mà người dùng chủ động bỏ chọn -> bảo toàn lịch sử ngày cũ
+      if (removedTodayIds.length > 0) {
+        for (const remId of removedTodayIds) {
           await window.supabaseService.deletePatient(remId).catch(() => {});
         }
       }
@@ -6130,6 +6679,10 @@ class PatientController {
 
   // 6. KIỂM TRA CHUYỂN ĐỔI KHI KHỞI ĐỘNG (NẾU MỞ APP VÀO NGÀY MỚI)
   async checkAndExecuteAutoRollover() {
+    if (window.authController && !window.authController.isLoggedIn) {
+      return;
+    }
+
     const todayIso = this.getTodayIso();
     const lastActive = localStorage.getItem('medward_last_active_date');
     if (!lastActive) {
@@ -6138,6 +6691,19 @@ class PatientController {
     }
 
     if (lastActive !== todayIso) {
+      // Nếu Cloud đã tải và chuyển ngày xong cho hôm nay (mọi ca đã có report_date === todayIso),
+      // chỉ cập nhật mốc ngày hoạt động, không đẩy batch lặp lại lần 2
+      const hasLegacyDateRow = (this.patientList || []).some(p => {
+        const pIso = p?.report_date && window.supabaseService?.formatDateToISO
+          ? window.supabaseService.formatDateToISO(p.report_date)
+          : p?.report_date;
+        return !pIso || pIso !== todayIso;
+      });
+      if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client && !hasLegacyDateRow) {
+        localStorage.setItem('medward_last_active_date', todayIso);
+        return;
+      }
+
       console.log(`🌅 [Auto Rollover] Phát hiện ngày mới: ${lastActive} ➔ ${todayIso}. Đang chuyển đổi thông minh...`);
       const d1 = new Date(lastActive);
       const d2 = new Date(todayIso);
@@ -6149,7 +6715,12 @@ class PatientController {
 
   // 7. THEO DÕI 0H REALTIME (KHI BÁC SĨ MỞ MÁY QUA ĐÊM)
   async checkMidnightRollover() {
+    if (window.authController && !window.authController.isLoggedIn) {
+      return false;
+    }
+
     const todayIso = this.getTodayIso();
+    const todayDMY = this.getTodayDMY();
     const lastActive = localStorage.getItem('medward_last_active_date');
     if (lastActive && lastActive !== todayIso) {
       console.log(`⏰ [Midnight Watcher] Vừa qua 0h sang ngày mới: ${lastActive} ➔ ${todayIso}`);
@@ -6158,19 +6729,66 @@ class PatientController {
       let diffDays = Math.round((d2 - d1) / (1000 * 60 * 60 * 24));
       if (isNaN(diffDays) || diffDays < 1) diffDays = 1;
       try {
-        await this.performSmartDailyRollover(diffDays, lastActive, todayIso, false);
+        // Đẩy nốt các thay đổi đang gõ dở (nếu có) trước khi sang ngày mới
+        await this.flushPendingAutoSaves?.().catch(() => {});
+
+        // Nếu đang online với Cloud: Tải & rollover chuẩn từ Cloud (tránh lấy RAM cũ trên tab mở qua đêm đè lên dữ liệu mới từ điện thoại/máy khác!)
+        if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client) {
+          this.currentDate = todayDMY;
+          const repDateInput = document.getElementById('reportDate');
+          if (repDateInput) repDateInput.value = todayDMY;
+          const nativeDate = document.getElementById('nativeDatePicker');
+          if (nativeDate) nativeDate.value = todayIso;
+          const mobSummaryDate = document.getElementById('mobileSummaryDate');
+          if (mobSummaryDate) mobSummaryDate.innerText = todayDMY;
+          const todayBadge = document.querySelector('.badge-today-pill');
+          if (todayBadge) {
+            todayBadge.innerHTML = '<span class="today-dot" aria-hidden="true"></span>Hôm nay';
+            todayBadge.title = 'Danh sách ngày hôm nay';
+            todayBadge.classList.remove('badge-history-date');
+          }
+          if (window.medWardApp && typeof window.medWardApp.updatePrintDateNote === 'function') {
+            window.medWardApp.updatePrintDateNote();
+          }
+
+          await this.reloadFromSource(false, todayDMY);
+          localStorage.setItem('medward_last_active_date', todayIso);
+          if (window.showToast) {
+            window.showToast({
+              title: '🌅 ĐÃ SANG NGÀY MỚI',
+              message: `Hôm nay: ${todayDMY} • Đã đồng bộ danh sách ${this.patientList.length} người bệnh từ Cloud.`,
+              type: 'success',
+              duration: 5000
+            });
+          }
+        } else {
+          // Chế độ Offline: Nếu đang mở xem 1 ngày lịch sử cũ trước 0h, nạp lại danh sách gần nhất thay vì rollover ngày lịch sử đó
+          const curViewingIso = window.supabaseService?.formatDateToISO
+            ? window.supabaseService.formatDateToISO(this.currentDate)
+            : this.currentDate;
+          if (curViewingIso && curViewingIso < lastActive) {
+            const { doctor, isAll } = this.getEffectiveDoctor();
+            if (!isAll && doctor?.id) {
+              this.patientList = this.loadDoctorPatients(doctor.id, null);
+            }
+          }
+          await this.performSmartDailyRollover(diffDays, lastActive, todayIso, false);
+        }
+
         if (window.authController?.isLoggedIn && window.supabaseService?.maybeAutoPurgeOldData) {
           setTimeout(() => {
             window.supabaseService.maybeAutoPurgeOldData().catch(() => {});
           }, 2000);
         }
+        return true;
       } catch (e) { }
-      return;
+      return false;
     }
     // Kể cả khi chưa cần rollover, nếu đã sang ngày dương lịch mới -> tự động re-render để nhảy ngày SXH & Kháng sinh
     if (this._lastRenderedIsoDate && this._lastRenderedIsoDate !== todayIso) {
       this.render();
     }
+    return false;
   }
 
   openNextDayModal() {
@@ -6326,6 +6944,7 @@ class PatientController {
     document.getElementById('editHandoverIssues').value = '';
     document.getElementById('editHandoverActions').value = '';
     this.syncModalRichEditorsFromTextareas();
+    this.renderModalClsTemplatesBar();
 
     modal.classList.add('active');
     setTimeout(() => {

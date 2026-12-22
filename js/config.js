@@ -19,6 +19,7 @@ const CONFIG = {
     ACTIVE_WORKSPACE: 'medward_active_workspace_v2',
     DOCTOR_SPACE_PREFIX: 'medward_doc_space_',
     CUSTOM_ABBREVIATIONS: 'medward_custom_abbreviations_v2',
+    CLS_TEMPLATES: 'medward_cls_templates_v1',
     AUTO_LOCK_MINUTES: 'medward_auto_lock_minutes_v2',
     CLOUD_RETENTION: 'medward_cloud_retention_v2'
   },
@@ -513,6 +514,153 @@ CONFIG.saveCustomAbbreviations = function (list) {
 
 // Khởi tạo nạp từ điển khi tải script
 CONFIG.loadCustomAbbreviations();
+
+// ==============================================================================
+// MẪU CLS THEO NHÓM BỆNH (BIỂU MẪU ĐIỀN KHUYẾT THÔNG MINH)
+// ==============================================================================
+CONFIG.DEFAULT_CLS_TEMPLATES = [
+  {
+    id: 'tpl_sxhd',
+    name: 'SXH Dengue',
+    icon: '🦟',
+    keywords: ['sxh', 'sxhd', 'dengue', 'sot xuat huyet', 'sốt xuất huyết'],
+    lines: [
+      'WBC:  K/uL',
+      'HCT:  %',
+      'PLT:  K/uL',
+      'NS1Ag: ',
+      'AST/ALT:  U/L'
+    ]
+  },
+  {
+    id: 'tpl_vp',
+    name: 'Viêm phổi',
+    icon: '🫁',
+    keywords: ['viem phoi', 'viêm phổi', 'vpcd', 'vp ', 'ho hap', 'copd', 'viem phe quan'],
+    lines: [
+      'WBC:  K/uL (Neu:  %)',
+      'CRP:  mg/L',
+      'PCT:  ng/mL',
+      'XQ phổi: '
+    ]
+  },
+  {
+    id: 'tpl_nkh',
+    name: 'Nhiễm khuẩn huyết',
+    icon: '🦠',
+    keywords: ['nhiem khuan huyet', 'nhiễm khuẩn huyết', 'nhiem trung huyet', 'sepsis', 'nkh', 'soc nhiem khuan'],
+    lines: [
+      'WBC:  K/uL (Neu:  %)',
+      'PLT:  K/uL',
+      'CRP:  mg/L',
+      'PCT:  ng/mL',
+      'Lactate:  mmol/L',
+      'Creatinin:  umol/L',
+      'Bilirubin TP:  umol/L',
+      'Cấy máu: '
+    ]
+  },
+  {
+    id: 'tpl_ntt',
+    name: 'Nhiễm trùng tiểu',
+    icon: '🚽',
+    keywords: ['nhiem trung tieu', 'nhiễm trùng tiểu', 'ntt', 'tiet nieu', 'viem dai be than', 'uti'],
+    lines: [
+      'WBC:  K/uL',
+      'CRP:  mg/L',
+      'Ure/Creatinin:  ',
+      'TPTNT (BC/Nitrit): ',
+      'SA bụng: '
+    ]
+  },
+  {
+    id: 'tpl_gan',
+    name: 'Viêm gan / Tiêu hóa',
+    icon: '🧬',
+    keywords: ['viem gan', 'viêm gan', 'vgc', 'vgb', 'xo gan', 'viem tuy', 'tieu hoa', 'ntth', 'dau bung'],
+    lines: [
+      'WBC:  K/uL',
+      'AST/ALT:  U/L',
+      'Bilirubin TP/TT:  umol/L',
+      'GGT:  U/L',
+      'HBsAg / Anti-HCV: ',
+      'SA bụng: '
+    ]
+  },
+  {
+    id: 'tpl_basic',
+    name: 'Cơ bản nhập viện',
+    icon: '🩸',
+    keywords: ['nhap vien', 'co ban', 'sot sieu vi', 'sốt siêu vi', 'dtd', 'tha'],
+    lines: [
+      'WBC:  K/uL',
+      'Hb:  g/dL',
+      'HCT:  %',
+      'PLT:  K/uL',
+      'Glucose:  mmol/L',
+      'Ure/Creatinin:  ',
+      'AST/ALT:  U/L',
+      'Na/K/Cl:  mmol/L',
+      'XQ phổi: '
+    ]
+  }
+];
+
+CONFIG.CLS_TEMPLATES = [];
+
+CONFIG.loadClsTemplates = function () {
+  const defaults = CONFIG.DEFAULT_CLS_TEMPLATES.map(t => ({
+    ...t,
+    keywords: [...(t.keywords || [])],
+    lines: [...(t.lines || [])],
+    isDefault: true
+  }));
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(CONFIG.STORAGE_KEYS.CLS_TEMPLATES);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          CONFIG.CLS_TEMPLATES = parsed.filter(t => t && t.id && t.name && Array.isArray(t.lines));
+          return CONFIG.CLS_TEMPLATES;
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Không thể đọc Mẫu CLS từ localStorage:', e);
+  }
+
+  CONFIG.CLS_TEMPLATES = defaults;
+  return CONFIG.CLS_TEMPLATES;
+};
+
+CONFIG.saveClsTemplates = function (list) {
+  try {
+    if (!Array.isArray(list)) list = [];
+    CONFIG.CLS_TEMPLATES = list;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(CONFIG.STORAGE_KEYS.CLS_TEMPLATES, JSON.stringify(list));
+    }
+    return true;
+  } catch (e) {
+    console.error('Lỗi lưu Mẫu CLS:', e);
+    return false;
+  }
+};
+
+CONFIG.resetClsTemplates = function () {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(CONFIG.STORAGE_KEYS.CLS_TEMPLATES);
+    }
+  } catch (e) {
+    console.warn('Lỗi khôi phục Mẫu CLS mặc định:', e);
+  }
+  return CONFIG.loadClsTemplates();
+};
+
+CONFIG.loadClsTemplates();
 
 if (typeof window !== 'undefined') {
   window.CONFIG = CONFIG;

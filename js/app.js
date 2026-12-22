@@ -29,7 +29,8 @@ class MedWardApp {
       if (document.visibilityState === 'visible') {
         setTimeout(async () => {
           try {
-            await window.patientController?.checkMidnightRollover?.();
+            const rolled = await window.patientController?.checkMidnightRollover?.();
+            if (rolled) return;
           } catch (e) {}
           window.patientController?.syncWithCloudOnResume?.(false);
         }, 150);
@@ -37,7 +38,11 @@ class MedWardApp {
     });
 
     window.addEventListener('pageshow', () => {
-      setTimeout(() => {
+      setTimeout(async () => {
+        try {
+          const rolled = await window.patientController?.checkMidnightRollover?.();
+          if (rolled) return;
+        } catch (e) {}
         window.patientController?.syncWithCloudOnResume?.(false);
       }, 200);
     });

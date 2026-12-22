@@ -1438,6 +1438,11 @@
                                 <span>🔬 (O) CLS - HIỆN CÓ:</span>
                             </label>
                             <div class="modal-label-actions">
+                                <button type="button" class="btn-modal-tool btn-modal-cls-tpl"
+                                    id="btnToggleClsTemplatesBar"
+                                    onmousedown="event.preventDefault()"
+                                    onclick="window.patientController.toggleClsTemplatesBar()"
+                                    title="Chèn nhanh Mẫu CLS theo nhóm bệnh (SXH, Viêm phổi, NKH...)">🧩 Mẫu</button>
                                 <button type="button" class="btn-modal-tool"
                                     onmousedown="event.preventDefault()"
                                     onclick="window.patientController.autoSeparateClsInModal()"
@@ -1463,6 +1468,7 @@
                         <div id="editClsHienCoRich" class="form-control modal-rich-editor modal-rich-rows-2"
                             contenteditable="true" data-textarea-id="editClsHienCo" data-field="cls_hien_co"
                             data-placeholder="Kết quả CLS hiện có (VD: PLT: 140 > 65, Số lượng bạch cầu: 14.500, Hct: 38 > 46%)..."></div>
+                        <div id="modalClsTemplatesBar" class="modal-cls-templates-bar" aria-label="Mẫu CLS theo nhóm bệnh"></div>
                         <div id="modalClsRecognizedBar" class="modal-cls-recognized-slot"></div>
                     </div>
                     <div class="form-group" style="flex: 1;">
@@ -1775,6 +1781,76 @@
                 <button class="btn btn-primary" onclick="window.patientController.applySmartSoapPaste()">
                     ⚡ Bóc Tách &amp; Điền Vào Form
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL QUẢN LÝ MẪU CLS THEO NHÓM BỆNH -->
+    <div class="modal-overlay" id="clsTemplateManagerModal">
+        <div class="modal-card modal-lg">
+            <div class="modal-header">
+                <div class="modal-title">🧩 Quản Lý Mẫu CLS Theo Nhóm Bệnh</div>
+                <button class="btn-close-modal"
+                    onclick="window.patientController.closeClsTemplateManagerModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 10px;">
+                    Chọn 1 chạm để chèn khung CLS điền khuyết vào ô <strong>CLS Hiện có</strong>. Sau khi chèn, bấm phím <kbd>Tab</kbd> để nhảy nhanh qua từng vị trí nhập số.
+                </p>
+
+                <div class="cls-tpl-manager-grid">
+                    <!-- Danh sách mẫu hiện có -->
+                    <div class="cls-tpl-list-pane">
+                        <div class="cls-tpl-pane-header">
+                            <span>Danh sách mẫu (<span id="clsTplCountBadge">0</span>)</span>
+                            <button type="button" class="btn btn-secondary btn-sm"
+                                onclick="window.patientController.startNewClsTemplateForm()">+ Tạo mẫu mới</button>
+                        </div>
+                        <div id="clsTemplateManagerList" class="cls-tpl-list"></div>
+                    </div>
+
+                    <!-- Form tạo / chỉnh sửa mẫu -->
+                    <div class="cls-tpl-editor-pane">
+                        <div class="cls-tpl-pane-header">
+                            <span id="clsTplEditorTitle">Tạo / Sửa mẫu CLS</span>
+                            <button type="button" class="btn btn-secondary btn-sm"
+                                onclick="window.patientController.captureCurrentClsAsTemplate()"
+                                title="Lấy cấu trúc dòng từ ô CLS Hiện có (tự xóa số liệu cũ)">📥 Lấy từ CLS đang mở</button>
+                        </div>
+                        <input type="hidden" id="clsTplEditId">
+                        <div class="form-row" style="gap: 8px; margin-bottom: 8px;">
+                            <div class="form-group" style="width: 72px; margin-bottom: 0;">
+                                <label>Icon</label>
+                                <input type="text" id="clsTplEditIcon" class="form-control" maxlength="4" placeholder="🧪" value="🧪" style="text-align: center;">
+                            </div>
+                            <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                                <label>Tên nhóm bệnh / biểu mẫu</label>
+                                <input type="text" id="clsTplEditName" class="form-control" placeholder="VD: SXH Dengue, Viêm phổi...">
+                            </div>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 8px;">
+                            <label>Từ khóa chẩn đoán gợi ý tự động <small>(cách nhau bởi dấu phẩy)</small></label>
+                            <input type="text" id="clsTplEditKeywords" class="form-control" placeholder="VD: sxh, dengue, sốt xuất huyết">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label>Nội dung khung CLS <small>(mỗi chỉ số 1 dòng, để trống sau dấu hai chấm để gõ nhanh)</small></label>
+                            <textarea id="clsTplEditLines" class="form-control" rows="6"
+                                placeholder="WBC:  K/uL&#10;HCT:  %&#10;PLT:  K/uL&#10;NS1Ag: "></textarea>
+                        </div>
+                        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                            <button type="button" class="btn btn-secondary btn-sm"
+                                onclick="window.patientController.startNewClsTemplateForm()">Làm mới</button>
+                            <button type="button" class="btn btn-primary btn-sm"
+                                onclick="window.patientController.saveClsTemplateFromModal()">💾 Lưu biểu mẫu</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer" style="justify-content: space-between;">
+                <button type="button" class="btn btn-secondary btn-sm"
+                    onclick="window.patientController.resetClsTemplatesToDefault()">↺ Khôi phục mẫu mặc định</button>
+                <button type="button" class="btn btn-secondary"
+                    onclick="window.patientController.closeClsTemplateManagerModal()">Đóng</button>
             </div>
         </div>
     </div>

@@ -16,6 +16,7 @@ class SupabaseService {
     this.pendingBatch = null;
     this.pendingBatchQueue = new Map();
     this._cloudDeletedScopeState = new Map();
+    this._rolloverCheckedScopes = new Set();
 
     // Định danh phiên làm việc hiện tại (Device/Tab ID) để triệt tiêu triệt để echo loop
     const devType = (typeof window !== 'undefined' && window.innerWidth < 768) ? 'mob' : ((typeof window !== 'undefined' && window.innerWidth < 1025) ? 'tab' : 'desk');
@@ -1548,6 +1549,7 @@ class SupabaseService {
         this.supportsPatientUidCol = false;
       }
 
+      const scopeKey = this._getFetchScopeKey(isoDate, targetDoctor);
       const deletedTombstones = this.getDeletedTombstoneIds();
       const matchedTodayAll = targetDoctor
         ? allToday.filter(p => this.matchesDoctorWorkspace(p, targetDoctor))
@@ -1557,30 +1559,29 @@ class SupabaseService {
       );
       const hasDeletedToday = cloudDeletedIdsToday.size > 0;
       this._cloudDeletedScopeState.set(
-        this._getFetchScopeKey(isoDate, targetDoctor),
+        scopeKey,
         { hasDeleted: hasDeletedToday, deletedIds: cloudDeletedIdsToday }
       );
       const activeToday = matchedTodayAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id));
 
-      if (activeToday.length > 0) {
-        activeToday.forEach(p => {
-          if (window.patientController && typeof window.patientController.normalizePatientClsAndOrders === 'function') {
-            window.patientController.normalizePatientClsAndOrders(p);
-          }
-        });
-        this.lastSyncError = null;
-        this.isSyncing = false;
-        this.lastSyncedAt = new Date();
-        this.notifyStateChange();
-        return activeToday;
+      // Tập định danh (patient_uid & id) của MỌI ca đã xuất hiện trong ngày hôm nay (kể cả đã xóa mềm hoặc đã xuất viện hôm nay)
+      // -> Không hồi sinh ca đã xóa hôm nay, nhưng vẫn chuyển đủ các ca ngày cũ chưa rollover (VD: chế độ Toàn Khoa hoặc mới thêm 1 ca sau 0h)
+      const todayKnownUids = new Set();
+      for (const row of allToday) {
+        if (row?.patient_uid) todayKnownUids.add(String(row.patient_uid).toLowerCase());
+        if (row?.id) todayKnownUids.add(String(row.id).toLowerCase());
       }
 
-      // 2. Nếu ngày hôm nay chưa có ca nào cho bác sĩ này
       const isToday = (isoDate === this.formatDateToISO(new Date()));
       const clearedFlag = localStorage.getItem(this._getClearedDateKey(targetDoctor, !targetDoctor)) === isoDate ||
                           localStorage.getItem('medward_cleared_date_all') === isoDate;
+      const shouldCheckRollover = isToday && !clearedFlag && (
+        !this._rolloverCheckedScopes.has(scopeKey) || activeToday.length === 0
+      );
 
-      if (isToday && !clearedFlag && !hasDeletedToday) {
+      let mergedResult = [...activeToday];
+
+      if (shouldCheckRollover) {
         try {
           // Lấy lịch sử gần nhất (không lọc is_deleted/is_discharged trước khi gom theo patient_uid)
           // để biết trạng thái MỚI NHẤT của từng người bệnh -> KHÔNG hồi sinh ca đã ra viện / đã xóa / đã chuyển BS!
@@ -1592,6 +1593,10 @@ class SupabaseService {
             .order('sort_order', { ascending: true })
             .limit(1000);
 
+          if (!latestErr) {
+            this._rolloverCheckedScopes.add(scopeKey);
+          }
+
           if (!latestErr && latestHistory && latestHistory.length > 0) {
             if (!('patient_uid' in latestHistory[0])) {
               this.supportsPatientUidCol = false;
@@ -1599,21 +1604,28 @@ class SupabaseService {
             // Bước 1: Xác định bản ghi MỚI NHẤT của từng người bệnh xuyên suốt các ngày
             const latestByUid = new Map();
             for (const p of latestHistory) {
-              const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id) : null;
+              const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id).toLowerCase() : null;
               if (key && !latestByUid.has(key)) {
                 latestByUid.set(key, p);
               }
             }
-            // Bước 2: Chỉ chuyển sang ngày mới những ca mà bản ghi MỚI NHẤT vẫn đang điều trị & thuộc đúng workspace bác sĩ
+            // Bước 2: Chỉ chuyển sang ngày mới những ca mà bản ghi MỚI NHẤT vẫn đang điều trị,
+            // CHƯA có mặt trong ngày hôm nay (theo patient_uid/id), và thuộc đúng workspace bác sĩ
             const matchedRecent = Array.from(latestByUid.values()).filter(p => {
-              if (!p || p.is_deleted === true || p.is_discharged === true) return false;
+              if (!p || p.is_deleted === true || p.is_discharged === true || p.handover_status === 'discharged') return false;
               if (deletedTombstones.has(p.id)) return false;
+              const uidKey = p.patient_uid ? String(p.patient_uid).toLowerCase() : null;
+              const idKey = p.id ? String(p.id).toLowerCase() : null;
+              if ((uidKey && todayKnownUids.has(uidKey)) || (idKey && todayKnownUids.has(idKey))) return false;
               return targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
             });
 
             if (matchedRecent.length > 0) {
               const nowIso = new Date().toISOString();
-              const activeRecent = matchedRecent.map(p => {
+              const baseOrderOffset = activeToday.length > 0
+                ? (Math.max(...activeToday.map(x => Number(x.sort_order) || 0)) + 1)
+                : 0;
+              const activeRecent = matchedRecent.map((p, idx) => {
                 // Nếu DB đã hỗ trợ patient_uid: TẠO DÒNG MỚI cho ngày hôm nay, giữ nguyên dòng ngày cũ trên Cloud
                 const cloned = this.supportsPatientUidCol
                   ? {
@@ -1621,6 +1633,7 @@ class SupabaseService {
                       id: (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()),
                       patient_uid: p.patient_uid || p.id,
                       report_date: isoDate,
+                      sort_order: activeToday.length > 0 ? (baseOrderOffset + idx) : (typeof p.sort_order === 'number' ? p.sort_order : idx),
                       version: 1,
                       created_at: nowIso,
                       updated_at: nowIso
@@ -1639,7 +1652,7 @@ class SupabaseService {
               // Lưu ngay các ca chuyển ngày lên Cloud để thiết bị khác và lần reload sau không bị mất danh sách
               const rolloverPayloads = this._normalizeBatchPayloads(
                 activeRecent.map((p, idx) =>
-                  this.sanitizePatientForSupabase({ ...p, sort_order: idx }, isoDate)
+                  this.sanitizePatientForSupabase({ ...p, sort_order: typeof p.sort_order === 'number' ? p.sort_order : (baseOrderOffset + idx) }, isoDate)
                 )
               );
               if (rolloverPayloads.length > 0) {
@@ -1718,11 +1731,7 @@ class SupabaseService {
                 }
               }
 
-              this.lastSyncError = null;
-              this.isSyncing = false;
-              this.lastSyncedAt = new Date();
-              this.notifyStateChange();
-              return activeRecent;
+              mergedResult = [...activeToday, ...activeRecent];
             }
           }
         } catch (e) {
@@ -1730,11 +1739,18 @@ class SupabaseService {
         }
       }
 
+      mergedResult.forEach(p => {
+        if (window.patientController && typeof window.patientController.normalizePatientClsAndOrders === 'function') {
+          window.patientController.normalizePatientClsAndOrders(p);
+        }
+      });
+      mergedResult.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
       this.lastSyncError = null;
       this.isSyncing = false;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
-      return [];
+      return mergedResult;
     } catch (err) {
       this.lastSyncError = this._formatSyncError(err);
       console.warn(`Lỗi tải dữ liệu bệnh nhân ngày ${isoDate} từ cloud:`, err);
@@ -2241,7 +2257,12 @@ class SupabaseService {
               if (src.version === undefined || src.version === null || src.version === '') continue;
               const localVer = Number(src.version);
               const cloudVer = Number(cloudRow.version);
-              if (!Number.isFinite(localVer) || !Number.isFinite(cloudVer) || cloudVer <= localVer) continue;
+              const cloudTime = new Date(cloudRow.updated_at || cloudRow.client_updated_at || 0).getTime();
+              const localTime = new Date(src.updated_at || src.client_updated_at || 0).getTime();
+              const isCloudNewer = (Number.isFinite(localVer) && Number.isFinite(cloudVer))
+                ? (cloudVer > localVer || (cloudVer === localVer && cloudTime > localTime))
+                : (cloudTime > localTime);
+              if (!isCloudNewer) continue;
 
               const refreshed = this.sanitizePatientForSupabase({
                 ...cloudRow,
