@@ -252,15 +252,37 @@ class SupabaseService {
         name: String(c.name || '').trim(),
         start_date: String(c.start_date || '').trim()
       }));
-    const rawVitals = (p?.vitals && typeof p.vitals === 'object' && !Array.isArray(p.vitals))
+    const rawVitalsSrc = (p?.vitals && typeof p.vitals === 'object' && !Array.isArray(p.vitals))
       ? p.vitals
       : ((base.vitals && typeof base.vitals === 'object' && !Array.isArray(base.vitals)) ? base.vitals : null);
+    const rawVitals = rawVitalsSrc ? { ...rawVitalsSrc } : null;
+    const explicitClearWeight = (p?.can_nang === null);
+    const rawWeight = explicitClearWeight
+      ? null
+      : (p?.can_nang !== undefined ? p.can_nang : (base.can_nang !== undefined ? base.can_nang : rawVitals?.weight));
+    const parsedWeight = (rawWeight !== null && rawWeight !== undefined && rawWeight !== '')
+      ? Number(String(rawWeight).replace(',', '.'))
+      : null;
+    const canNang = (Number.isFinite(parsedWeight) && parsedWeight >= 2 && parsedWeight <= 300)
+      ? Math.round(parsedWeight * 10) / 10
+      : null;
+    if (rawVitals) {
+      if (canNang !== null) rawVitals.weight = canNang;
+      else if (explicitClearWeight && 'weight' in rawVitals) delete rawVitals.weight;
+    }
+    const hisMaNb = String(base.his_ma_nb || p?.his_ma_nb || '').trim();
     const out = {
       ngay_nhap_vien: ngayNhapVien,
       dengue_onset_date: dengueOnsetDate,
       dengue_onset_session: dengueOnsetSession,
       antibiotic_courses: antibioticCourses
     };
+    if (hisMaNb) {
+      out.his_ma_nb = hisMaNb;
+    }
+    if (canNang !== null) {
+      out.can_nang = canNang;
+    }
     if (rawVitals && Object.keys(rawVitals).length > 0) {
       out.vitals = rawVitals;
     }

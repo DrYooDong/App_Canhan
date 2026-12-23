@@ -21,15 +21,22 @@ async function findMedWardTab() {
   return pool.find(t => t.active) || pool[0];
 }
 
+const SEND_TYPE_TO_DELIVER = {
+  SEND_CLS_TO_MEDWARD: 'DELIVER_HIS_CLS_TO_APP',
+  SEND_PATIENTS_TO_MEDWARD: 'DELIVER_HIS_PATIENTS_TO_APP',
+  SEND_ORDERS_TO_MEDWARD: 'DELIVER_HIS_ORDERS_TO_APP'
+};
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === 'SEND_CLS_TO_MEDWARD') {
+  const deliverType = SEND_TYPE_TO_DELIVER[msg?.type];
+  if (deliverType) {
     (async () => {
       try {
         const targetTab = await findMedWardTab();
         if (!targetTab) {
           sendResponse({
             ok: false,
-            message: 'Chưa thấy tab MedWard Pro đang mở — đã tự copy tóm tắt vào Clipboard!'
+            message: 'Chưa thấy tab MedWard Pro đang mở — hãy mở MedWard Pro rồi bấm Gửi lại!'
           });
           return;
         }
@@ -44,19 +51,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
         chrome.tabs.sendMessage(
           targetTab.id,
-          { type: 'DELIVER_HIS_CLS_TO_APP', payload: msg.payload },
+          { type: deliverType, payload: msg.payload },
           (ack) => {
             if (chrome.runtime.lastError) {
               sendResponse({
                 ok: false,
-                message: 'Hãy tải lại (F5) tab MedWard Pro để kích hoạt cầu nối — đã tự copy vào Clipboard!'
+                message: 'Hãy tải lại (F5) tab MedWard Pro để kích hoạt cầu nối rồi bấm Gửi lại!'
               });
             } else if (ack?.ok) {
               sendResponse({ ok: true });
             } else {
               sendResponse({
                 ok: false,
-                message: ack?.message || 'MedWard Pro chưa sẵn sàng (hãy mở khóa ứng dụng trước) — đã copy vào Clipboard!'
+                message: ack?.message || 'MedWard Pro chưa sẵn sàng (hãy mở khóa ứng dụng trước)!'
               });
             }
           }

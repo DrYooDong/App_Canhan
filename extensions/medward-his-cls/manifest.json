@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "MedWard Pro — HIS CLS Reader (BV Thủ Đức)",
+  "name": "MedWard Pro — HIS Sync & CLS Reader (BV Thủ Đức)",
   "short_name": "MedWard HIS",
-  "version": "1.0.0",
-  "description": "Đọc & tóm tắt nhanh kết quả xét nghiệm từ popup [F4] HIS BVĐK Khu vực Thủ Đức và đẩy 1-click sang MedWard Pro.",
+  "version": "1.1.0",
+  "description": "Đọc & đồng bộ 1-click Danh sách bệnh nhân nội trú, Y lệnh thuốc trong ngày và Kết quả xét nghiệm [F4] từ HIS BVĐK Khu vực Thủ Đức sang MedWard Pro.",
   "permissions": [
     "storage",
     "tabs",
@@ -38,6 +38,7 @@
       ],
       "js": [
         "src/cls_summarizer.js",
+        "src/his_ward_parser.js",
         "src/his_reader.js"
       ],
       "css": [

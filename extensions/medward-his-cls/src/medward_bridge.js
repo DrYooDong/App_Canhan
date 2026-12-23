@@ -10,8 +10,15 @@
   const SOURCE_EXT = 'MEDWARD_HIS_CLS_EXTENSION';
   const SOURCE_APP = 'MEDWARD_PRO_APP_ACK';
 
+  const DELIVER_TO_APP_TYPE = {
+    DELIVER_HIS_CLS_TO_APP: 'IMPORT_HIS_CLS',
+    DELIVER_HIS_PATIENTS_TO_APP: 'IMPORT_HIS_PATIENTS',
+    DELIVER_HIS_ORDERS_TO_APP: 'IMPORT_HIS_ORDERS'
+  };
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type !== 'DELIVER_HIS_CLS_TO_APP') return;
+    const appMsgType = DELIVER_TO_APP_TYPE[msg?.type];
+    if (!appMsgType) return;
 
     const reqId = 'mw_his_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     let settled = false;
@@ -42,7 +49,7 @@
     window.postMessage(
       {
         source: SOURCE_EXT,
-        type: 'IMPORT_HIS_CLS',
+        type: appMsgType,
         reqId,
         payload: msg.payload
       },

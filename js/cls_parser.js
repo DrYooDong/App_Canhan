@@ -1196,7 +1196,7 @@
       const temp = numOrNull(structured.temp, 34, 42.5);
       const spo2 = numOrNull(structured.spo2, 50, 100);
       const gcs = numOrNull(structured.gcs, 3, 15);
-      const weight = numOrNull(structured.weight, 10, 250);
+      const weight = numOrNull(structured.weight, 2, 300);
       const height = numOrNull(structured.height, 100, 220);
       const o2Flow = numOrNull(structured.o2Flow, 0.5, 60);
 
@@ -1228,6 +1228,17 @@
       if (height !== null) vitals.height = Math.round(height);
     }
 
+    // Ưu tiên cân nặng (CN) từ cột Hành Chính (patient.can_nang / clinical_dates.can_nang)
+    const rawAdminWeight = patient?.can_nang !== undefined
+      ? patient.can_nang
+      : patient?.clinical_dates?.can_nang;
+    if (rawAdminWeight !== null && rawAdminWeight !== undefined && rawAdminWeight !== '') {
+      const aw = Number(String(rawAdminWeight).replace(',', '.'));
+      if (Number.isFinite(aw) && aw >= 2 && aw <= 300) {
+        vitals.weight = Math.round(aw * 10) / 10;
+      }
+    }
+
     // Tính các chỉ số dẫn xuất từ sinh hiệu
     if (vitals.sbp !== undefined && vitals.dbp !== undefined && vitals.dbp < vitals.sbp) {
       vitals.map = Math.round((vitals.sbp + 2 * vitals.dbp) / 3);
@@ -1235,6 +1246,9 @@
     }
     if (vitals.hr !== undefined && vitals.sbp !== undefined && vitals.sbp > 0) {
       vitals.si = Math.round((vitals.hr / vitals.sbp) * 100) / 100;
+    }
+    if (vitals.hr !== undefined && vitals.map !== undefined && vitals.map > 0) {
+      vitals.msi = Math.round((vitals.hr / vitals.map) * 100) / 100;
     }
     if (vitals.weight !== undefined && vitals.height !== undefined && vitals.height > 0) {
       const hM = vitals.height / 100;
@@ -1737,6 +1751,7 @@
     }
 
     // 14. Anion Gap (khi có Na, Cl, HCO3)
+    let computedAgEff = null;
     if (series.na?.length && series.cl?.length && series.hco3?.length) {
       const na = series.na[series.na.length - 1];
       const cl = series.cl[series.cl.length - 1];
@@ -1744,6 +1759,7 @@
       const alb = series.alb?.length ? series.alb[series.alb.length - 1] : null;
       const ag = Math.round((na - (cl + hco3)) * 10) / 10;
       const agEff = alb !== null ? Math.round((ag + 0.25 * (40 - alb)) * 10) / 10 : ag;
+      computedAgEff = agEff;
       if (agEff > 12 || agEff < 8) {
         const level = agEff > 16 ? 'danger' : (agEff > 12 ? 'warn' : 'ok');
         metrics.push({
@@ -1755,6 +1771,386 @@
           tooltip: `Anion Gap = ${ag}${alb !== null ? ` (hiệu chỉnh Alb ${alb} g/L: ${agEff})` : ''} mmol/L`
         });
       }
+    }
+
+    // 15. CrCl (Cockcroft-Gault) tự động khi có Cân nặng (CN) + Tuổi + Creatinin
+    if (series.cre?.vals?.length && age !== null && age >= 16 && vitals.weight !== undefined && vitals.weight > 0) {
+      const creUmol = series.cre.vals[series.cre.vals.length - 1];
+      const creMg = creUmol / 88.4;
+      if (creMg > 0.2) {
+        const crclMale = ((140 - age) * vitals.weight) / (72 * creMg);
+        const crclRounded = Math.round(crclMale);
+        const crclFemale = Math.round(crclMale * 0.85);
+        const level = crclRounded < 30 ? 'danger' : (crclRounded < 60 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'crcl',
+          toolId: 'tool_crcl',
+          short: `CrCl ${crclRounded}`,
+          note: `CrCl ${crclRounded} ml/ph (CN ${vitals.weight}kg)`,
+          level,
+          tooltip: `Cockcroft-Gault CrCl: Nam ~${crclRounded} / Nữ ~${crclFemale} mL/phút (Tuổi ${age}, CN ${vitals.weight}kg, Cre ${creUmol} µmol/L) — Nhấn mở máy tính chỉnh liều KS`
+        });
+      }
+    }
+
+    // 16. AKI (KDIGO) / ΔCreatinin (khi có ≥ 2 mốc Creatinin)
+    if (series.cre?.vals?.length >= 2) {
+      const vals = series.cre.vals;
+      const latest = vals[vals.length - 1];
+      const prev = vals[vals.length - 2];
+      const minVal = Math.min(...vals);
+      const maxVal = Math.max(...vals);
+      const isRising = latest >= prev;
+      if (isRising && minVal > 0) {
+        const ratio = latest / minVal;
+        const deltaAbs = Math.round((latest - minVal) * 10) / 10;
+        if (ratio >= 3 || latest >= 353.6) {
+          metrics.push({
+            key: 'aki_kdigo',
+            toolId: 'tool_crcl',
+            short: `AKI 3 (Cre ${latest})`,
+            note: `AKI độ 3 (Cre ${minVal}→${latest} µmol/L, ×${ratio.toFixed(1)})`,
+            level: 'danger',
+            tooltip: `Phân độ AKI KDIGO độ 3: Cre tăng từ ${minVal} → ${latest} µmol/L (+${deltaAbs}, ×${ratio.toFixed(2)}) — Cảnh báo suy thận cấp nặng`
+          });
+        } else if (ratio >= 2) {
+          metrics.push({
+            key: 'aki_kdigo',
+            toolId: 'tool_crcl',
+            short: `AKI 2 (×${ratio.toFixed(1)})`,
+            note: `AKI độ 2 (Cre ${minVal}→${latest} µmol/L)`,
+            level: 'danger',
+            tooltip: `Phân độ AKI KDIGO độ 2: Cre tăng từ ${minVal} → ${latest} µmol/L (+${deltaAbs}, ×${ratio.toFixed(2)})`
+          });
+        } else if (ratio >= 1.5 || deltaAbs >= 26.5) {
+          metrics.push({
+            key: 'aki_kdigo',
+            toolId: 'tool_crcl',
+            short: `AKI 1 (+${Math.round(deltaAbs)})`,
+            note: `AKI độ 1 (Cre ${minVal}→${latest} µmol/L)`,
+            level: 'warn',
+            tooltip: `Phân độ AKI KDIGO độ 1: Cre tăng từ ${minVal} → ${latest} µmol/L (+${deltaAbs} µmol/L, ×${ratio.toFixed(2)})`
+          });
+        }
+      } else if (!isRising && maxVal > 0) {
+        const dropPct = ((latest - maxVal) / maxVal) * 100;
+        if (dropPct <= -20) {
+          metrics.push({
+            key: 'aki_kdigo',
+            toolId: 'tool_crcl',
+            short: `ΔCre ${dropPct.toFixed(0)}%`,
+            note: `Cre giảm ${dropPct.toFixed(0)}% (${maxVal}→${latest} µmol/L)`,
+            level: 'ok',
+            tooltip: `Creatinin cải thiện từ đỉnh ${maxVal} → ${latest} µmol/L (${dropPct.toFixed(1)}%)`
+          });
+        }
+      }
+    }
+
+    // 17. ΔHb (Xu hướng Hemoglobin — cảnh báo tụt Hb xuất huyết cấp)
+    if (series.hb?.length >= 2) {
+      const prev = series.hb[series.hb.length - 2];
+      const latest = series.hb[series.hb.length - 1];
+      const maxVal = Math.max(...series.hb);
+      if (latest < prev && maxVal > 0) {
+        const dropAbs = Math.round((maxVal - latest) * 10) / 10;
+        const dropPct = ((latest - maxVal) / maxVal) * 100;
+        if (dropAbs >= 1.5 || dropPct <= -12 || latest < 7) {
+          const level = (dropAbs >= 2 || dropPct <= -15 || latest < 7) ? 'danger' : 'warn';
+          metrics.push({
+            key: 'delta_hb',
+            toolId: 'tool_gbs',
+            short: `ΔHb -${dropAbs}`,
+            note: `Hb giảm ${dropAbs} g/dL (${maxVal}→${latest})`,
+            level,
+            tooltip: `Hemoglobin tụt từ đỉnh ${maxVal} → ${latest} g/dL (-${dropAbs} g/dL, ${dropPct.toFixed(1)}%) — Cảnh giác xuất huyết cấp`
+          });
+        }
+      }
+    }
+
+    // 18. ΔPCT & ΔCRP (Độ thanh thải dấu ấn viêm — đánh giá đáp ứng kháng sinh)
+    if (series.pct?.length >= 2) {
+      const prev = series.pct[series.pct.length - 2];
+      const latest = series.pct[series.pct.length - 1];
+      const maxVal = Math.max(...series.pct);
+      const ref = latest < prev ? maxVal : prev;
+      if (ref > 0 && Math.max(latest, maxVal) >= 0.5) {
+        const deltaPct = ((latest - ref) / ref) * 100;
+        const sign = deltaPct >= 0 ? '+' : '';
+        const level = deltaPct >= 25 ? (latest >= 2 ? 'danger' : 'warn') : (deltaPct <= -50 || latest < 0.5 ? 'ok' : 'warn');
+        metrics.push({
+          key: 'delta_pct',
+          toolId: 'tool_sofa',
+          short: `ΔPCT ${sign}${deltaPct.toFixed(0)}%`,
+          note: `ΔPCT ${sign}${deltaPct.toFixed(0)}% (${ref}→${latest} ng/mL)`,
+          level,
+          tooltip: `Procalcitonin ${ref} → ${latest} ng/mL (${sign}${deltaPct.toFixed(1)}%)${deltaPct <= -80 || latest < 0.5 ? ' — Đáp ứng tốt, cân nhắc xuống thang/ngưng KS' : (deltaPct >= 25 ? ' — Tăng tiến triển, đánh giá lại phác đồ KS' : '')}`
+        });
+      }
+    }
+    if (series.crp?.length >= 2) {
+      const prev = series.crp[series.crp.length - 2];
+      const latest = series.crp[series.crp.length - 1];
+      const maxVal = Math.max(...series.crp);
+      const ref = latest < prev ? maxVal : prev;
+      if (ref > 0 && Math.max(latest, maxVal) >= 15) {
+        const deltaPct = ((latest - ref) / ref) * 100;
+        if (Math.abs(deltaPct) >= 25) {
+          const sign = deltaPct >= 0 ? '+' : '';
+          const level = deltaPct >= 30 ? 'warn' : 'ok';
+          metrics.push({
+            key: 'delta_crp',
+            toolId: 'tool_sirs',
+            short: `ΔCRP ${sign}${deltaPct.toFixed(0)}%`,
+            note: `ΔCRP ${sign}${deltaPct.toFixed(0)}% (${ref}→${latest} mg/L)`,
+            level,
+            tooltip: `CRP ${ref} → ${latest} mg/L (${sign}${deltaPct.toFixed(1)}%)`
+          });
+        }
+      }
+    }
+
+    // 19. ΔLactate (Lactate Clearance)
+    if (series.lactate?.length >= 2) {
+      const prev = series.lactate[series.lactate.length - 2];
+      const latest = series.lactate[series.lactate.length - 1];
+      if (prev > 0 && Math.max(prev, latest) >= 2.0) {
+        const clearance = ((prev - latest) / prev) * 100;
+        const level = (latest >= 4 || clearance < 0) ? 'danger' : (clearance < 10 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'delta_lactate',
+          toolId: 'tool_sofa',
+          short: `Lac Clr ${clearance >= 0 ? '' : ''}${clearance.toFixed(0)}%`,
+          note: `Thanh thải Lactate ${clearance.toFixed(0)}% (${prev}→${latest} mmol/L)`,
+          level,
+          tooltip: `Lactate ${prev} → ${latest} mmol/L · Thanh thải = ${clearance.toFixed(1)}%${clearance < 10 ? ' (<10%: cảnh báo giảm tưới máu mô chưa hồi phục)' : ' (đáp ứng hồi sức tốt)'}`
+        });
+      }
+    }
+
+    // 20. Tỷ số BUN / Creatinin (Ure/Cre quy đổi mg/dL — phân biệt suy thận trước thận / XHTH trên)
+    if (series.ure?.length && series.cre?.vals?.length) {
+      const ure = series.ure[series.ure.length - 1];
+      const creUmol = series.cre.vals[series.cre.vals.length - 1];
+      if (creUmol > 15 && (ure > 7 || creUmol > 110)) {
+        const bunCr = Math.round(((ure * 2.801) / (creUmol / 88.4)) * 10) / 10;
+        if (bunCr >= 20) {
+          const level = bunCr >= 30 ? 'warn' : 'ok';
+          metrics.push({
+            key: 'bun_cr',
+            toolId: 'tool_gbs',
+            short: `BUN/Cr ${bunCr}`,
+            note: `BUN/Cr ${bunCr} (trước thận / XHTH)`,
+            level,
+            tooltip: `Tỷ số BUN/Creatinin = ${bunCr} (Ure ${ure} mmol/L, Cre ${creUmol} µmol/L) — >20 gợi ý thiếu dịch/suy thận trước thận hoặc xuất huyết tiêu hóa trên`
+          });
+        }
+      }
+    }
+
+    // 21. Tỷ số De Ritis (AST / ALT) khi có tăng men gan
+    if (series.ast?.length && series.alt?.length) {
+      const ast = series.ast[series.ast.length - 1];
+      const alt = series.alt[series.alt.length - 1];
+      const maxTrans = Math.max(ast, alt);
+      if (alt > 0 && maxTrans >= 80) {
+        const ratio = Math.round((ast / alt) * 100) / 100;
+        const level = maxTrans >= 1000 ? 'danger' : (maxTrans >= 400 || ratio >= 2 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'ast_alt',
+          toolId: 'tool_liver_score',
+          short: `AST/ALT ${ratio.toFixed(1)}`,
+          note: `De Ritis ${ratio.toFixed(2)} (AST ${ast}, ALT ${alt})`,
+          level,
+          tooltip: `Tỷ số De Ritis AST/ALT = ${ratio.toFixed(2)} (AST ${ast} / ALT ${alt} U/L)${maxTrans >= 1000 ? ' — Tổn thương gan nặng (≥1000 U/L)' : (ratio >= 2 ? ' — >2 gợi ý viêm gan do rượu/xơ gan' : '')}`
+        });
+      }
+    }
+
+    // 22. NLR (Neutrophil / Lymphocyte Ratio)
+    if (series.neu?.length && series.lym?.length) {
+      const neu = series.neu[series.neu.length - 1];
+      const lym = series.lym[series.lym.length - 1];
+      if (lym > 0.5) {
+        const nlr = Math.round((neu / lym) * 10) / 10;
+        if (nlr >= 6) {
+          const level = nlr >= 10 ? 'danger' : 'warn';
+          metrics.push({
+            key: 'nlr',
+            toolId: 'tool_sirs',
+            short: `NLR ${nlr}`,
+            note: `NLR ${nlr} (Neu ${neu}% / Lym ${lym}%)`,
+            level,
+            tooltip: `Tỷ số Neutrophil/Lymphocyte = ${nlr} (Neu ${neu}% / Lym ${lym}%) — ≥10 gợi ý nhiễm khuẩn nặng/đáp ứng viêm mạnh`
+          });
+        }
+      }
+    }
+
+    // 23. Áp lực thẩm thấu máu ước tính (Serum Osmolality = 2*Na + Glu + Ure)
+    if (series.na?.length && series.glu?.length && series.ure?.length) {
+      const na = series.na[series.na.length - 1];
+      const glu = series.glu[series.glu.length - 1];
+      const ure = series.ure[series.ure.length - 1];
+      const osm = Math.round(2 * na + glu + ure);
+      if (osm >= 295 || osm < 275) {
+        const level = (osm >= 320 || osm < 260) ? 'danger' : 'warn';
+        metrics.push({
+          key: 'osmolality',
+          toolId: 'tool_sodium_correct',
+          short: `Osm ${osm}`,
+          note: `ALTT máu ${osm} mOsm/kg`,
+          level,
+          tooltip: `Áp lực thẩm thấu máu ước tính = 2×Na(${na}) + Glu(${glu}) + Ure(${ure}) = ${osm} mOsm/kg (BT 275–295${osm >= 320 ? ' · ≥320: cảnh báo HHS' : ''})`
+        });
+      }
+    }
+
+    // 24. Công thức Winter & Delta-Delta (Toan chuyển hóa hỗn hợp)
+    if (series.hco3?.length) {
+      const hco3 = series.hco3[series.hco3.length - 1];
+      if (hco3 < 22) {
+        if (series.paco2?.length) {
+          const paco2 = series.paco2[series.paco2.length - 1];
+          const expected = Math.round((1.5 * hco3 + 8) * 10) / 10;
+          if (paco2 > expected + 2) {
+            metrics.push({
+              key: 'winter',
+              toolId: 'tool_anion_gap',
+              short: `Winter +Toan HH`,
+              note: `PaCO2 ${paco2} > dự đoán ${expected}±2 (Toan HH kèm theo)`,
+              level: paco2 > expected + 6 ? 'danger' : 'warn',
+              tooltip: `Công thức Winter: PaCO2 dự đoán = 1.5×${hco3}+8 = ${expected}±2 mmHg, thực đo ${paco2} → Toan hô hấp phối hợp`
+            });
+          } else if (paco2 < expected - 2) {
+            metrics.push({
+              key: 'winter',
+              toolId: 'tool_anion_gap',
+              short: `Winter +Kiềm HH`,
+              note: `PaCO2 ${paco2} < dự đoán ${expected}±2 (Kiềm HH kèm theo)`,
+              level: 'warn',
+              tooltip: `Công thức Winter: PaCO2 dự đoán = 1.5×${hco3}+8 = ${expected}±2 mmHg, thực đo ${paco2} → Kiềm hô hấp phối hợp`
+            });
+          }
+        }
+        if (computedAgEff !== null && computedAgEff > 12) {
+          const deltaRatio = Math.round(((computedAgEff - 12) / (24 - hco3)) * 100) / 100;
+          if (deltaRatio < 0.8 || deltaRatio > 2.0) {
+            metrics.push({
+              key: 'delta_delta',
+              toolId: 'tool_anion_gap',
+              short: `Δ/Δ ${deltaRatio.toFixed(1)}`,
+              note: `Delta-Delta ${deltaRatio.toFixed(2)} (${deltaRatio < 0.8 ? 'Kèm toan CH AG bình thường' : 'Kèm kiềm CH / toan HH mạn'})`,
+              level: 'warn',
+              tooltip: `Delta-Delta (ΔAG/ΔHCO3) = ${deltaRatio.toFixed(2)}: ${deltaRatio < 0.8 ? '<0.8 gợi ý toan chuyển hóa hỗn hợp (tăng AG + AG bình thường)' : '>2.0 gợi ý kiềm chuyển hóa hoặc bù toan hô hấp mạn đi kèm'}`
+            });
+          }
+        }
+      }
+    }
+
+    // 25. S/F Ratio (SpO2/FiO2) & ROX Index (theo dõi suy hô hấp / HFNC khi chưa có ABG)
+    if (vitals.spo2 !== undefined && vitals.spo2 > 0) {
+      let fio2Pct = series.fio2?.length ? series.fio2[series.fio2.length - 1] : null;
+      if (fio2Pct === null) {
+        if (vitals.onOxygen && vitals.o2Flow) {
+          fio2Pct = Math.min(85, Math.round(21 + 4 * vitals.o2Flow));
+        } else if (vitals.onOxygen) {
+          fio2Pct = 36;
+        } else {
+          fio2Pct = 21;
+        }
+      }
+      if (fio2Pct >= 21) {
+        const sf = Math.round(vitals.spo2 / (fio2Pct / 100));
+        if (!series.pf?.length && sf < 315) {
+          const level = sf < 235 ? 'danger' : 'warn';
+          metrics.push({
+            key: 'sf_ratio',
+            toolId: 'tool_map_pf',
+            short: `S/F ${sf}`,
+            note: `S/F ${sf} (SpO2 ${vitals.spo2}% / FiO2 ${fio2Pct}%)`,
+            level,
+            tooltip: `Tỷ số SpO2/FiO2 = ${sf} (SpO2 ${vitals.spo2}%, FiO2 ước tính ${fio2Pct}%) — <315 tương đương P/F <300, <235 tương đương P/F <200`
+          });
+        }
+        if (vitals.onOxygen && vitals.rr !== undefined && vitals.rr > 0) {
+          const rox = Math.round((sf / vitals.rr) * 100) / 100;
+          if (rox < 4.88) {
+            const level = rox < 3.85 ? 'danger' : 'warn';
+            metrics.push({
+              key: 'rox_index',
+              toolId: 'tool_map_pf',
+              short: `ROX ${rox.toFixed(1)}`,
+              note: `ROX Index ${rox.toFixed(2)} (S/F ${sf} / NT ${vitals.rr})`,
+              level,
+              tooltip: `ROX Index = (SpO2/FiO2)/NT = ${rox.toFixed(2)} — <3.85 cảnh báo nguy cơ cao thất bại thở oxy/HFNC, cân nhắc đặt NKQ`
+            });
+          }
+        }
+      }
+    }
+
+    // 26. MELD / MELD-Na (khi có Bili TP, INR, Creatinin và có dấu hiệu suy gan/bất thường)
+    if (series.bili?.vals?.length && series.inr?.length && series.cre?.vals?.length) {
+      const biliMg = Math.max(1, series.bili.vals[series.bili.vals.length - 1] / 17.1);
+      const inr = Math.max(1, series.inr[series.inr.length - 1]);
+      const creMg = Math.min(4, Math.max(1, series.cre.vals[series.cre.vals.length - 1] / 88.4));
+      const hasLiverSignal = (series.bili.vals[series.bili.vals.length - 1] > 25) || (series.inr[series.inr.length - 1] > 1.25) || /xo gan|suy gan|viem gan/.test(diagFolded);
+      if (hasLiverSignal) {
+        const meldRaw = 3.78 * Math.log(biliMg) + 11.2 * Math.log(inr) + 9.57 * Math.log(creMg) + 6.43;
+        const meld = Math.max(6, Math.min(40, Math.round(meldRaw)));
+        let meldNa = meld;
+        if (series.na?.length && meld > 11) {
+          const naClamped = Math.max(125, Math.min(137, series.na[series.na.length - 1]));
+          meldNa = Math.max(6, Math.min(40, Math.round(meld + 1.32 * (137 - naClamped) - (0.033 * meld * (137 - naClamped)))));
+        }
+        const level = meldNa >= 20 ? 'danger' : (meldNa >= 12 ? 'warn' : 'ok');
+        metrics.push({
+          key: 'meld',
+          toolId: 'tool_liver_score',
+          short: `MELD${series.na?.length ? '-Na' : ''} ${meldNa}`,
+          note: `MELD${series.na?.length ? '-Na' : ''} ${meldNa} điểm`,
+          level,
+          tooltip: `MELD = ${meld}${series.na?.length ? `, MELD-Na = ${meldNa}` : ''} (Bili ${(biliMg * 17.1).toFixed(0)} µmol/L, INR ${inr}, Cre ${(creMg * 88.4).toFixed(0)} µmol/L)`
+        });
+      }
+    }
+
+    // 27. FIB-4 (Đánh giá xơ hóa gan không xâm lấn)
+    if (age !== null && age >= 18 && series.ast?.length && series.alt?.length && series.plt?.length) {
+      const ast = series.ast[series.ast.length - 1];
+      const alt = series.alt[series.alt.length - 1];
+      const plt = series.plt[series.plt.length - 1];
+      const hasHepaticFlag = ast > 45 || alt > 45 || /xo gan|viem gan|gan/.test(diagFolded);
+      if (hasHepaticFlag && alt > 0 && plt > 0) {
+        const fib4 = Math.round(((age * ast) / (plt * Math.sqrt(alt))) * 100) / 100;
+        if (fib4 >= 2.67) {
+          const level = fib4 >= 3.25 ? 'danger' : 'warn';
+          metrics.push({
+            key: 'fib4',
+            toolId: 'tool_liver_score',
+            short: `FIB-4 ${fib4.toFixed(1)}`,
+            note: `FIB-4 ${fib4.toFixed(2)} (${fib4 >= 3.25 ? 'Xơ hóa gan nặng' : 'Nguy cơ xơ hóa'})`,
+            level,
+            tooltip: `FIB-4 = ${fib4.toFixed(2)} (Tuổi ${age}, AST ${ast}, ALT ${alt}, PLT ${plt}) — >3.25 gợi ý xơ hóa gan tiến triển (F3–F4)`
+          });
+        }
+      }
+    }
+
+    // 28. Modified Shock Index (MSI = HR / MAP)
+    if (vitals.msi !== undefined && (vitals.msi >= 1.3 || vitals.msi < 0.7)) {
+      const level = vitals.msi >= 1.4 ? 'danger' : 'warn';
+      metrics.push({
+        key: 'msi',
+        toolId: 'tool_map_pf',
+        short: `MSI ${vitals.msi}`,
+        note: `Modified Shock Index ${vitals.msi} (HR/MAP)`,
+        level,
+        tooltip: `Modified Shock Index = HR(${vitals.hr}) / MAP(${vitals.map}) = ${vitals.msi} (BT 0.7–1.3; ≥1.3 nhạy hơn SI trong cảnh báo sốc sớm ở người cao tuổi)`
+      });
     }
 
     return metrics;

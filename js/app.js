@@ -28,7 +28,14 @@ class MedWardApp {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
       const data = event.data;
-      if (!data || data.source !== 'MEDWARD_HIS_CLS_EXTENSION' || data.type !== 'IMPORT_HIS_CLS') {
+      if (!data || data.source !== 'MEDWARD_HIS_CLS_EXTENSION') {
+        return;
+      }
+      if (
+        data.type !== 'IMPORT_HIS_CLS' &&
+        data.type !== 'IMPORT_HIS_PATIENTS' &&
+        data.type !== 'IMPORT_HIS_ORDERS'
+      ) {
         return;
       }
 
@@ -45,11 +52,33 @@ class MedWardApp {
         return;
       }
 
-      if (window.patientController?.receiveHisClsPayload) {
-        window.patientController.receiveHisClsPayload(data.payload);
-        sendAck(true);
-      } else {
-        sendAck(false, 'MedWard Pro chưa khởi tạo xong danh sách người bệnh.');
+      if (data.type === 'IMPORT_HIS_CLS') {
+        if (window.patientController?.receiveHisClsPayload) {
+          window.patientController.receiveHisClsPayload(data.payload);
+          sendAck(true);
+        } else {
+          sendAck(false, 'MedWard Pro chưa khởi tạo xong danh sách người bệnh.');
+        }
+        return;
+      }
+
+      if (data.type === 'IMPORT_HIS_PATIENTS') {
+        if (window.patientController?.receiveHisPatientsPayload) {
+          const ok = window.patientController.receiveHisPatientsPayload(data.payload);
+          sendAck(!!ok, ok ? '' : 'Không có dữ liệu người bệnh hợp lệ từ HIS.');
+        } else {
+          sendAck(false, 'MedWard Pro chưa khởi tạo xong danh sách người bệnh.');
+        }
+        return;
+      }
+
+      if (data.type === 'IMPORT_HIS_ORDERS') {
+        if (window.patientController?.receiveHisOrdersPayload) {
+          const ok = window.patientController.receiveHisOrdersPayload(data.payload);
+          sendAck(!!ok, ok ? '' : 'Không có dữ liệu y lệnh hợp lệ từ HIS.');
+        } else {
+          sendAck(false, 'MedWard Pro chưa khởi tạo xong danh sách người bệnh.');
+        }
       }
     });
   }
@@ -256,6 +285,15 @@ class MedWardApp {
           e.preventDefault();
           window.patientController?.openExportBackupModal?.();
           return;
+        }
+
+        // Ctrl + Z: Hoàn tác thao tác vừa thực hiện (xóa NB, ghi đè Excel, sửa ô inline)
+        if (lowerKey === 'z' && !e.shiftKey && !isInput && !isModalOpen) {
+          if (window.patientController?.canUndo?.()) {
+            e.preventDefault();
+            window.patientController.undoLastAction();
+            return;
+          }
         }
 
         // Ctrl + S: Lưu tức thì và đồng bộ Cloud
@@ -488,6 +526,7 @@ class MedWardApp {
     window.patientController?.closeNursePrintModal?.();
     window.patientController?.closeExportBackupModal?.();
     window.patientController?.closeHisClsImportModal?.();
+    window.patientController?.closeHisOrdersImportModal?.();
     window.patientController?.closeSmartSoapPasteModal?.();
     window.patientController?.closeDuplicateModal?.();
     window.patientController?.closeDuplicateAlertModal?.();
@@ -1287,7 +1326,7 @@ class MedWardApp {
           <line x1="8" y1="13" x2="16" y2="13"></line>
           <line x1="8" y1="17" x2="16" y2="17"></line>
         </svg>
-        <span>${options.isPaste ? 'Xác Nhận Dán Bảng Excel (Ctrl+V)' : 'Tùy Chọn Nạp File Excel'}</span>
+        <span>${options.isHis ? 'Đồng Bộ Danh Sách NB Từ HIS (1-Click)' : (options.isPaste ? 'Xác Nhận Dán Bảng Excel (Ctrl+V)' : 'Tùy Chọn Nạp File Excel')}</span>
       `;
     }
 
@@ -1379,6 +1418,7 @@ class MedWardApp {
     }
 
     const { doctor, isAll } = pCtrl.getEffectiveDoctor();
+    const prevSnapshot = pCtrl._cloneForUndo ? pCtrl._cloneForUndo(pCtrl.patientList || []) : null;
     const curList = [...(pCtrl.patientList || [])];
     let newAddedCount = 0;
     let mergedCount = 0;
@@ -1452,6 +1492,14 @@ class MedWardApp {
       } else {
         window.showToast(toastMsg + ' Đã đồng bộ Cloud.');
       }
+      if (prevSnapshot && (newAddedCount > 0 || mergedCount > 0) && pCtrl.pushUndoSnapshot) {
+        pCtrl.pushUndoSnapshot({
+          type: 'replace_list',
+          label: `Nạp nối tiếp ${options.sourceName || 'Excel'} (+${newAddedCount} mới)`,
+          prevList: prevSnapshot,
+          date: pCtrl.currentDate
+        }, { showToast: true, duration: 10000 });
+      }
     } catch (syncErr) {
       window.showToast(`✓ Đã cập nhật danh sách vào bộ nhớ thiết bị!`);
     } finally {
@@ -1468,6 +1516,8 @@ class MedWardApp {
     }
 
     const { doctor, isAll } = pCtrl.getEffectiveDoctor();
+    const prevSnapshot = pCtrl._cloneForUndo ? pCtrl._cloneForUndo(pCtrl.patientList || []) : null;
+    const prevCount = Array.isArray(prevSnapshot) ? prevSnapshot.length : 0;
     imported.forEach(item => {
       if (!isAll && !item.doctor_id && (!item.doctor_name || window.supabaseService?.matchesDoctorWorkspace?.(item, doctor))) {
         item.doctor_id = doctor.id;
@@ -1492,6 +1542,14 @@ class MedWardApp {
         window.showToast(`⚠️ Đã nạp ${imported.length} người bệnh (Lỗi Cloud: ${syncRes.error.message || 'Lỗi mạng'})`);
       } else {
         window.showToast(`✓ Đã nạp thành công ${imported.length} người bệnh từ ${sourceName} và đồng bộ lên Cloud!`);
+      }
+      if (prevSnapshot && prevCount > 0 && pCtrl.pushUndoSnapshot) {
+        pCtrl.pushUndoSnapshot({
+          type: 'replace_list',
+          label: `Ghi đè danh sách từ ${sourceName} (${prevCount} → ${imported.length} NB)`,
+          prevList: prevSnapshot,
+          date: pCtrl.currentDate
+        }, { showToast: true, duration: 12000 });
       }
     } catch (syncErr) {
       window.showToast(`✓ Đã nạp thành công ${imported.length} người bệnh vào bộ nhớ thiết bị!`);
@@ -1898,7 +1956,8 @@ window.showToast = function(input) {
       icon: input.icon || (input.type === 'critical' ? '🚨' : (input.type === 'handover' ? '🔄' : (input.type === 'order' ? '💊' : (input.type === 'lab' ? '⚡' : 'ℹ️')))),
       patientId: input.patientId || null,
       actionText: input.actionText || (input.patientId ? 'Xem ca này ➔' : null),
-      duration: input.duration || (input.type === 'critical' ? 7000 : 5000)
+      onAction: typeof input.onAction === 'function' ? input.onAction : null,
+      duration: input.duration || (input.type === 'critical' ? 7000 : (input.type === 'undo' ? 10000 : 5000))
     };
   }
 
@@ -1952,13 +2011,15 @@ window.showToast = function(input) {
   contentRow.appendChild(textEl);
   toast.appendChild(contentRow);
 
-  // Optional Action button (e.g. "Xem ca này")
-  if (opts.actionText && opts.patientId) {
+  // Optional Action button (e.g. "Xem ca này" hoặc "↩ Hoàn tác (Ctrl+Z)")
+  if (opts.actionText && (opts.onAction || opts.patientId)) {
     const actionBtn = document.createElement('button');
-    actionBtn.className = 'toast-action-btn';
+    actionBtn.className = opts.type === 'undo' ? 'toast-action-btn toast-undo-btn' : 'toast-action-btn';
     actionBtn.innerText = opts.actionText;
     actionBtn.onclick = () => {
-      if (window.patientController && typeof window.patientController.flashPatientRow === 'function') {
+      if (typeof opts.onAction === 'function') {
+        opts.onAction();
+      } else if (opts.patientId && window.patientController && typeof window.patientController.flashPatientRow === 'function') {
         window.patientController.flashPatientRow(opts.patientId);
       }
       dismissToast();

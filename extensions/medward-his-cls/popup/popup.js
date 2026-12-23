@@ -54,23 +54,35 @@
   optAutoExpand.addEventListener('change', saveSettings);
   optIncludeDates.addEventListener('change', saveSettings);
 
-  document.getElementById('btnScanNow').addEventListener('click', () => {
+  function triggerHisAction(msgType, emptyMsg) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs[0];
       if (!tab?.id || !(tab.url || '').includes('his.benhvienkhuvucthuduc.vn')) {
-        showStatus('Hãy chuyển sang tab HIS BVĐK Khu vực Thủ Đức và mở popup [F4].');
+        showStatus('Hãy chuyển sang tab HIS BVĐK Khu vực Thủ Đức trước khi quét.');
         return;
       }
-      chrome.tabs.sendMessage(tab.id, { type: 'TRIGGER_SCAN' }, (resp) => {
+      chrome.tabs.sendMessage(tab.id, { type: msgType }, (resp) => {
         if (chrome.runtime.lastError) {
-          showStatus('Hãy tải lại (F5) tab HIS một lần sau khi cài tiện ích.');
+          showStatus('Hãy tải lại (F5) tab HIS một lần sau khi cài/cập nhật tiện ích.');
         } else if (resp?.ok) {
           window.close();
         } else {
-          showStatus(resp?.message || 'Chưa thấy popup [F4] đang mở.');
+          showStatus(resp?.message || emptyMsg);
         }
       });
     });
+  }
+
+  document.getElementById('btnScanNow').addEventListener('click', () => {
+    triggerHisAction('TRIGGER_SCAN', 'Chưa thấy popup [F4] đang mở.');
+  });
+
+  document.getElementById('btnScanInpatients')?.addEventListener('click', () => {
+    triggerHisAction('TRIGGER_SCAN_INPATIENTS', 'Chưa thấy bảng Danh sách người bệnh nội trú đang hiển thị.');
+  });
+
+  document.getElementById('btnScanOrders')?.addEventListener('click', () => {
+    triggerHisAction('TRIGGER_SCAN_ORDERS', 'Chưa thấy bảng Y lệnh thuốc đang mở.');
   });
 
   document.getElementById('btnDiag').addEventListener('click', () => {

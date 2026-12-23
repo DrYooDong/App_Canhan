@@ -2159,6 +2159,40 @@ body.dark-theme .card-admit-badge {
   color: #7dd3fc;
 }
 
+.card-weight-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(5, 150, 105, 0.28);
+  background: #ecfdf5;
+  color: #047857;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.card-weight-badge.is-empty {
+  border-style: dashed;
+  border-color: var(--border-dark);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+
+body.dark-theme .card-weight-badge {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.38);
+  color: #6ee7b7;
+}
+
+body.dark-theme .card-weight-badge.is-empty {
+  background: transparent;
+  border-color: var(--border-dark);
+  color: var(--text-muted);
+}
+
 .med-dengue-day-bar.is-mobile,
 .med-abx-day-bar.is-mobile {
   margin-top: 5px;

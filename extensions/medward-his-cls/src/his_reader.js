@@ -697,13 +697,13 @@
     });
   }
 
-  function sendToMedWardTab(payload) {
+  function sendToMedWardTab(payload, msgType = 'SEND_CLS_TO_MEDWARD') {
     return new Promise((resolve) => {
       if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
         resolve({ ok: false, message: 'Extension runtime không khả dụng.' });
         return;
       }
-      chrome.runtime.sendMessage({ type: 'SEND_CLS_TO_MEDWARD', payload }, (resp) => {
+      chrome.runtime.sendMessage({ type: msgType, payload }, (resp) => {
         if (chrome.runtime.lastError) {
           resolve({ ok: false, message: chrome.runtime.lastError.message });
         } else {
@@ -749,26 +749,363 @@
   }
 
   // ============================================================================
+  // 5B. ĐỌC BẢNG DANH SÁCH NGƯỜI BỆNH NỘI TRÚ & Y LỆNH THUỐC TRONG NGÀY
+  // ============================================================================
+  function extractTableMatrixFromAntContainer(container) {
+    if (!container) return { headers: [], rows: [] };
+    const headerTable = container.querySelector('.ant-table-header table') || container.querySelector('table');
+    const bodyTable = container.querySelector('.ant-table-body table') || container.querySelector('table');
+    if (!headerTable || !bodyTable) return { headers: [], rows: [] };
+
+    const thead = headerTable.querySelector('thead');
+    const headerTrs = thead
+      ? Array.from(thead.querySelectorAll('tr')).filter(tr => !tr.classList.contains('ant-table-measure-row'))
+      : [];
+    // Lấy hàng tiêu đề cuối cùng có nhiều cột nhất (bỏ qua hàng filter input nếu chỉ có input)
+    let bestHeaderRow = headerTrs[0] || null;
+    let bestTextCols = -1;
+    for (const tr of headerTrs) {
+      const ths = Array.from(tr.querySelectorAll('th'));
+      const nonEmpty = ths.filter(th => (th.innerText || '').trim().length > 0).length;
+      if (nonEmpty > bestTextCols) {
+        bestTextCols = nonEmpty;
+        bestHeaderRow = tr;
+      }
+    }
+
+    const headers = bestHeaderRow
+      ? Array.from(bestHeaderRow.querySelectorAll('th')).map(th => (th.innerText || '').replace(/\s+/g, ' ').trim())
+      : [];
+
+    const tbody = bodyTable.querySelector('tbody');
+    const rows = [];
+    if (tbody) {
+      const trs = Array.from(tbody.querySelectorAll('tr')).filter(tr =>
+        !tr.classList.contains('ant-table-measure-row') &&
+        !tr.classList.contains('ant-table-placeholder') &&
+        !tr.getAttribute('aria-hidden')
+      );
+      for (const tr of trs) {
+        const tds = Array.from(tr.children).filter(c => c.tagName === 'TD');
+        if (tds.length === 0) continue;
+        rows.push(tds.map(td => (td.innerText || '').replace(/\s+/g, ' ').trim()));
+      }
+    }
+
+    return { headers, rows };
+  }
+
+  function findHisGenericTables(kind) {
+    if (!window.HisWardParser) return null;
+    const f4Modal = findLabTrendModal();
+    const candidates = Array.from(document.querySelectorAll('.ant-table-wrapper, .ant-table-container, table'));
+    const seenContainers = new Set();
+    let bestMatch = null;
+
+    for (const el of candidates) {
+      if (f4Modal && f4Modal.contains(el)) continue;
+      if (!isElementVisible(el)) continue;
+
+      const container = el.closest('.ant-table-wrapper') || el.closest('.ant-table-container') || el;
+      if (seenContainers.has(container)) continue;
+      seenContainers.add(container);
+
+      const { headers, rows } = extractTableMatrixFromAntContainer(container);
+      if (headers.length < 2) continue;
+
+      if (kind === 'inpatient') {
+        const res = window.HisWardParser.mapInpatientHeaders(headers);
+        if (res.isInpatientTable) {
+          const score = res.signalCount * 10 + Math.min(rows.length, 50);
+          if (!bestMatch || score > bestMatch.score) {
+            bestMatch = { container, headers, rows, score, map: res.map };
+          }
+        }
+      } else if (kind === 'orders') {
+        const res = window.HisWardParser.mapDailyOrderHeaders(headers);
+        if (res.isOrdersTable) {
+          const score = res.signalCount * 10 + Math.min(rows.length, 50);
+          if (!bestMatch || score > bestMatch.score) {
+            bestMatch = { container, headers, rows, score, map: res.map };
+          }
+        }
+      }
+    }
+    return bestMatch;
+  }
+
+  function extractContextPatientInfo(container) {
+    const scope = container?.closest('.ant-modal-content, [role="dialog"], .ant-drawer-content') || document.body;
+    const info = extractPatientHeader(scope);
+    if (info.patientName || info.maNb) return info;
+
+    // Fallback: tìm dòng chứa Mã NB dạng TD... hoặc HS... trên màn hình chi tiết
+    const txt = (scope.innerText || '').slice(0, 2500);
+    const mName = txt.match(/(?:Họ\s*(?:và\s*)?tên|Người\s*bệnh)\s*[:：]\s*([^\n\r|]+)/i);
+    const mCode = txt.match(/(?:Mã\s*(?:NB|người\s*bệnh|BA|hồ\s*sơ))\s*[:：]\s*([A-Z0-9_-]+)/i);
+    return {
+      maNb: mCode ? mCode[1].trim() : '',
+      patientName: mName ? mName[1].trim() : ''
+    };
+  }
+
+  function ensureWardToolbarInjected(kind, match) {
+    if (!match?.container) return;
+    const btnId = kind === 'inpatient' ? 'mwHisInpatientSyncWrap' : 'mwHisOrdersSyncWrap';
+    if (document.getElementById(btnId)) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = btnId;
+    wrap.className = 'mw-his-action-wrap mw-his-inline-bar';
+    if (kind === 'inpatient') {
+      wrap.innerHTML = `
+        <button type="button" class="mw-his-btn mw-his-btn-primary" id="mwBtnSyncInpatients"
+          title="Đọc trực tiếp danh sách người bệnh nội trú trên bảng HIS và gửi 1-click sang MedWard Pro">
+          <span>🏥 Đồng bộ DS NB → MedWard</span>
+        </button>
+      `;
+    } else {
+      wrap.innerHTML = `
+        <button type="button" class="mw-his-btn mw-his-btn-primary" id="mwBtnSyncOrders"
+          title="Đọc y lệnh thuốc trong ngày trên HIS và đẩy 1-click sang MedWard Pro">
+          <span>💊 Gửi Y lệnh → MedWard</span>
+        </button>
+      `;
+    }
+
+    // Ưu tiên đặt cạnh nút "Xuất excel" gần container bảng nhất
+    const parentScope = match.container.parentElement || document.body;
+    const siblingBtns = Array.from(parentScope.querySelectorAll('button, .ant-btn'));
+    const exportBtn = siblingBtns.find(b => /xuất\s*excel/i.test(b.textContent || ''));
+    if (exportBtn && exportBtn.parentElement && !exportBtn.parentElement.querySelector('#' + btnId)) {
+      exportBtn.parentElement.insertBefore(wrap, exportBtn);
+    } else {
+      match.container.parentElement?.insertBefore(wrap, match.container);
+    }
+
+    if (kind === 'inpatient') {
+      wrap.querySelector('#mwBtnSyncInpatients')?.addEventListener('click', () => handleScanInpatients());
+    } else {
+      wrap.querySelector('#mwBtnSyncOrders')?.addEventListener('click', () => handleScanDailyOrders());
+    }
+  }
+
+  function handleScanInpatients() {
+    const match = findHisGenericTables('inpatient');
+    if (!match) {
+      showHisToast('Chưa thấy bảng Danh sách người bệnh nội trú đang hiển thị trên HIS.', 'warn');
+      return { ok: false, message: 'Chưa thấy bảng Danh sách người bệnh nội trú đang hiển thị.' };
+    }
+
+    const parsed = window.HisWardParser.parseInpatientTable(match.headers, match.rows);
+    if (!parsed.ok || parsed.patients.length === 0) {
+      showHisToast('Không đọc được dòng người bệnh nào từ bảng HIS (hãy kiểm tra bộ lọc/trang hiện tại).', 'warn');
+      return { ok: false, message: 'Bảng chưa có dữ liệu người bệnh.' };
+    }
+
+    renderInpatientsPreviewPanel(parsed.patients);
+    return { ok: true, count: parsed.patients.length };
+  }
+
+  function renderInpatientsPreviewPanel(patients) {
+    let panel = document.getElementById('mwHisPreviewPanel');
+    if (panel) panel.remove();
+
+    panel = document.createElement('div');
+    panel.id = 'mwHisPreviewPanel';
+    panel.className = 'mw-his-preview-panel';
+
+    const previewLines = patients.slice(0, 12).map((p, i) => {
+      const room = p.phong_giuong ? `[${p.phong_giuong}] ` : '';
+      const age = p.nam_sinh_tuoi ? ` (${p.nam_sinh_tuoi})` : '';
+      const diag = p.chan_doan ? ` — ${p.chan_doan}` : '';
+      return `${i + 1}. ${room}${p.ten}${age}${diag}`;
+    });
+    if (patients.length > 12) {
+      previewLines.push(`... và ${patients.length - 12} người bệnh khác`);
+    }
+
+    panel.innerHTML = `
+      <div class="mw-panel-header">
+        <div class="mw-panel-title-group">
+          <div class="mw-panel-title">🏥 Đồng bộ DS Nội trú → MedWard Pro</div>
+          <div class="mw-panel-sub">Đọc trực tiếp từ bảng HIS (không cần xuất Excel)</div>
+        </div>
+        <button type="button" class="mw-panel-close" id="mwPanelClose" title="Đóng">✕</button>
+      </div>
+
+      <div class="mw-panel-stats">
+        <span class="mw-badge mw-badge-blue">👥 ${patients.length} người bệnh</span>
+        <span class="mw-badge mw-badge-green">✓ Tự bảo toàn y lệnh & CLS cũ khi hợp nhất</span>
+      </div>
+
+      <textarea id="mwPreviewTextarea" class="mw-preview-textarea" rows="8" readonly>${escapeHtml(previewLines.join('\n'))}</textarea>
+
+      <div class="mw-panel-footer">
+        <button type="button" class="mw-his-btn mw-his-btn-secondary" id="mwPanelRescan">🔄 Quét lại</button>
+        <button type="button" class="mw-his-btn mw-his-btn-primary" id="mwPanelSend">🚀 Gửi ${patients.length} NB sang MedWard</button>
+      </div>
+    `;
+
+    document.body.appendChild(panel);
+    panel.querySelector('#mwPanelClose')?.addEventListener('click', () => panel.remove());
+    panel.querySelector('#mwPanelRescan')?.addEventListener('click', () => handleScanInpatients());
+    panel.querySelector('#mwPanelSend')?.addEventListener('click', async () => {
+      const sendBtn = panel.querySelector('#mwPanelSend');
+      sendBtn.disabled = true;
+      sendBtn.textContent = '⏳ Đang gửi...';
+      try {
+        const resp = await sendToMedWardTab(
+          {
+            sourceName: 'HIS Nội trú (1-Click)',
+            sourceUrl: window.location.href,
+            capturedAt: new Date().toISOString(),
+            patients
+          },
+          'SEND_PATIENTS_TO_MEDWARD'
+        );
+        if (resp?.ok) {
+          showHisToast(`✓ Đã chuyển ${patients.length} người bệnh sang MedWard Pro — chọn Hợp nhất hoặc Ghi đè để lưu!`, 'success');
+          panel.remove();
+        } else {
+          showHisToast(resp?.message || 'Chưa thấy tab MedWard Pro đang mở!', 'warn');
+        }
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = `🚀 Gửi ${patients.length} NB sang MedWard`;
+      }
+    });
+  }
+
+  function handleScanDailyOrders() {
+    const match = findHisGenericTables('orders');
+    if (!match) {
+      showHisToast('Chưa thấy bảng Y lệnh thuốc đang mở trên HIS.', 'warn');
+      return { ok: false, message: 'Chưa thấy bảng Y lệnh thuốc đang mở.' };
+    }
+
+    const ctx = extractContextPatientInfo(match.container);
+    const parsed = window.HisWardParser.parseDailyOrdersTable(match.headers, match.rows, ctx);
+    if (!parsed.ok || parsed.items.length === 0) {
+      showHisToast('Không đọc được dòng thuốc nào (hoặc các y lệnh đã hủy).', 'warn');
+      return { ok: false, message: 'Không đọc được dòng thuốc nào trong bảng.' };
+    }
+
+    renderOrdersPreviewPanel(parsed);
+    return { ok: true, count: parsed.totalCount };
+  }
+
+  function renderOrdersPreviewPanel(parsed) {
+    let panel = document.getElementById('mwHisPreviewPanel');
+    if (panel) panel.remove();
+
+    panel = document.createElement('div');
+    panel.id = 'mwHisPreviewPanel';
+    panel.className = 'mw-his-preview-panel';
+
+    panel.innerHTML = `
+      <div class="mw-panel-header">
+        <div class="mw-panel-title-group">
+          <div class="mw-panel-title">💊 Y lệnh thuốc → MedWard Pro</div>
+          <div class="mw-panel-sub">
+            ${escapeHtml(parsed.patientName || 'Chọn người bệnh trên MedWard Pro')}
+            ${parsed.maNb ? `· <b>${escapeHtml(parsed.maNb)}</b>` : ''}
+          </div>
+        </div>
+        <button type="button" class="mw-panel-close" id="mwPanelClose" title="Đóng">✕</button>
+      </div>
+
+      <div class="mw-panel-stats">
+        <span class="mw-badge mw-badge-blue">💊 ${parsed.totalCount} thuốc/y lệnh</span>
+        ${parsed.orderDate ? `<span class="mw-badge mw-badge-gray">📅 ${escapeHtml(parsed.orderDate)}</span>` : ''}
+      </div>
+
+      <textarea id="mwPreviewTextarea" class="mw-preview-textarea" rows="8" spellcheck="false"></textarea>
+
+      <div class="mw-panel-footer">
+        <button type="button" class="mw-his-btn mw-his-btn-secondary" id="mwPanelCopy">📋 Copy</button>
+        <button type="button" class="mw-his-btn mw-his-btn-secondary" id="mwPanelRescan">🔄 Quét lại</button>
+        <button type="button" class="mw-his-btn mw-his-btn-primary" id="mwPanelSend">🚀 Gửi sang MedWard Pro</button>
+      </div>
+    `;
+
+    document.body.appendChild(panel);
+    const ta = panel.querySelector('#mwPreviewTextarea');
+    ta.value = parsed.summaryText;
+
+    panel.querySelector('#mwPanelClose')?.addEventListener('click', () => panel.remove());
+    panel.querySelector('#mwPanelCopy')?.addEventListener('click', async () => {
+      await copyToClipboard(ta.value);
+      showHisToast('✓ Đã sao chép Y lệnh thuốc vào Clipboard', 'success');
+    });
+    panel.querySelector('#mwPanelRescan')?.addEventListener('click', () => handleScanDailyOrders());
+    panel.querySelector('#mwPanelSend')?.addEventListener('click', async () => {
+      const sendBtn = panel.querySelector('#mwPanelSend');
+      sendBtn.disabled = true;
+      sendBtn.textContent = '⏳ Đang gửi...';
+      try {
+        const resp = await sendToMedWardTab(
+          {
+            maNb: parsed.maNb,
+            patientName: parsed.patientName,
+            orderDate: parsed.orderDate,
+            totalCount: parsed.totalCount,
+            ordersText: ta.value.trim(),
+            sourceUrl: window.location.href,
+            capturedAt: new Date().toISOString()
+          },
+          'SEND_ORDERS_TO_MEDWARD'
+        );
+        if (resp?.ok) {
+          showHisToast('✓ Đã đẩy Y lệnh sang MedWard Pro — kiểm tra & xác nhận lưu!', 'success');
+          panel.remove();
+        } else {
+          await copyToClipboard(ta.value);
+          showHisToast(resp?.message || 'Chưa thấy tab MedWard Pro — đã tự copy vào Clipboard!', 'warn');
+        }
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = '🚀 Gửi sang MedWard Pro';
+      }
+    });
+  }
+
+  // ============================================================================
   // 6. CHẨN ĐOÁN CẤU TRÚC DOM ẨN DANH (HỖ TRỢ HIỆU CHỈNH NẾU HIS ĐỔI LAYOUT)
   // ============================================================================
   function buildAnonymizedDiagnostic() {
     const modalEl = findLabTrendModal();
-    if (!modalEl) return { ok: false, message: 'Chưa mở popup [F4] Biểu đồ biến động xét nghiệm.' };
-    const { headerTable, bodyTable } = findDataTables(modalEl);
-    const { colMap, timeColumns } = headerTable ? parseTableHeaders(headerTable) : { colMap: {}, timeColumns: [] };
-    const sampleRows = [];
-    const trs = bodyTable ? Array.from(bodyTable.querySelectorAll('tbody tr')).slice(0, 12) : [];
-    for (const tr of trs) {
-      const tds = Array.from(tr.children).map(td => ({
-        tag: td.tagName,
-        cls: String(td.className || '').slice(0, 80),
-        text: (td.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40)
-      }));
-      sampleRows.push({ trClass: String(tr.className || '').slice(0, 80), cells: tds });
+    const inpatientMatch = findHisGenericTables('inpatient');
+    const ordersMatch = findHisGenericTables('orders');
+
+    if (!modalEl && !inpatientMatch && !ordersMatch) {
+      return { ok: false, message: 'Chưa thấy popup [F4], bảng DS Nội trú hay bảng Y lệnh thuốc trên màn hình.' };
     }
-    return {
-      ok: true,
-      diagnostic: {
+
+    const diag = {
+      hasF4Modal: !!modalEl,
+      inpatientTable: inpatientMatch
+        ? { headers: inpatientMatch.headers, rowCount: inpatientMatch.rows.length, map: inpatientMatch.map }
+        : null,
+      ordersTable: ordersMatch
+        ? { headers: ordersMatch.headers, rowCount: ordersMatch.rows.length, map: ordersMatch.map }
+        : null
+    };
+
+    if (modalEl) {
+      const { headerTable, bodyTable } = findDataTables(modalEl);
+      const { colMap, timeColumns } = headerTable ? parseTableHeaders(headerTable) : { colMap: {}, timeColumns: [] };
+      const sampleRows = [];
+      const trs = bodyTable ? Array.from(bodyTable.querySelectorAll('tbody tr')).slice(0, 12) : [];
+      for (const tr of trs) {
+        const tds = Array.from(tr.children).map(td => ({
+          tag: td.tagName,
+          cls: String(td.className || '').slice(0, 80),
+          text: (td.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40)
+        }));
+        sampleRows.push({ trClass: String(tr.className || '').slice(0, 80), cells: tds });
+      }
+      diag.f4Modal = {
         modalClass: String(modalEl.className || ''),
         tablesCount: modalEl.querySelectorAll('table').length,
         collapsedExpandButtons: findCollapsedExpandButtons(modalEl).length,
@@ -776,8 +1113,10 @@
         timeColumnsCount: timeColumns.length,
         sampleTimeCols: timeColumns.slice(0, 3),
         sampleRows
-      }
-    };
+      };
+    }
+
+    return { ok: true, diagnostic: diag };
   }
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
@@ -796,6 +1135,14 @@
         }
         return true;
       }
+      if (msg?.type === 'TRIGGER_SCAN_INPATIENTS') {
+        sendResponse(handleScanInpatients());
+        return true;
+      }
+      if (msg?.type === 'TRIGGER_SCAN_ORDERS') {
+        sendResponse(handleScanDailyOrders());
+        return true;
+      }
       if (msg?.type === 'SETTINGS_UPDATED') {
         currentSettings = { ...DEFAULT_SETTINGS, ...(msg.settings || {}) };
         sendResponse({ ok: true });
@@ -805,7 +1152,7 @@
   }
 
   // ============================================================================
-  // 7. QUAN SÁT DOM ĐỂ TỰ ĐỘNG GẮN NÚT KHI BÁC SĨ BẤM F4 MỞ POPUP
+  // 7. QUAN SÁT DOM ĐỂ TỰ ĐỘNG GẮN NÚT (POPUP F4, DS NỘI TRÚ, Y LỆNH THUỐC)
   // ============================================================================
   let checkTimer = null;
   function scheduleModalCheck() {
@@ -816,7 +1163,15 @@
       if (modalEl) {
         ensureToolbarInjected(modalEl);
       }
-    }, 250);
+      const inpatientMatch = findHisGenericTables('inpatient');
+      if (inpatientMatch) {
+        ensureWardToolbarInjected('inpatient', inpatientMatch);
+      }
+      const ordersMatch = findHisGenericTables('orders');
+      if (ordersMatch) {
+        ensureWardToolbarInjected('orders', ordersMatch);
+      }
+    }, 300);
   }
 
   const observer = new MutationObserver(scheduleModalCheck);

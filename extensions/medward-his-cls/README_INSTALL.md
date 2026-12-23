@@ -13,11 +13,16 @@ Tiện ích chạy hoàn toàn cục bộ trên trình duyệt Microsoft Edge (h
 
 ## Cách sử dụng hằng ngày
 
-1. Trên HIS, mở chi tiết người bệnh nội trú → bấm **`F4`** để mở popup *Biểu đồ biến động chỉ số xét nghiệm*.
-2. Bấm nút **`⚡ Tóm tắt CLS → MedWard`** ngay cạnh nút *Xuất excel*.
-   - Tiện ích sẽ tự động bấm bung các dấu `+` (CTM, Điện giải đồ, Creatinin, Đông máu...), lọc bỏ ghi chú BHYT, phát hiện các chỉ số bất thường và nối chuỗi diễn tiến (`→`).
-3. Xem nhanh trong hộp xem trước góc phải (có thể chuyển giữa **Gọn lâm sàng** / **Chỉ bất thường** / **Đầy đủ theo nhóm**) rồi bấm **`🚀 Gửi sang MedWard Pro`** (hoặc **`📋 Copy`**).
-4. Trên tab **MedWard Pro**, hộp thoại xác nhận tự mở sẵn đúng người bệnh → chọn **Nối thêm** hoặc **Thay thế**, giữ tick **Đồng bộ Hct/PLT vào Biểu đồ SXH** (nếu có) → bấm **Lưu**.
+1. **Đồng bộ Danh sách người bệnh nội trú (1-Click, không cần xuất Excel):**
+   - Trên HIS, mở màn hình *Danh sách người bệnh nội trú*.
+   - Bấm nút **`🏥 Đồng bộ DS NB → MedWard`** ngay cạnh nút *Xuất excel* (hoặc mở popup tiện ích → chọn *Quét Danh sách NB nội trú*).
+   - Xem trước số lượng người bệnh → bấm **`🚀 Gửi sang MedWard`** → trên MedWard Pro chọn **Nối tiếp thông minh** (tự bảo toàn y lệnh & CLS cũ) hoặc **Ghi đè toàn bộ** (có hỗ trợ Hoàn tác `Ctrl+Z`).
+2. **Đẩy Y lệnh thuốc trong ngày (1-Click):**
+   - Mở tờ điều trị / bảng y lệnh thuốc của người bệnh trên HIS → bấm **`💊 Gửi Y lệnh → MedWard`**.
+   - Trên MedWard Pro xác nhận đúng người bệnh, chọn đưa vào **Y lệnh chính** hoặc **Thêm thuốc**, chọn Nối thêm / Thay thế rồi bấm Lưu.
+3. **Tóm tắt Kết quả Xét nghiệm [F4]:**
+   - Mở chi tiết người bệnh nội trú → bấm **`F4`** để mở popup *Biểu đồ biến động chỉ số xét nghiệm*.
+   - Bấm **`⚡ Tóm tắt CLS → MedWard`** ngay cạnh nút *Xuất excel* → xem trước (**Gọn lâm sàng** / **Chỉ bất thường** / **Đầy đủ theo nhóm**) → bấm **`🚀 Gửi sang MedWard Pro`**.
 
 ## Bảo mật
 - Không lưu mật khẩu HIS, không gửi dữ liệu bệnh nhân ra bất kỳ máy chủ ngoài nào.

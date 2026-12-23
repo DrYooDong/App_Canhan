@@ -354,6 +354,7 @@ class ClinicalHub {
 
     const chips = [];
     if (age !== null) chips.push(`<span class="hub-meta-chip">🎂 ${age}t</span>`);
+    if (vitals.weight !== undefined) chips.push(`<span class="hub-meta-chip" title="Cân nặng (CN)">⚖️ ${vitals.weight}kg</span>`);
     if (hct !== null) chips.push(`<span class="hub-meta-chip chip-warn" title="Dung tích hồng cầu (HCT)">🩸 Hct ${hct}%</span>`);
     if (plt !== null) chips.push(`<span class="hub-meta-chip ${plt < 100 ? 'chip-warn' : ''}" title="Số lượng tiểu cầu (PLT)">🔬 PLT ${plt}</span>`);
     if (wbc !== null) chips.push(`<span class="hub-meta-chip" title="Số lượng bạch cầu (WBC)">🧬 WBC ${wbc}</span>`);
@@ -489,6 +490,31 @@ class ClinicalHub {
         }
       }
       this.calcHct();
+    } else if (this.activeToolId === 'tool_dengue_fluid') {
+      if (vitals.weight !== undefined && setVal('dfWeight', vitals.weight)) filled.push(`CN ${vitals.weight}kg`);
+      this.calcDengueFluid();
+    } else if (this.activeToolId === 'tool_sodium_correct') {
+      if (vitals.weight !== undefined && setVal('naCorrWeight', vitals.weight)) filled.push(`CN ${vitals.weight}kg`);
+      if (series.na?.length && setVal('naCorrCurrent', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+      if (series.glu?.length && setVal('naCorrGlu', series.glu[series.glu.length - 1])) filled.push(`Glu ${series.glu[series.glu.length - 1]}`);
+      if (series.ure?.length && setVal('naCorrUre', series.ure[series.ure.length - 1])) filled.push(`Ure ${series.ure[series.ure.length - 1]}`);
+      this.calcSodiumCorrect();
+    } else if (this.activeToolId === 'tool_liver_score') {
+      if (age !== null && setVal('liverAge', age)) filled.push(`Tuổi ${age}`);
+      if (series.bili?.vals?.length && setVal('liverBili', series.bili.vals[series.bili.vals.length - 1])) filled.push(`Bili ${series.bili.vals[series.bili.vals.length - 1]}`);
+      if (series.inr?.length && setVal('liverInr', series.inr[series.inr.length - 1])) filled.push(`INR ${series.inr[series.inr.length - 1]}`);
+      if (series.cre?.vals?.length && setVal('liverCre', series.cre.vals[series.cre.vals.length - 1])) filled.push(`Cre ${series.cre.vals[series.cre.vals.length - 1]}`);
+      if (series.na?.length && setVal('liverNa', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+      if (series.ast?.length && setVal('liverAst', series.ast[series.ast.length - 1])) filled.push(`AST ${series.ast[series.ast.length - 1]}`);
+      if (series.alt?.length && setVal('liverAlt', series.alt[series.alt.length - 1])) filled.push(`ALT ${series.alt[series.alt.length - 1]}`);
+      if (series.plt?.length && setVal('liverPlt', series.plt[series.plt.length - 1])) filled.push(`PLT ${series.plt[series.plt.length - 1]}`);
+      this.calcLiverScore();
+    } else if (this.activeToolId === 'tool_gbs') {
+      if (series.ure?.length && setVal('gbsUre', series.ure[series.ure.length - 1])) filled.push(`Ure ${series.ure[series.ure.length - 1]}`);
+      if (series.hb?.length && setVal('gbsHb', series.hb[series.hb.length - 1])) filled.push(`Hb ${series.hb[series.hb.length - 1]}`);
+      if (vitals.sbp !== undefined && setVal('gbsSbp', vitals.sbp)) filled.push(`HATT ${vitals.sbp}`);
+      if (vitals.hr !== undefined && setVal('gbsHr', vitals.hr)) filled.push(`Mạch ${vitals.hr}`);
+      this.calcGbs();
     } else if (this.activeToolId === 'tool_qsofa') {
       const count = this.prefillQsofaFromPatient();
       this.calcQsofa();
@@ -862,6 +888,39 @@ class ClinicalHub {
         defaultTargetField: 'chan_doan',
         keywords: 'chadsvasc chads2 rung nhi dot quy khang dong noac warfarin tim mach',
         desc: 'Ước tính nguy cơ đột quỵ/năm & chỉ định kháng đông ở BN rung nhĩ'
+      },
+      {
+        id: 'tool_sodium_correct',
+        name: 'Điều chỉnh Natri (Adrogue-Madias) & ALTT Máu',
+        short: 'Điều chỉnh Na+ & Osm',
+        icon: '🧂',
+        category: 'calculators',
+        badge: 'Điện giải',
+        defaultTargetField: 'y_lenh',
+        keywords: 'natri na ha natri tang natri adrogue madias nacl 3% nuoc tu do free water osmolality hhs can nang',
+        desc: 'Tính tốc độ truyền NaCl 3%, lượng nước tự do (FWD) theo Cân nặng & Áp lực thẩm thấu máu'
+      },
+      {
+        id: 'tool_liver_score',
+        name: 'Đánh giá Gan MELD-Na, FIB-4 & De Ritis',
+        short: 'MELD-Na & FIB-4',
+        icon: '🟡',
+        category: 'scores',
+        badge: 'Gan mật',
+        defaultTargetField: 'chan_doan',
+        keywords: 'meld meld-na fib4 fib-4 apri ast alt de ritis xo gan suy gan bilirubin inr',
+        desc: 'Tính MELD / MELD-Na, FIB-4, APRI & tỷ số AST/ALT — tự điền từ CLS người bệnh'
+      },
+      {
+        id: 'tool_gbs',
+        name: 'Thang điểm Glasgow-Blatchford (XHTH Trên)',
+        short: 'Glasgow-Blatchford',
+        icon: '🩸',
+        category: 'scores',
+        badge: 'Tiêu hóa',
+        defaultTargetField: 'chan_doan',
+        keywords: 'gbs glasgow blatchford xhth xuat huyet tieu hoa non mau di cau phan den ure hb',
+        desc: 'Phân tầng nguy cơ can thiệp nội soi khẩn ở BN xuất huyết tiêu hóa trên'
       }
     ];
   }
@@ -1147,6 +1206,7 @@ class ClinicalHub {
         break;
       case 'tool_dengue_fluid':
         detailContainer.innerHTML = this.templateToolDengueFluid();
+        this.applyPatientContextToActiveTool(false);
         this.calcDengueFluid();
         break;
       case 'tool_dengue_classify':
@@ -1215,6 +1275,21 @@ class ClinicalHub {
         detailContainer.innerHTML = this.templateToolChadsVasc();
         this.applyPatientContextToActiveTool(false);
         this.calcChadsVasc();
+        break;
+      case 'tool_sodium_correct':
+        detailContainer.innerHTML = this.templateToolSodiumCorrect();
+        this.applyPatientContextToActiveTool(false);
+        this.calcSodiumCorrect();
+        break;
+      case 'tool_liver_score':
+        detailContainer.innerHTML = this.templateToolLiverScore();
+        this.applyPatientContextToActiveTool(false);
+        this.calcLiverScore();
+        break;
+      case 'tool_gbs':
+        detailContainer.innerHTML = this.templateToolGbs();
+        this.applyPatientContextToActiveTool(false);
+        this.calcGbs();
         break;
       default:
         detailContainer.innerHTML = `<div class="hub-empty-state">Vui lòng chọn một công cụ lâm sàng</div>`;
@@ -4226,6 +4301,360 @@ class ClinicalHub {
       if (el) el.checked = false;
     });
     this.calcChadsVasc();
+  }
+
+  // ============================================================================
+  // 17. ĐIỀU CHỈNH NATRI AN TOÀN (ADROGUE-MADIAS) & ÁP LỰC THẨM THẤU MÁU
+  // ============================================================================
+  templateToolSodiumCorrect() {
+    return `
+      <div class="calc-card">
+        <div class="calc-header">
+          <div class="calc-title">🧂 Điều Chỉnh Natri (Adrogue-Madias) &amp; ALTT Máu</div>
+          <div class="calc-sub">Tính tốc độ truyền dịch điều chỉnh Hạ/Tăng Na+ an toàn (≤ 8 mmol/L/24h) &amp; Áp lực thẩm thấu máu</div>
+        </div>
+        <div class="calc-grid-2">
+          <div class="calc-field">
+            <label>Cân nặng (kg)</label>
+            <input type="number" id="naCorrWeight" class="calc-input" value="55" min="5" max="250" step="0.5" oninput="window.clinicalHub.calcSodiumCorrect()">
+          </div>
+          <div class="calc-field">
+            <label>Nhóm bệnh nhân (Hệ số TBW)</label>
+            <select id="naCorrTbw" class="calc-select" onchange="window.clinicalHub.calcSodiumCorrect()">
+              <option value="0.6">Nam trưởng thành (0.6)</option>
+              <option value="0.5">Nữ trưởng thành / Nam cao tuổi (0.5)</option>
+              <option value="0.45">Nữ cao tuổi (0.45)</option>
+            </select>
+          </div>
+          <div class="calc-field">
+            <label>Na+ hiện tại (mmol/L)</label>
+            <input type="number" id="naCorrCurrent" class="calc-input" value="122" min="90" max="190" step="0.5" oninput="window.clinicalHub.calcSodiumCorrect()">
+          </div>
+          <div class="calc-field">
+            <label>Dịch truyền sử dụng (Na+ dịch)</label>
+            <select id="naCorrFluid" class="calc-select" onchange="window.clinicalHub.calcSodiumCorrect()">
+              <option value="513">NaCl 3% (513 mmol/L — Hạ Na+ nặng)</option>
+              <option value="154">NaCl 0.9% (154 mmol/L)</option>
+              <option value="130">Ringer Lactate (130 mmol/L)</option>
+              <option value="77">NaCl 0.45% (77 mmol/L — Tăng Na+)</option>
+              <option value="0">Glucose 5% / Nước tự do (0 mmol/L — Tăng Na+)</option>
+            </select>
+          </div>
+          <div class="calc-field">
+            <label>Glucose máu (mmol/L — tùy chọn tính Osm)</label>
+            <input type="number" id="naCorrGlu" class="calc-input" value="" placeholder="VD: 6.5" step="0.1" oninput="window.clinicalHub.calcSodiumCorrect()">
+          </div>
+          <div class="calc-field">
+            <label>Ure máu (mmol/L — tùy chọn tính Osm)</label>
+            <input type="number" id="naCorrUre" class="calc-input" value="" placeholder="VD: 5.5" step="0.1" oninput="window.clinicalHub.calcSodiumCorrect()">
+          </div>
+        </div>
+        <div class="calc-result-box" id="naCorrResultBox"></div>
+        ${this.renderToolActions('sodium_correct', 'resetSodiumCorrect', 'Sao chép công thức Na+')}
+      </div>
+    `;
+  }
+
+  calcSodiumCorrect() {
+    const w = parseFloat(document.getElementById('naCorrWeight')?.value) || 0;
+    const tbwFactor = parseFloat(document.getElementById('naCorrTbw')?.value) || 0.6;
+    const naCur = parseFloat(document.getElementById('naCorrCurrent')?.value) || 0;
+    const naFluid = parseFloat(document.getElementById('naCorrFluid')?.value);
+    const glu = parseFloat(document.getElementById('naCorrGlu')?.value);
+    const ure = parseFloat(document.getElementById('naCorrUre')?.value);
+    const box = document.getElementById('naCorrResultBox');
+    if (!box) return;
+
+    if (w <= 0 || naCur <= 0) {
+      box.innerHTML = `<div class="calc-empty">Nhập Cân nặng &amp; Na+ hiện tại để tính toán.</div>`;
+      this.lastResults.sodium_correct = '';
+      return;
+    }
+
+    const tbw = w * tbwFactor;
+    const deltaPerLiter = (naFluid - naCur) / (tbw + 1);
+    const isHyper = naCur > 145;
+    const isHypo = naCur < 135;
+    const targetChange24h = 8;
+    const maxVol24hMl = Math.abs(deltaPerLiter) > 0.05 ? Math.round((targetChange24h / Math.abs(deltaPerLiter)) * 1000) : 0;
+    const maxRateMlH = maxVol24hMl > 0 ? Math.round(maxVol24hMl / 24) : 0;
+
+    let fwdText = '';
+    if (isHyper) {
+      const fwdLiters = tbw * ((naCur / 140) - 1);
+      fwdText = `Thiếu nước tự do (FWD về Na 140): <strong>${fwdLiters.toFixed(2)} lít</strong> (${Math.round(fwdLiters * 1000)} mL)`;
+    }
+
+    let osmHtml = '';
+    let osmPlain = '';
+    if (Number.isFinite(glu) && Number.isFinite(ure)) {
+      const osm = Math.round(2 * naCur + glu + ure);
+      const osmTag = osm >= 320 ? '⚠️ Rất cao (cảnh báo HHS)' : (osm > 295 ? 'Cao' : (osm < 275 ? 'Thấp' : 'Bình thường'));
+      osmHtml = `<div class="calc-sub-row"><span>Áp lực thẩm thấu máu ước tính:</span><strong>${osm} mOsm/kg (${osmTag})</strong></div>`;
+      osmPlain = `; ALTT máu ước tính ${osm} mOsm/kg`;
+    }
+
+    const dirMatch = (isHypo && deltaPerLiter > 0) || (isHyper && deltaPerLiter < 0);
+    const badgeClass = (naCur < 120 || naCur > 155) ? 'danger' : ((isHypo || isHyper) ? 'warn' : 'ok');
+    const sign = deltaPerLiter >= 0 ? '+' : '';
+
+    this.lastResults.sodium_correct = `Điều chỉnh Na+ (CN ${w}kg, TBW ${tbw.toFixed(1)}L, Na ${naCur} mmol/L): 1L dịch (Na ${naFluid}) làm thay đổi ${sign}${deltaPerLiter.toFixed(1)} mmol/L${dirMatch && maxRateMlH > 0 ? ` · Tối đa ${maxVol24hMl} mL/24h (~${maxRateMlH} mL/giờ, giới hạn ≤8 mmol/L/24h)` : ''}${isHyper ? ` · FWD ${(tbw * ((naCur / 140) - 1)).toFixed(2)}L` : ''}${osmPlain}.`;
+
+    box.innerHTML = `
+      <div class="calc-res-main ${badgeClass}">
+        <div class="calc-res-value">${sign}${deltaPerLiter.toFixed(1)} <small>mmol/L / 1 lít dịch</small></div>
+        <div class="calc-res-label">TBW = ${tbw.toFixed(1)} L · ${isHypo ? 'Hạ Natri máu' : (isHyper ? 'Tăng Natri máu' : 'Natri trong giới hạn bình thường')}</div>
+      </div>
+      ${dirMatch && maxVol24hMl > 0 ? `
+        <div class="calc-sub-row"><span>Thể tích tối đa / 24h (giới hạn ≤ 8 mmol/L/24h):</span><strong>${maxVol24hMl} mL (~${maxRateMlH} mL/giờ)</strong></div>
+      ` : (isHypo || isHyper ? `<div class="calc-sub-row"><span>Lưu ý:</span><strong style="color:#dc2626;">Dịch đang chọn làm Na+ đi ngược hướng điều chỉnh mong muốn!</strong></div>` : '')}
+      ${fwdText ? `<div class="calc-sub-row"><span>Bù nước tự do:</span><span>${fwdText}</span></div>` : ''}
+      ${osmHtml}
+      <div class="calc-note">⚠️ Kiểm tra lại Na+ máu mỗi 4–6 giờ. Tránh tăng/giảm quá 8 mmol/L trong 24h (nguy cơ hủy myelin cầu não ODS hoặc phù não).</div>
+    `;
+  }
+
+  resetSodiumCorrect() {
+    if (document.getElementById('naCorrWeight')) document.getElementById('naCorrWeight').value = '55';
+    if (document.getElementById('naCorrCurrent')) document.getElementById('naCorrCurrent').value = '122';
+    if (document.getElementById('naCorrGlu')) document.getElementById('naCorrGlu').value = '';
+    if (document.getElementById('naCorrUre')) document.getElementById('naCorrUre').value = '';
+    this.calcSodiumCorrect();
+  }
+
+  // ============================================================================
+  // 18. ĐÁNH GIÁ GAN: MELD-Na, FIB-4, APRI & TỶ SỐ DE RITIS (AST/ALT)
+  // ============================================================================
+  templateToolLiverScore() {
+    return `
+      <div class="calc-card">
+        <div class="calc-header">
+          <div class="calc-title">🟡 Đánh Giá Suy Gan &amp; Xơ Hóa Gan (MELD-Na, FIB-4, De Ritis)</div>
+          <div class="calc-sub">Tự động nhận diện từ CLS bệnh nhân: Bili TP, INR, Creatinin, Na+, AST, ALT, PLT</div>
+        </div>
+        <div class="calc-grid-2">
+          <div class="calc-field">
+            <label>Bilirubin TP (µmol/L)</label>
+            <input type="number" id="liverBili" class="calc-input" value="35" min="1" step="0.1" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>INR</label>
+            <input type="number" id="liverInr" class="calc-input" value="1.4" min="0.5" step="0.05" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>Creatinin (µmol/L)</label>
+            <input type="number" id="liverCre" class="calc-input" value="110" min="10" step="1" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>Natri máu (mmol/L)</label>
+            <input type="number" id="liverNa" class="calc-input" value="133" min="100" max="170" step="0.5" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>Tuổi (tính FIB-4)</label>
+            <input type="number" id="liverAge" class="calc-input" value="55" min="1" max="120" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>Tiểu cầu PLT (K/uL)</label>
+            <input type="number" id="liverPlt" class="calc-input" value="110" min="1" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>AST / GOT (U/L)</label>
+            <input type="number" id="liverAst" class="calc-input" value="120" min="1" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+          <div class="calc-field">
+            <label>ALT / GPT (U/L)</label>
+            <input type="number" id="liverAlt" class="calc-input" value="75" min="1" oninput="window.clinicalHub.calcLiverScore()">
+          </div>
+        </div>
+        <div class="calc-result-box" id="liverResultBox"></div>
+        ${this.renderToolActions('liver_score', 'resetLiverScore', 'Sao chép MELD-Na / FIB-4')}
+      </div>
+    `;
+  }
+
+  calcLiverScore() {
+    const biliUmol = parseFloat(document.getElementById('liverBili')?.value) || 0;
+    const inrRaw = parseFloat(document.getElementById('liverInr')?.value) || 0;
+    const creUmol = parseFloat(document.getElementById('liverCre')?.value) || 0;
+    const naRaw = parseFloat(document.getElementById('liverNa')?.value);
+    const age = parseFloat(document.getElementById('liverAge')?.value) || 0;
+    const plt = parseFloat(document.getElementById('liverPlt')?.value) || 0;
+    const ast = parseFloat(document.getElementById('liverAst')?.value) || 0;
+    const alt = parseFloat(document.getElementById('liverAlt')?.value) || 0;
+    const box = document.getElementById('liverResultBox');
+    if (!box) return;
+
+    const partsHtml = [];
+    const summaryParts = [];
+    let mainScore = '—';
+    let mainLabel = 'Nhập Bili, INR, Cre để tính MELD-Na';
+    let level = 'ok';
+
+    if (biliUmol > 0 && inrRaw > 0 && creUmol > 0) {
+      const biliMg = Math.max(1, biliUmol / 17.1);
+      const inr = Math.max(1, inrRaw);
+      const creMg = Math.min(4, Math.max(1, creUmol / 88.4));
+      const meld = Math.max(6, Math.min(40, Math.round(3.78 * Math.log(biliMg) + 11.2 * Math.log(inr) + 9.57 * Math.log(creMg) + 6.43)));
+      let meldNa = meld;
+      if (Number.isFinite(naRaw) && meld > 11) {
+        const naClamped = Math.max(125, Math.min(137, naRaw));
+        meldNa = Math.max(6, Math.min(40, Math.round(meld + 1.32 * (137 - naClamped) - (0.033 * meld * (137 - naClamped)))));
+      }
+      mainScore = `MELD-Na: ${meldNa}`;
+      const mort = meldNa >= 40 ? '>70%' : (meldNa >= 30 ? '~52%' : (meldNa >= 20 ? '~19.6%' : (meldNa >= 10 ? '~6%' : '<2%')));
+      mainLabel = `MELD gốc = ${meld} · Ước tính tử vong 3 tháng: ${mort}`;
+      level = meldNa >= 20 ? 'danger' : (meldNa >= 12 ? 'warn' : 'ok');
+      summaryParts.push(`MELD-Na ${meldNa} (MELD ${meld})`);
+    }
+
+    if (age > 0 && ast > 0 && alt > 0 && plt > 0) {
+      const fib4 = (age * ast) / (plt * Math.sqrt(alt));
+      const fibNote = fib4 > 3.25 ? 'Xơ hóa tiến triển (F3–F4)' : (fib4 < 1.45 ? 'Ít nguy cơ xơ hóa nặng' : 'Vùng trung gian');
+      partsHtml.push(`<div class="calc-sub-row"><span>FIB-4 Index:</span><strong>${fib4.toFixed(2)} (${fibNote})</strong></div>`);
+      summaryParts.push(`FIB-4 ${fib4.toFixed(2)}`);
+
+      const apri = ((ast / 40) / plt) * 100;
+      const apriNote = apri >= 1.5 ? 'Gợi ý xơ hóa nặng/xơ gan' : (apri < 0.5 ? 'Ít nguy cơ xơ hóa' : 'Trung gian');
+      partsHtml.push(`<div class="calc-sub-row"><span>APRI Score (ULN AST=40):</span><strong>${apri.toFixed(2)} (${apriNote})</strong></div>`);
+    }
+
+    if (ast > 0 && alt > 0) {
+      const ratio = ast / alt;
+      const rNote = ratio > 2 ? '>2 (Gợi ý do rượu / xơ gan)' : (ratio > 1 ? '>1 (AST ưu thế)' : '≤1 (ALT ưu thế)');
+      partsHtml.push(`<div class="calc-sub-row"><span>Tỷ số De Ritis (AST/ALT):</span><strong>${ratio.toFixed(2)} — ${rNote}</strong></div>`);
+      summaryParts.push(`AST/ALT ${ratio.toFixed(2)}`);
+    }
+
+    this.lastResults.liver_score = summaryParts.join(' · ');
+    box.innerHTML = `
+      <div class="calc-res-main ${level}">
+        <div class="calc-res-value">${mainScore}</div>
+        <div class="calc-res-label">${mainLabel}</div>
+      </div>
+      ${partsHtml.join('')}
+    `;
+  }
+
+  resetLiverScore() {
+    const defaults = { liverBili: '35', liverInr: '1.4', liverCre: '110', liverNa: '133', liverAge: '55', liverPlt: '110', liverAst: '120', liverAlt: '75' };
+    Object.entries(defaults).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
+    this.calcLiverScore();
+  }
+
+  // ============================================================================
+  // 19. THANG ĐIỂM GLASGOW-BLATCHFORD (GBS — XUẤT HUYẾT TIÊU HÓA TRÊN)
+  // ============================================================================
+  templateToolGbs() {
+    return `
+      <div class="calc-card">
+        <div class="calc-header">
+          <div class="calc-title">🩸 Thang Điểm Glasgow-Blatchford (GBS)</div>
+          <div class="calc-sub">Đánh giá nguy cơ can thiệp nội soi / truyền máu ở BN xuất huyết tiêu hóa trên (0–23 điểm)</div>
+        </div>
+        <div class="calc-grid-2">
+          <div class="calc-field">
+            <label>Ure máu (mmol/L)</label>
+            <input type="number" id="gbsUre" class="calc-input" value="8.5" min="0" step="0.1" oninput="window.clinicalHub.calcGbs()">
+          </div>
+          <div class="calc-field">
+            <label>Hemoglobin — Hb (g/dL)</label>
+            <input type="number" id="gbsHb" class="calc-input" value="10.5" min="1" max="25" step="0.1" oninput="window.clinicalHub.calcGbs()">
+          </div>
+          <div class="calc-field">
+            <label>Giới tính (để tính ngưỡng Hb)</label>
+            <select id="gbsGender" class="calc-select" onchange="window.clinicalHub.calcGbs()">
+              <option value="male">Nam</option>
+              <option value="female">Nữ</option>
+            </select>
+          </div>
+          <div class="calc-field">
+            <label>Huyết áp tâm thu — HATT (mmHg)</label>
+            <input type="number" id="gbsSbp" class="calc-input" value="105" min="40" max="260" oninput="window.clinicalHub.calcGbs()">
+          </div>
+          <div class="calc-field">
+            <label>Mạch (lần/phút)</label>
+            <input type="number" id="gbsHr" class="calc-input" value="104" min="30" max="240" oninput="window.clinicalHub.calcGbs()">
+          </div>
+        </div>
+        <div class="calc-checks" style="margin-top: 10px;">
+          <label class="calc-check-item"><input type="checkbox" id="gbsMelena" onchange="window.clinicalHub.calcGbs()"><span>Đi cầu phân đen (Melena) <strong>(+1)</strong></span></label>
+          <label class="calc-check-item"><input type="checkbox" id="gbsSyncope" onchange="window.clinicalHub.calcGbs()"><span>Ngất / Choáng váng (Syncope) <strong>(+2)</strong></span></label>
+          <label class="calc-check-item"><input type="checkbox" id="gbsLiver" onchange="window.clinicalHub.calcGbs()"><span>Bệnh gan mạn / Xơ gan <strong>(+2)</strong></span></label>
+          <label class="calc-check-item"><input type="checkbox" id="gbsHeart" onchange="window.clinicalHub.calcGbs()"><span>Suy tim <strong>(+2)</strong></span></label>
+        </div>
+        <div class="calc-result-box" id="gbsResultBox"></div>
+        ${this.renderToolActions('gbs', 'resetGbs', 'Sao chép GBS')}
+      </div>
+    `;
+  }
+
+  calcGbs() {
+    const ure = parseFloat(document.getElementById('gbsUre')?.value) || 0;
+    const hb = parseFloat(document.getElementById('gbsHb')?.value) || 0;
+    const gender = document.getElementById('gbsGender')?.value || 'male';
+    const sbp = parseFloat(document.getElementById('gbsSbp')?.value) || 0;
+    const hr = parseFloat(document.getElementById('gbsHr')?.value) || 0;
+    const melena = !!document.getElementById('gbsMelena')?.checked;
+    const syncope = !!document.getElementById('gbsSyncope')?.checked;
+    const liver = !!document.getElementById('gbsLiver')?.checked;
+    const heart = !!document.getElementById('gbsHeart')?.checked;
+    const box = document.getElementById('gbsResultBox');
+    if (!box) return;
+
+    let score = 0;
+    const reasons = [];
+
+    if (ure >= 25) { score += 6; reasons.push(`Ure ${ure} (+6)`); }
+    else if (ure >= 10) { score += 4; reasons.push(`Ure ${ure} (+4)`); }
+    else if (ure >= 8) { score += 3; reasons.push(`Ure ${ure} (+3)`); }
+    else if (ure >= 6.5) { score += 2; reasons.push(`Ure ${ure} (+2)`); }
+
+    if (hb > 0) {
+      if (hb < 10) { score += 6; reasons.push(`Hb ${hb} (+6)`); }
+      else if (gender === 'male' && hb < 12) { score += 3; reasons.push(`Hb ${hb} (+3)`); }
+      else if (gender === 'male' && hb < 13) { score += 1; reasons.push(`Hb ${hb} (+1)`); }
+      else if (gender === 'female' && hb < 12) { score += 1; reasons.push(`Hb ${hb} (+1)`); }
+    }
+
+    if (sbp > 0) {
+      if (sbp < 90) { score += 3; reasons.push(`HATT ${sbp} (+3)`); }
+      else if (sbp < 100) { score += 2; reasons.push(`HATT ${sbp} (+2)`); }
+      else if (sbp < 110) { score += 1; reasons.push(`HATT ${sbp} (+1)`); }
+    }
+
+    if (hr >= 100) { score += 1; reasons.push(`Mạch ${hr} (+1)`); }
+    if (melena) { score += 1; reasons.push('Phân đen (+1)'); }
+    if (syncope) { score += 2; reasons.push('Ngất (+2)'); }
+    if (liver) { score += 2; reasons.push('Bệnh gan (+2)'); }
+    if (heart) { score += 2; reasons.push('Suy tim (+2)'); }
+
+    const level = score >= 6 ? 'danger' : (score >= 1 ? 'warn' : 'ok');
+    const advice = score === 0
+      ? 'Nguy cơ rất thấp — có thể xem xét theo dõi ngoại trú (ESGE)'
+      : (score >= 6
+        ? 'Nguy cơ cao (>50% cần can thiệp nội soi / truyền máu) — Hồi sức & Nội soi sớm'
+        : 'Cần nhập viện theo dõi sát, chuẩn bị nội soi tiêu hóa trên trong 24h');
+
+    this.lastResults.gbs = `Glasgow-Blatchford (GBS): ${score}/23 điểm (${reasons.join(', ') || 'Không có yếu tố nguy cơ'}) — ${advice}.`;
+    box.innerHTML = `
+      <div class="calc-res-main ${level}">
+        <div class="calc-res-value">GBS: ${score} <small>/ 23 điểm</small></div>
+        <div class="calc-res-label">${advice}</div>
+      </div>
+      ${reasons.length ? `<div class="calc-note">Chi tiết: ${reasons.join(' · ')}</div>` : ''}
+    `;
+  }
+
+  resetGbs() {
+    if (document.getElementById('gbsUre')) document.getElementById('gbsUre').value = '5.5';
+    if (document.getElementById('gbsHb')) document.getElementById('gbsHb').value = '13.5';
+    if (document.getElementById('gbsSbp')) document.getElementById('gbsSbp').value = '120';
+    if (document.getElementById('gbsHr')) document.getElementById('gbsHr').value = '80';
+    ['gbsMelena', 'gbsSyncope', 'gbsLiver', 'gbsHeart'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.calcGbs();
   }
 
   // ============================================================================

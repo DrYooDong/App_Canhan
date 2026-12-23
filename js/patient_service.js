@@ -18,6 +18,10 @@ class PatientController {
     this._pendingModalRender = false;
     this.lastClinicalSelection = null;
     this._formatToolbarTimer = null;
+    this.undoStack = [];
+    this._maxUndoEntries = 15;
+    this._inlineEditBefore = new Map();
+    this._isRestoringUndo = false;
 
     this.init();
   }
@@ -1586,8 +1590,21 @@ class PatientController {
       ? p.vitals
       : ((cd.vitals && typeof cd.vitals === 'object' && !Array.isArray(cd.vitals)) ? cd.vitals : null);
     const cleanVitals = this.sanitizeStructuredVitals(rawVitals);
+    const explicitClearWeight = (p.can_nang === null);
+    const canNang = explicitClearWeight
+      ? null
+      : this.parseWeightKg(
+          p.can_nang !== undefined ? p.can_nang : (cd.can_nang !== undefined ? cd.can_nang : cleanVitals.weight)
+        );
+    if (canNang !== null) {
+      cleanVitals.weight = canNang;
+    } else if (explicitClearWeight && 'weight' in cleanVitals) {
+      delete cleanVitals.weight;
+    }
+    const hisMaNb = String(cd.his_ma_nb || p.his_ma_nb || '').trim();
 
     p.ngay_nhap_vien = ngayNhapVien;
+    p.can_nang = canNang;
     p.dengue_onset_date = dengueOnsetDate;
     p.dengue_onset_session = dengueOnsetSession;
     p.antibiotic_courses = antibioticCourses;
@@ -1598,9 +1615,22 @@ class PatientController {
       dengue_onset_session: dengueOnsetSession,
       antibiotic_courses: antibioticCourses
     };
+    if (hisMaNb) {
+      p.clinical_dates.his_ma_nb = hisMaNb;
+    }
+    if (canNang !== null) {
+      p.clinical_dates.can_nang = canNang;
+    }
     if (cleanVitals && Object.keys(cleanVitals).length > 0) {
       p.clinical_dates.vitals = cleanVitals;
     }
+  }
+
+  parseWeightKg(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(String(val).trim().replace(',', '.'));
+    if (!Number.isFinite(n) || n < 2 || n > 300) return null;
+    return Math.round(n * 10) / 10;
   }
 
   sanitizeStructuredVitals(raw) {
@@ -1621,7 +1651,7 @@ class PatientController {
     const spo2 = parseNum(raw.spo2, 50, 100, 0);
     const o2Flow = parseNum(raw.o2Flow, 0.5, 60, 1);
     const gcs = parseNum(raw.gcs, 3, 15, 0);
-    const weight = parseNum(raw.weight, 10, 250, 1);
+    const weight = parseNum(raw.weight, 2, 300, 1);
     const height = parseNum(raw.height, 100, 220, 0);
 
     if (hr !== null) out.hr = hr;
@@ -2097,7 +2127,10 @@ class PatientController {
 
     const vitals = this._readVitalsFromInputs('vp');
     const shouldSyncLs = !!document.getElementById('vpSyncLsText')?.checked;
-    const patch = { vitals };
+    const patch = {
+      vitals,
+      can_nang: this.parseWeightKg(vitals.weight)
+    };
     if (shouldSyncLs) {
       patch.kham_lam_sang = this.mergeVitalsIntoLsText(p.kham_lam_sang || '', vitals);
     }
@@ -2147,6 +2180,17 @@ class PatientController {
     this.updateModalDiagnosisMetricsPreview();
   }
 
+  syncModalWeightInputs(source = 'admin') {
+    const adminEl = document.getElementById('editWeightKg');
+    const vitalEl = document.getElementById('editVitalWeight');
+    if (source === 'admin' && adminEl && vitalEl) {
+      vitalEl.value = adminEl.value;
+    } else if (source === 'vitals' && adminEl && vitalEl) {
+      adminEl.value = vitalEl.value;
+    }
+    this.handleModalVitalsInput();
+  }
+
   updateModalVitalsScorePreview() {
     const slot = document.getElementById('modalVitalsScoresBar');
     if (!slot) return;
@@ -2192,12 +2236,14 @@ class PatientController {
     if (!cloudHasCol && localP) {
       merged.clinical_dates = localP.clinical_dates;
       merged.ngay_nhap_vien = localP.ngay_nhap_vien;
+      merged.can_nang = localP.can_nang ?? null;
       merged.dengue_onset_date = localP.dengue_onset_date;
       merged.dengue_onset_session = localP.dengue_onset_session;
       merged.antibiotic_courses = localP.antibiotic_courses;
       merged.vitals = localP.vitals;
     } else if (cloudHasCol && cloudP.clinical_dates && typeof cloudP.clinical_dates === 'object') {
       merged.ngay_nhap_vien = cloudP.clinical_dates.ngay_nhap_vien || '';
+      merged.can_nang = this.parseWeightKg(cloudP.clinical_dates.can_nang ?? cloudP.clinical_dates.vitals?.weight);
       merged.dengue_onset_date = cloudP.clinical_dates.dengue_onset_date || '';
       merged.dengue_onset_session = cloudP.clinical_dates.dengue_onset_session || '';
       merged.antibiotic_courses = Array.isArray(cloudP.clinical_dates.antibiotic_courses)
@@ -2360,6 +2406,28 @@ class PatientController {
         title="Chọn ngày nhập viện"
         onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">
         + NV
+      </button>
+    `;
+  }
+
+  renderAdminWeightHtml(p) {
+    const w = this.parseWeightKg(p?.can_nang ?? p?.clinical_dates?.can_nang ?? p?.vitals?.weight);
+    if (w !== null) {
+      const displayW = Number.isInteger(w) ? String(w) : w.toFixed(1);
+      return `
+        <button type="button" class="med-admin-weight"
+          title="Cân nặng: ${displayW} kg (Dùng tự động tính CrCl, bù dịch SXH, BMI, Natri...) · Bấm để sửa"
+          onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">
+          <span class="med-admin-weight-lbl">CN:</span>
+          <span>${displayW}kg</span>
+        </button>
+      `;
+    }
+    return `
+      <button type="button" class="med-admin-weight-add no-print"
+        title="Nhập cân nặng (kg) để tự động tính CrCl (Cockcroft-Gault), bù dịch SXH, BMI..."
+        onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">
+        + CN
       </button>
     `;
   }
@@ -2656,6 +2724,34 @@ class PatientController {
           <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveClinicalDatePopover()">Lưu</button>
         </div>
       `;
+    } else if (mode === 'weight') {
+      const curW = this.parseWeightKg(p.can_nang ?? p.clinical_dates?.can_nang ?? p.vitals?.weight);
+      const presets = [45, 50, 55, 60, 65, 70];
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span>⚖️ Cân nặng (CN)</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeClinicalDatePopover()">&times;</button>
+        </div>
+        <div class="cdp-patient-sub">${this.escape(p.ten || '')} ${p.phong_giuong ? `· ${this.escape(p.phong_giuong)}` : ''}</div>
+        <div class="cdp-body">
+          <div class="cdp-inline-inputs" style="align-items:center;">
+            <input type="number" id="cdpWeightInput" class="form-control cdp-date-input"
+              value="${curW !== null ? curW : ''}" min="2" max="300" step="0.5" inputmode="decimal"
+              placeholder="Nhập cân nặng (kg)..."
+              onkeydown="if(event.key==='Enter'){event.preventDefault();window.patientController.saveClinicalDatePopover();}">
+            <span style="font-weight:700;font-size:12px;color:var(--text-secondary);">kg</span>
+          </div>
+          <div class="cdp-quick-row">
+            ${presets.map(v => `<button type="button" class="cdp-chip-btn" onclick="document.getElementById('cdpWeightInput').value='${v}'; document.getElementById('cdpWeightInput').focus();">${v}kg</button>`).join('')}
+            <button type="button" class="cdp-chip-btn cdp-chip-danger" onclick="document.getElementById('cdpWeightInput').value='';">Xóa</button>
+          </div>
+          <div class="cdp-preview">Tự động liên thông tính CrCl (Cockcroft-Gault), bù dịch SXH, BMI &amp; điều chỉnh Natri.</div>
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeClinicalDatePopover()">Đóng</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.saveClinicalDatePopover()">Lưu</button>
+        </div>
+      `;
     } else if (mode === 'dengue') {
       const curVal = p.dengue_onset_date || '';
       const curSess = p.dengue_onset_session || '';
@@ -2745,6 +2841,12 @@ class PatientController {
       const inp = document.getElementById('cdpAdmissionInput');
       inp?.addEventListener('change', () => this.updatePopoverPreview());
       this.updatePopoverPreview();
+    } else if (mode === 'weight') {
+      const inp = document.getElementById('cdpWeightInput');
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
     } else if (mode === 'dengue') {
       this.updatePopoverPreview();
     }
@@ -2917,6 +3019,13 @@ class PatientController {
     const patch = {};
     if (mode === 'admission') {
       patch.ngay_nhap_vien = this.parseClinicalDateToIso(document.getElementById('cdpAdmissionInput')?.value || '');
+    } else if (mode === 'weight') {
+      const parsedW = this.parseWeightKg(document.getElementById('cdpWeightInput')?.value);
+      patch.can_nang = parsedW;
+      const nextVitals = { ...(p.vitals || {}) };
+      if (parsedW !== null) nextVitals.weight = parsedW;
+      else delete nextVitals.weight;
+      patch.vitals = nextVitals;
     } else if (mode === 'dengue') {
       patch.dengue_onset_date = this.parseClinicalDateToIso(document.getElementById('cdpDengueDateInput')?.value || '');
       patch.dengue_onset_session = document.getElementById('cdpDengueSessionSelect')?.value || '';
@@ -2939,7 +3048,11 @@ class PatientController {
     this.closeClinicalDatePopover();
     await this.updatePatient(patientId, patch);
     if (window.updateSaveStatus) {
-      const label = mode === 'admission' ? 'ngày nhập viện' : (mode === 'dengue' ? 'ngày bệnh SXH Dengue' : 'ngày sử dụng kháng sinh');
+      const label = mode === 'admission'
+        ? 'ngày nhập viện'
+        : (mode === 'weight'
+          ? 'cân nặng (CN)'
+          : (mode === 'dengue' ? 'ngày bệnh SXH Dengue' : 'ngày sử dụng kháng sinh'));
       window.updateSaveStatus(`✓ Đã cập nhật ${label}`);
     }
   }
@@ -3864,6 +3977,16 @@ class PatientController {
     const idx = this.patientList.findIndex(p => p.id === patientId);
     if (idx === -1) return;
 
+    // Ghi nhận trạng thái trước khi sửa lần đầu để hỗ trợ Hoàn tác (Ctrl+Z)
+    const editKey = `${patientId}::${field}`;
+    if (!this._isRestoringUndo && !this._inlineEditBefore.has(editKey)) {
+      this._inlineEditBefore.set(editKey, {
+        value: this.patientList[idx][field] || '',
+        cls: this.patientList[idx].cls || '',
+        handover_status: this.patientList[idx].handover_status || 'none'
+      });
+    }
+
     // 1. Cập nhật ngay lập tức vào bộ nhớ RAM
     this.patientList[idx][field] = rawValue;
 
@@ -3999,8 +4122,26 @@ class PatientController {
     }
 
     const idx = this.patientList.findIndex(p => p.id === patientId);
+    const beforeSnap = this._inlineEditBefore.get(timerKey);
+    this._inlineEditBefore.delete(timerKey);
+
     if (idx !== -1) {
       this.patientList[idx][field] = cleanVal;
+
+      if (beforeSnap && beforeSnap.value !== cleanVal && !this._isRestoringUndo) {
+        const fieldLabel = this._getFieldDisplayLabel(field);
+        const pName = this.patientList[idx].ten || 'người bệnh';
+        this.pushUndoSnapshot({
+          type: 'inline_edit',
+          label: `Sửa ${fieldLabel} (${pName})`,
+          patientId,
+          field,
+          prevValue: beforeSnap.value,
+          prevCls: beforeSnap.cls,
+          prevHandoverStatus: beforeSnap.handover_status,
+          date: this.currentDate
+        }, { showToast: true, duration: 8500 });
+      }
 
       if (field === 'cls_hien_co' || field === 'cls_can_lam') {
         const hc = (this.patientList[idx].cls_hien_co || '').trim();
@@ -5368,10 +5509,13 @@ class PatientController {
     const id = document.getElementById('editPatientId')?.value || this.currentEditingPatientId || '';
     const base = this.patientList.find(x => x.id === id) || {};
     const modalVitals = this.collectModalVitals();
+    const adminWeight = this.parseWeightKg(document.getElementById('editWeightKg')?.value);
+    if (adminWeight !== null) modalVitals.weight = adminWeight;
     return {
       ...base,
       id,
       nam_sinh_tuoi: document.getElementById('editAgeYear')?.value || base.nam_sinh_tuoi || '',
+      can_nang: adminWeight,
       trieu_chung: document.getElementById('editTrieuChung')?.value ?? base.trieu_chung ?? '',
       kham_lam_sang: document.getElementById('editKhamLamSang')?.value ?? base.kham_lam_sang ?? '',
       cls_hien_co: document.getElementById('editClsHienCo')?.value ?? base.cls_hien_co ?? '',
@@ -7213,6 +7357,8 @@ class PatientController {
       admitInput.value = this.getTodayIso();
       this.handleModalAdmissionDateChange();
     }
+    const weightInput = document.getElementById('editWeightKg');
+    if (weightInput) weightInput.value = '';
     const dengueDateEl = document.getElementById('editDengueOnsetDate');
     if (dengueDateEl) dengueDateEl.value = '';
     const dengueSessEl = document.getElementById('editDengueOnsetSession');
@@ -7267,6 +7413,7 @@ class PatientController {
       ten: (patientData.ten || 'BỆNH NHÂN MỚI').trim(),
       nam_sinh_tuoi: (patientData.nam_sinh_tuoi || '').trim(),
       ngay_nhap_vien: this.parseClinicalDateToIso(patientData.ngay_nhap_vien || ''),
+      can_nang: this.parseWeightKg(patientData.can_nang ?? patientData.vitals?.weight),
       dengue_onset_date: this.parseClinicalDateToIso(patientData.dengue_onset_date || ''),
       dengue_onset_session: String(patientData.dengue_onset_session || '').trim(),
       antibiotic_courses: Array.isArray(patientData.antibiotic_courses) ? patientData.antibiotic_courses : [],
@@ -7406,10 +7553,12 @@ class PatientController {
   }
 
   async deletePatient(patientId) {
-    const patient = this.patientList.find(p => p.id === patientId);
+    const origIndex = this.patientList.findIndex(p => p.id === patientId);
+    const patient = origIndex !== -1 ? this.patientList[origIndex] : null;
     const pName = patient ? patient.ten : 'người bệnh này';
 
     if (confirm(`Bạn có chắc chắn muốn xóa bệnh nhân "${pName}" không?`)) {
+      const snapshot = patient ? this._cloneForUndo(patient) : null;
       this.patientList = this.patientList.filter(p => p.id !== patientId);
       this.saveLocalCache();
       this.updateDoctorFilterDropdown();
@@ -7419,6 +7568,189 @@ class PatientController {
       if (window.updateSaveStatus) {
         window.updateSaveStatus('✓ Đã xóa bệnh nhân khỏi danh sách');
       }
+
+      if (snapshot && !this._isRestoringUndo) {
+        this.pushUndoSnapshot({
+          type: 'delete_patient',
+          label: `Đã xóa "${pName}"`,
+          patient: snapshot,
+          index: origIndex,
+          date: this.currentDate
+        }, { showToast: true, duration: 10000 });
+      }
+    }
+  }
+
+  // ==============================================================================
+  // CƠ CHẾ HOÀN TÁC (UNDO - CTRL+Z / TOAST) CHỐNG THAO TÁC NHẦM TRỰC ĐÊM
+  // ==============================================================================
+  _cloneForUndo(data) {
+    try {
+      return JSON.parse(JSON.stringify(data));
+    } catch {
+      return null;
+    }
+  }
+
+  _getFieldDisplayLabel(field) {
+    const labels = {
+      phong_giuong: 'Buồng/Giường',
+      ten: 'Họ tên',
+      nam_sinh_tuoi: 'Năm sinh/Tuổi',
+      trieu_chung: 'Triệu chứng (S)',
+      kham_lam_sang: 'Lâm sàng (O)',
+      chan_doan: 'Chẩn đoán (A)',
+      cls_hien_co: 'CLS hiện có',
+      cls_can_lam: 'CLS cần làm',
+      y_lenh: 'Y lệnh (P)',
+      them_thuoc: 'Thêm thuốc'
+    };
+    return labels[field] || field;
+  }
+
+  canUndo() {
+    return Array.isArray(this.undoStack) && this.undoStack.length > 0 && !this._isRestoringUndo;
+  }
+
+  pushUndoSnapshot(entry, { showToast = true, duration = 10000 } = {}) {
+    if (!entry || this._isRestoringUndo) return null;
+    const undoId = 'undo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const fullEntry = {
+      ...entry,
+      id: undoId,
+      createdAt: Date.now()
+    };
+    this.undoStack.push(fullEntry);
+    if (this.undoStack.length > this._maxUndoEntries) {
+      this.undoStack.shift();
+    }
+
+    if (showToast && window.showToast) {
+      window.showToast({
+        title: '↩ CÓ THỂ HOÀN TÁC',
+        message: `${entry.label || 'Thao tác vừa thực hiện'}. Bấm Hoàn tác hoặc Ctrl+Z để khôi phục.`,
+        type: 'undo',
+        icon: '↩️',
+        duration,
+        actionText: '↩ Hoàn tác (Ctrl+Z)',
+        onAction: () => {
+          this.undoLastAction(undoId);
+        }
+      });
+    }
+    return undoId;
+  }
+
+  async undoLastAction(targetUndoId = null) {
+    if (!this.undoStack || this.undoStack.length === 0 || this._isRestoringUndo) {
+      if (window.showToast) window.showToast('ℹ️ Không có thao tác nào để hoàn tác.');
+      return false;
+    }
+
+    let entryIdx = this.undoStack.length - 1;
+    if (targetUndoId) {
+      const foundIdx = this.undoStack.findIndex(item => item.id === targetUndoId);
+      if (foundIdx === -1) return false;
+      entryIdx = foundIdx;
+    }
+
+    const [entry] = this.undoStack.splice(entryIdx, 1);
+    if (!entry) return false;
+
+    this._isRestoringUndo = true;
+    try {
+      const targetDate = entry.date || this.currentDate;
+
+      if (entry.type === 'delete_patient' && entry.patient) {
+        const restored = this._cloneForUndo(entry.patient);
+        if (!restored) return false;
+        restored.is_deleted = false;
+        restored.updated_at = new Date().toISOString();
+
+        window.supabaseService?.clearDeletedTombstone?.(restored.id);
+        const alreadyIdx = this.patientList.findIndex(p => p.id === restored.id);
+        if (alreadyIdx === -1) {
+          const insertAt = Math.max(0, Math.min(entry.index ?? this.patientList.length, this.patientList.length));
+          this.patientList.splice(insertAt, 0, restored);
+        } else {
+          this.patientList[alreadyIdx] = restored;
+        }
+
+        this.saveLocalCache();
+        this.updateDoctorFilterDropdown();
+        this.render();
+        if (window.supabaseService) {
+          await window.supabaseService.savePatient(restored, targetDate).catch(() => {});
+        }
+        if (window.showToast) {
+          window.showToast(`✓ Đã hoàn tác: Khôi phục người bệnh "${restored.ten}"!`);
+        }
+        return true;
+      }
+
+      if (entry.type === 'replace_list' && Array.isArray(entry.prevList)) {
+        const restoredList = this._cloneForUndo(entry.prevList) || [];
+        const nowIso = new Date().toISOString();
+        restoredList.forEach(p => {
+          if (!p) return;
+          p.is_deleted = false;
+          p.updated_at = nowIso;
+          if (p.id) window.supabaseService?.clearDeletedTombstone?.(p.id);
+        });
+
+        this.patientList = restoredList;
+        this.sortPatientsByRoomAndBed(false, false);
+        this.saveLocalCache();
+        this.updateDoctorFilterDropdown();
+        this.render();
+
+        if (window.supabaseService?.syncBatchPatients) {
+          const { doctor, isAll } = this.getEffectiveDoctor();
+          await window.supabaseService.syncBatchPatients(this.patientList, targetDate, {
+            isFullReplace: true,
+            doctor,
+            isAll
+          }).catch(() => {});
+        }
+        if (window.showToast) {
+          window.showToast(`✓ Đã hoàn tác: Khôi phục danh sách trước đó (${restoredList.length} người bệnh)!`);
+        }
+        return true;
+      }
+
+      if (entry.type === 'inline_edit' && entry.patientId && entry.field) {
+        const idx = this.patientList.findIndex(p => p.id === entry.patientId);
+        if (idx === -1) {
+          if (window.showToast) window.showToast('⚠️ Không tìm thấy người bệnh để hoàn tác ô vừa sửa.');
+          return false;
+        }
+        const p = this.patientList[idx];
+        p[entry.field] = entry.prevValue ?? '';
+        if (entry.field === 'cls_hien_co' || entry.field === 'cls_can_lam') {
+          p.cls = entry.prevCls ?? p.cls;
+        }
+        if (entry.prevHandoverStatus !== undefined) {
+          p.handover_status = entry.prevHandoverStatus;
+        }
+        if (entry.field === 'kham_lam_sang') {
+          this.syncStructuredVitalsFromLsText(p);
+        }
+        p.updated_at = new Date().toISOString();
+
+        this.saveLocalCache();
+        this.render();
+        if (window.supabaseService) {
+          await window.supabaseService.savePatient(p, targetDate).catch(() => {});
+        }
+        if (window.showToast) {
+          window.showToast(`✓ Đã hoàn tác: ${entry.label}`);
+        }
+        return true;
+      }
+
+      return false;
+    } finally {
+      this._isRestoringUndo = false;
     }
   }
 
@@ -8281,6 +8613,7 @@ class PatientController {
             <span class="med-admin-name" title="Họ và tên người bệnh">${this.escape(p.ten || '')}</span>
             <span class="med-admin-age" title="Năm sinh / Tuổi">${this.escape(p.nam_sinh_tuoi || '')}</span>
             ${this.renderAdminAdmissionHtml(p)}
+            ${this.renderAdminWeightHtml(p)}
           </div>
         </td>
 
@@ -8596,6 +8929,14 @@ class PatientController {
                   ? `<button type="button" class="card-admit-badge" title="${this.escape(adm.tooltip)}" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">NV: ${this.escape(adm.shortDMY)}</button>`
                   : '';
               })()}
+              ${(() => {
+                const w = this.parseWeightKg(p?.can_nang ?? p?.clinical_dates?.can_nang ?? p?.vitals?.weight);
+                if (w !== null) {
+                  const dw = Number.isInteger(w) ? String(w) : w.toFixed(1);
+                  return `<button type="button" class="card-weight-badge" title="Cân nặng ${dw} kg · Bấm để sửa" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">CN: ${dw}kg</button>`;
+                }
+                return `<button type="button" class="card-weight-badge is-empty" title="Nhập cân nặng (kg)" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">+ CN</button>`;
+              })()}
             </div>
           </div>
 
@@ -8834,6 +9175,11 @@ class PatientController {
       admitInput.value = p.ngay_nhap_vien || '';
       this.handleModalAdmissionDateChange();
     }
+    const weightInput = document.getElementById('editWeightKg');
+    if (weightInput) {
+      const wVal = this.parseWeightKg(p.can_nang ?? p.clinical_dates?.can_nang ?? p.vitals?.weight);
+      weightInput.value = wVal !== null ? String(wVal) : '';
+    }
     const dengueDateEl = document.getElementById('editDengueOnsetDate');
     if (dengueDateEl) dengueDateEl.value = p.dengue_onset_date || '';
     const dengueSessEl = document.getElementById('editDengueOnsetSession');
@@ -9063,16 +9409,23 @@ class PatientController {
     }
 
     const admitDateVal = this.parseClinicalDateToIso(document.getElementById('editAdmissionDate')?.value || '');
+    const weightVal = this.parseWeightKg(document.getElementById('editWeightKg')?.value);
     const dengueOnsetVal = this.parseClinicalDateToIso(document.getElementById('editDengueOnsetDate')?.value || '');
     const dengueSessionVal = String(document.getElementById('editDengueOnsetSession')?.value || '').trim();
     const antibioticCoursesVal = this.collectModalAntibioticCourses();
     const vitalsVal = this.collectModalVitals();
+    if (weightVal !== null) {
+      vitalsVal.weight = weightVal;
+    } else if (vitalsVal && 'weight' in vitalsVal) {
+      delete vitalsVal.weight;
+    }
 
     const updateData = {
       phong_giuong: this.cleanRoomBedString(document.getElementById('editRoomBed').value.trim()),
       ten: document.getElementById('editFullName').value.trim(),
       nam_sinh_tuoi: formattedAgeYear,
       ngay_nhap_vien: admitDateVal,
+      can_nang: weightVal,
       dengue_onset_date: dengueOnsetVal,
       dengue_onset_session: dengueOnsetVal ? dengueSessionVal : '',
       antibiotic_courses: antibioticCoursesVal,
@@ -10646,9 +10999,12 @@ class PatientController {
       keepPatient.dengue_trends = existingTrends;
     }
 
-    // Kế thừa ngày nhập viện, ngày SXH Dengue & kháng sinh nếu ca giữ lại chưa có
+    // Kế thừa ngày nhập viện, cân nặng, ngày SXH Dengue & kháng sinh nếu ca giữ lại chưa có
     if (!keepPatient.ngay_nhap_vien && removePatient.ngay_nhap_vien) {
       keepPatient.ngay_nhap_vien = removePatient.ngay_nhap_vien;
+    }
+    if ((keepPatient.can_nang === null || keepPatient.can_nang === undefined) && removePatient.can_nang !== null && removePatient.can_nang !== undefined) {
+      keepPatient.can_nang = removePatient.can_nang;
     }
     if (!keepPatient.dengue_onset_date && removePatient.dengue_onset_date) {
       keepPatient.dengue_onset_date = removePatient.dengue_onset_date;
@@ -10939,6 +11295,219 @@ class PatientController {
     this._pendingHisImport = payload;
     this.openHisClsImportModal(payload);
     return true;
+  }
+
+  receiveHisPatientsPayload(payload) {
+    if (!payload || !Array.isArray(payload.patients) || payload.patients.length === 0) {
+      return false;
+    }
+
+    const { doctor, isAll } = this.getEffectiveDoctor();
+    const nowIso = new Date().toISOString();
+    const mapped = [];
+
+    payload.patients.forEach((raw, idx) => {
+      const name = String(raw?.ten || '').trim().toUpperCase();
+      if (!name || name.length < 2) return;
+
+      const maNb = String(raw?.ma_nb || '').trim();
+      const clinicalDates = {};
+      if (maNb) clinicalDates.his_ma_nb = maNb;
+      if (raw?.ngay_nhap_vien) clinicalDates.admission_date = String(raw.ngay_nhap_vien).trim();
+
+      let chanDoan = String(raw?.chan_doan || '').trim();
+      if (chanDoan && (chanDoan === maNb || /^\[?mã\s*nb/i.test(chanDoan))) {
+        chanDoan = '';
+      }
+
+      const item = {
+        id: CONFIG.generateUUID(),
+        patient_uid: CONFIG.generateUUID(),
+        phong_giuong: this.cleanRoomBedString ? this.cleanRoomBedString(raw?.phong_giuong || '') : (raw?.phong_giuong || ''),
+        ten: name,
+        nam_sinh_tuoi: this.formatBirthYearAge ? this.formatBirthYearAge(raw?.nam_sinh_tuoi || '') : (raw?.nam_sinh_tuoi || ''),
+        ngay_nhap_vien: raw?.ngay_nhap_vien || '',
+        trieu_chung: '',
+        kham_lam_sang: '',
+        chan_doan: chanDoan,
+        cls: '',
+        cls_hien_co: '',
+        cls_can_lam: '',
+        y_lenh: '',
+        them_thuoc: '',
+        dengue_trends: [],
+        clinical_dates: clinicalDates,
+        handover_status: CONFIG.HANDOVER_STATUS.NONE,
+        handover_issues: '',
+        handover_actions: '',
+        handover_by: '',
+        doctor_name: String(raw?.doctor_name || (!isAll && doctor?.full_name ? doctor.full_name : '')).trim(),
+        doctor_id: !isAll && doctor?.id ? doctor.id : '',
+        sort_order: idx,
+        is_discharged: false,
+        is_deleted: false,
+        created_at: nowIso,
+        updated_at: nowIso
+      };
+      mapped.push(item);
+    });
+
+    if (mapped.length === 0) return false;
+
+    if (window.medWardApp?.processImportedPatients) {
+      window.medWardApp.processImportedPatients(mapped, {
+        sourceName: payload.sourceName || 'HIS Nội trú (1-Click)',
+        isHis: true
+      });
+      return true;
+    }
+    return false;
+  }
+
+  receiveHisOrdersPayload(payload) {
+    if (!payload || typeof payload !== 'object' || !String(payload.ordersText || '').trim()) {
+      return false;
+    }
+    this._pendingHisOrdersImport = payload;
+    this.openHisOrdersImportModal(payload);
+    return true;
+  }
+
+  openHisOrdersImportModal(payload) {
+    const modal = document.getElementById('hisOrdersImportModal');
+    if (!modal || !payload) return;
+
+    const metaEl = document.getElementById('hisOrdersSourceMeta');
+    const selectEl = document.getElementById('hisOrdersPatientSelect');
+    const badgeEl = document.getElementById('hisOrdersMatchBadge');
+    const taEl = document.getElementById('hisOrdersText');
+
+    if (metaEl) {
+      const parts = [];
+      if (payload.patientName) parts.push(`HIS: ${payload.patientName}`);
+      if (payload.maNb) parts.push(`Mã NB: ${payload.maNb}`);
+      if (payload.totalCount) parts.push(`${payload.totalCount} thuốc/y lệnh`);
+      if (payload.orderDate) parts.push(`Ngày: ${payload.orderDate}`);
+      metaEl.textContent = parts.join(' · ') || 'Y lệnh thuốc đọc trực tiếp từ HIS';
+    }
+
+    const activeList = (this.patientList || []).filter(p => p && !p.is_deleted);
+    const { patient: matched, matchType } = this._findBestPatientForHisImport(payload.maNb, payload.patientName);
+
+    if (selectEl) {
+      const opts = ['<option value="">-- Chọn người bệnh nhận Y lệnh --</option>'];
+      activeList.forEach(p => {
+        const room = p.phong_giuong ? `[${this.escape(p.phong_giuong)}] ` : '';
+        const selected = matched && matched.id === p.id ? ' selected' : '';
+        opts.push(`<option value="${this.escape(p.id)}"${selected}>${room}${this.escape(p.ten || 'Chưa rõ tên')}</option>`);
+      });
+      selectEl.innerHTML = opts.join('');
+    }
+
+    if (badgeEl) {
+      if (matchType === 'exact_code' || matchType === 'exact_name') {
+        badgeEl.className = 'his-match-badge match-exact';
+        badgeEl.textContent = '✓ Khớp chính xác';
+      } else if (matchType === 'duplicate_name') {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = '⚠️ Trùng họ tên — kiểm tra buồng/giường';
+      } else if (matchType === 'open_modal') {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = '💡 Đang mở hồ sơ này';
+      } else {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = 'Chưa khớp tên — vui lòng chọn thủ công';
+      }
+    }
+
+    if (taEl) {
+      taEl.value = payload.ordersText || '';
+    }
+
+    const targetMain = document.querySelector('input[name="hisOrdersTarget"][value="y_lenh"]');
+    if (targetMain) targetMain.checked = true;
+    const stratAppend = document.querySelector('input[name="hisOrdersStrategy"][value="append"]');
+    if (stratAppend) stratAppend.checked = true;
+
+    modal.classList.add('active');
+  }
+
+  closeHisOrdersImportModal() {
+    const modal = document.getElementById('hisOrdersImportModal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  applyHisOrdersImport() {
+    const patientId = document.getElementById('hisOrdersPatientSelect')?.value;
+    const textVal = (document.getElementById('hisOrdersText')?.value || '').trim();
+    const targetField = document.querySelector('input[name="hisOrdersTarget"]:checked')?.value === 'them_thuoc' ? 'them_thuoc' : 'y_lenh';
+    const strategy = document.querySelector('input[name="hisOrdersStrategy"]:checked')?.value || 'append';
+
+    if (!patientId) {
+      alert('Vui lòng chọn người bệnh nhận Y lệnh!');
+      return;
+    }
+    if (!textVal) {
+      alert('Nội dung Y lệnh đang trống!');
+      return;
+    }
+
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) {
+      alert('Không tìm thấy hồ sơ người bệnh đã chọn!');
+      return;
+    }
+
+    const prevValue = p[targetField] || '';
+    const prevHandoverStatus = p.handover_status || CONFIG.HANDOVER_STATUS.NONE;
+
+    const oldText = prevValue.trim();
+    if (strategy === 'replace' || !oldText) {
+      p[targetField] = textVal;
+    } else {
+      p[targetField] = `${oldText}\n${textVal}`;
+    }
+
+    const payload = this._pendingHisOrdersImport || {};
+    if (payload.maNb) {
+      if (!p.clinical_dates || typeof p.clinical_dates !== 'object' || Array.isArray(p.clinical_dates)) {
+        p.clinical_dates = {};
+      }
+      p.clinical_dates.his_ma_nb = String(payload.maNb).trim();
+    }
+
+    if (targetField === 'them_thuoc' && p[targetField].trim()) {
+      if (!p.handover_status || p.handover_status === CONFIG.HANDOVER_STATUS.NONE || p.handover_status === CONFIG.HANDOVER_STATUS.RESOLVED) {
+        p.handover_status = CONFIG.HANDOVER_STATUS.WAITING_CLS;
+      }
+    }
+
+    p.updated_at = new Date().toISOString();
+    this.saveLocalCache();
+    if (window.supabaseService) {
+      window.supabaseService.savePatient(p, this.currentDate).catch(() => {});
+    }
+
+    if (document.getElementById('editPatientId')?.value === p.id) {
+      const taId = targetField === 'them_thuoc' ? 'editThemThuoc' : 'editOrders';
+      const ta = document.getElementById(taId);
+      if (ta) ta.value = p[targetField];
+    }
+
+    this.render();
+    this.closeHisOrdersImportModal();
+
+    const fieldLabel = targetField === 'them_thuoc' ? 'Thuốc bổ sung' : 'Y lệnh chính';
+    this.pushUndoSnapshot({
+      type: 'inline_edit',
+      label: `Cập nhật ${fieldLabel} từ HIS (${p.ten})`,
+      patientId: p.id,
+      field: targetField,
+      prevValue,
+      prevCls: p.cls || '',
+      prevHandoverStatus,
+      date: this.currentDate
+    }, { showToast: true, duration: 10000 });
   }
 
   openHisClsImportModal(payload) {

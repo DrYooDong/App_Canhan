@@ -4843,6 +4843,26 @@ kbd {
   border-color: #ffffff;
 }
 
+.toast-item.toast-undo {
+  border-left: 4px solid #f59e0b;
+}
+
+.toast-undo-btn {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fef3c7;
+}
+
+.toast-undo-btn:hover {
+  background: #f59e0b;
+  color: #0f172a;
+  border-color: #f59e0b;
+}
+
+.toast-item.toast-undo .toast-progress-bar {
+  background: rgba(251, 191, 36, 0.9);
+}
+
 .toast-progress-bar {
   position: absolute;
   bottom: 0;
@@ -12433,6 +12453,65 @@ tr.patient-row:hover .med-admin-admit-add,
   background: rgba(240, 249, 255, 0.85);
 }
 
+/* Cân nặng (CN) ở cột Hành Chính */
+.med-admin-weight {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 3px;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(5, 150, 105, 0.25);
+  background: rgba(236, 253, 245, 0.92);
+  color: #047857;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.med-admin-weight:hover {
+  background: #d1fae5;
+  border-color: #34d399;
+  transform: translateY(-0.5px);
+}
+
+.med-admin-weight-lbl {
+  opacity: 0.78;
+  font-weight: 600;
+}
+
+.med-admin-weight-add {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-dark);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+tr.patient-row:hover .med-admin-weight-add,
+.med-admin-weight-add:hover,
+.med-admin-weight-add:focus-visible {
+  opacity: 1;
+  color: #059669;
+  border-color: #34d399;
+  background: rgba(236, 253, 245, 0.88);
+}
+
 /* 9.2 Thanh badge ngày bệnh SXH Dengue (Cột A) & Kháng sinh (Cột P) */
 .med-dengue-day-bar,
 .med-abx-day-bar {
@@ -12561,6 +12640,12 @@ tr.patient-row:hover .med-admin-admit-add,
 .form-row-admin-3 {
   display: grid;
   grid-template-columns: 1fr 1fr 1.15fr;
+  gap: 10px;
+}
+
+.form-row-name-weight {
+  display: grid;
+  grid-template-columns: 1fr 132px;
   gap: 10px;
 }
 
@@ -13045,6 +13130,23 @@ body.dark-theme .med-admin-admit-add:hover {
   background: rgba(56, 189, 248, 0.14);
   border-color: #38bdf8;
   color: #7dd3fc;
+}
+
+body.dark-theme .med-admin-weight {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+}
+
+body.dark-theme .med-admin-weight:hover {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: #34d399;
+}
+
+body.dark-theme .med-admin-weight-add:hover {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: #34d399;
+  color: #6ee7b7;
 }
 
 body.dark-theme .pill-dengue-febrile {
