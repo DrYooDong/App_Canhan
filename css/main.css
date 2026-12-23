@@ -5577,22 +5577,33 @@ body.dark-theme .mobile-filter-chip.active:not(.chip-critical):not(.chip-pending
 
 body.dark-theme .mobile-patient-card {
   background: #0f192c !important;
-  border-color: var(--border);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45) !important;
+  border-color: #1e3152 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42) !important;
+}
+
+body.dark-theme .mobile-patient-card:hover {
+  border-color: #2d4773 !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52) !important;
 }
 
 body.dark-theme .mobile-patient-card.card-critical {
-  border-color: rgba(248, 113, 113, 0.65) !important;
+  border-color: rgba(248, 113, 113, 0.55) !important;
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.22) 0%, #0f192c 38%) !important;
 }
 
 body.dark-theme .mobile-patient-card.card-pending {
-  border-color: rgba(251, 191, 36, 0.6) !important;
+  border-color: rgba(251, 191, 36, 0.5) !important;
+  background: linear-gradient(180deg, rgba(120, 53, 15, 0.2) 0%, #0f192c 38%) !important;
 }
 
 body.dark-theme .card-room-badge {
   background: #15243f !important;
   border-color: #2a436e !important;
   color: #38bdf8 !important;
+}
+
+body.dark-theme .card-identity-row {
+  border-bottom-color: #1a2b47 !important;
 }
 
 body.dark-theme .patient-name {
@@ -5640,61 +5651,85 @@ body.dark-theme .card-status-pill.status-none {
   color: #94a3b8 !important;
 }
 
-body.dark-theme .card-diagnosis-box {
-  background: #132038 !important;
-  border-color: var(--border) !important;
-  color: #e2e8f0 !important;
-}
-
-body.dark-theme .card-s-box {
-  background: rgba(168, 85, 247, 0.12) !important;
-  border-color: rgba(168, 85, 247, 0.25) !important;
-  border-left: 3px solid #a855f7 !important;
-  color: #e2e8f0 !important;
-}
-
-body.dark-theme .card-s-box strong {
-  color: #d8b4fe !important;
-}
-
-body.dark-theme .card-tier-box {
-  background: #132038 !important;
-  border-color: #1e3152 !important;
-}
-
-body.dark-theme .card-tier-box.tier-cls {
-  background: rgba(245, 158, 11, 0.08) !important;
-  border-color: rgba(245, 158, 11, 0.22) !important;
-}
-
-body.dark-theme .card-tier-box.tier-yl {
-  background: rgba(16, 185, 129, 0.08) !important;
-  border-color: rgba(16, 185, 129, 0.22) !important;
-}
-
-body.dark-theme .card-tier-title {
+body.dark-theme .card-section-label {
   color: #94a3b8 !important;
 }
 
-body.dark-theme .card-tier-content {
+body.dark-theme .card-diagnosis-text {
+  color: #f1f5f9 !important;
+}
+
+body.dark-theme .card-s-strip {
+  background: rgba(168, 85, 247, 0.12) !important;
+  border-left-color: #a855f7 !important;
+  color: #e9d5ff !important;
+}
+
+body.dark-theme .card-s-tag {
+  color: #d8b4fe !important;
+}
+
+body.dark-theme .card-clinical-grid {
+  border-top-color: #1a2b47 !important;
+}
+
+body.dark-theme .card-col-p {
+  border-left-color: #1a2b47 !important;
+  border-top-color: #1a2b47 !important;
+}
+
+body.dark-theme .card-col-header {
+  color: #94a3b8 !important;
+}
+
+body.dark-theme .card-col-dot.dot-o { background: #38bdf8 !important; }
+body.dark-theme .card-col-dot.dot-p { background: #34d399 !important; }
+
+body.dark-theme .card-col-body {
   color: #e2e8f0 !important;
 }
 
-body.dark-theme .card-tier-highlight {
-  background: rgba(245, 158, 11, 0.18) !important;
-  color: #fcd34d !important;
-}
+body.dark-theme .card-inline-key.key-ls { color: #2dd4bf !important; }
+body.dark-theme .card-inline-key.key-cls { color: #38bdf8 !important; }
 
-body.dark-theme .card-handover-alert {
+body.dark-theme .card-urgent-item.urgent-cls {
   background: rgba(239, 68, 68, 0.14) !important;
-  border-color: rgba(239, 68, 68, 0.32) !important;
-  color: #fca5a5 !important;
+  border-color: rgba(239, 68, 68, 0.34) !important;
+  color: #fecaca !important;
+}
+body.dark-theme .card-urgent-item.urgent-cls .urgent-label { color: #f87171 !important; }
+
+body.dark-theme .card-urgent-item.urgent-med {
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(245, 158, 11, 0.32) !important;
+  color: #fde68a !important;
+}
+body.dark-theme .card-urgent-item.urgent-med .urgent-label { color: #fbbf24 !important; }
+
+body.dark-theme .card-urgent-item.urgent-handover {
+  background: rgba(249, 115, 22, 0.15) !important;
+  border-color: rgba(249, 115, 22, 0.35) !important;
+  color: #fed7aa !important;
+}
+body.dark-theme .card-urgent-item.urgent-handover .urgent-label { color: #fb923c !important; }
+
+body.dark-theme .card-urgent-item.urgent-note {
+  background: rgba(168, 85, 247, 0.15) !important;
+  border-color: rgba(168, 85, 247, 0.34) !important;
+  color: #e9d5ff !important;
+}
+body.dark-theme .card-urgent-item.urgent-note .urgent-label { color: #c084fc !important; }
+
+body.dark-theme .card-actions-row {
+  border-top-color: #1a2b47 !important;
 }
 
-body.dark-theme .card-note-alert {
-  background: rgba(245, 158, 11, 0.14) !important;
-  border-color: rgba(245, 158, 11, 0.3) !important;
-  color: #fcd34d !important;
+body.dark-theme .card-footer-meta {
+  color: #94a3b8 !important;
+}
+
+body.dark-theme .card-footer-meta:hover {
+  color: #38bdf8 !important;
 }
 
 body.dark-theme .mobile-cls-row {
@@ -5716,7 +5751,13 @@ body.dark-theme .mobile-them-thuoc-box {
 body.dark-theme .card-btn-action {
   background: #15243f !important;
   border-color: #24385c !important;
-  color: #f1f5f9 !important;
+  color: #cbd5e1 !important;
+}
+
+body.dark-theme .card-btn-action:hover {
+  background: #1d3154 !important;
+  border-color: #355283 !important;
+  color: #f8fafc !important;
 }
 
 body.dark-theme .card-btn-action.btn-handover {
@@ -13989,6 +14030,432 @@ body.dark-theme .his-match-badge.match-manual {
 
 body.dark-theme .his-opt-check {
   color: #fda4af;
+}
+
+/* ==============================================================================
+   CLINICAL DATA GRID v2 — REFINED SOAP TABLE, STICKY ADMIN, COLLAPSIBLE ROOMS
+   ============================================================================== */
+
+/* 1. Khung bảng phẳng, sạch & đường kẻ tinh tế (ngang rõ, dọc nhẹ) */
+.table-wrapper {
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+table.med-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+table.med-table th {
+  background: #f8fafc;
+  border: none;
+  border-bottom: 1.5px solid #cbd5e1;
+  border-right: 1px solid #edf2f7;
+  padding: 10px 8px;
+  position: relative;
+}
+
+table.med-table th:last-child {
+  border-right: none;
+}
+
+table.med-table td {
+  border: none;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #f1f5f9;
+  background: #ffffff;
+}
+
+table.med-table td:last-child {
+  border-right: none;
+}
+
+table.med-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Dải mã màu SOAP mảnh ở mép trên Header */
+table.med-table thead th.col-s { border-top: 2.5px solid #9333ea; }
+table.med-table thead th.col-o { border-top: 2.5px solid #0284c7; }
+table.med-table thead th.col-a { border-top: 2.5px solid #0d9488; }
+table.med-table thead th.col-p { border-top: 2.5px solid #16a34a; }
+
+table.med-table .th-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.35px;
+  color: #334155;
+}
+
+.th-soap-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.th-soap-badge.soap-s { background: #f3e8ff; color: #7e22ce; }
+.th-soap-badge.soap-o { background: #e0f2fe; color: #0369a1; }
+.th-soap-badge.soap-a { background: #ccfbf1; color: #0f766e; }
+.th-soap-badge.soap-p { background: #dcfce7; color: #15803d; }
+
+/* 2. Cột Hành chính rộng hơn, dễ đọc & Sticky Left khi cuộn ngang */
+table.med-table th.col-stt,
+table.med-table td.col-stt {
+  width: 36px;
+  min-width: 36px;
+  position: sticky;
+  left: 0;
+  z-index: 3;
+}
+
+table.med-table thead th.col-stt {
+  z-index: 12;
+}
+
+table.med-table th.col-admin,
+table.med-table td.col-admin {
+  width: 124px;
+  min-width: 112px;
+  max-width: 138px;
+  padding: 6px 8px !important;
+  position: sticky;
+  left: 36px;
+  z-index: 3;
+  box-shadow: 2px 0 6px -4px rgba(15, 23, 42, 0.14);
+}
+
+table.med-table thead th.col-admin {
+  z-index: 12;
+}
+
+.med-admin-cell {
+  gap: 3px;
+}
+
+.med-admin-name {
+  font-size: 12.5px;
+  line-height: 1.28;
+  color: #0f172a;
+}
+
+.med-admin-age {
+  font-size: 11px;
+}
+
+/* 3. Active Row Focus (:focus-within) — Chiếu sáng cả hàng khi đang gõ inline */
+table.med-table tbody tr.patient-row:hover td {
+  background-color: #f8fafc;
+}
+
+table.med-table tbody tr.patient-row:focus-within td {
+  background-color: #f0f9ff !important;
+}
+
+table.med-table tbody tr.patient-row:focus-within td.col-stt {
+  box-shadow: inset 3px 0 0 #0284c7;
+  color: #0284c7;
+}
+
+table.med-table tbody tr.row-critical td {
+  background-color: #fff8f8;
+}
+
+table.med-table tbody tr.row-critical:hover td {
+  background-color: #fff1f2;
+}
+
+table.med-table tbody tr.row-pending td {
+  background-color: #fffcf2;
+}
+
+table.med-table tbody tr.row-pending:hover td {
+  background-color: #fef9e7;
+}
+
+/* 4. Làm sạch khối (O) LS/CLS/Cần làm & (P) Y lệnh/Bổ sung */
+.med-o-cell {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: #ffffff;
+}
+
+.med-o-top-row {
+  border-bottom-color: #e2e8f0;
+}
+
+.med-o-pane.med-o-ls {
+  border-right-color: #e2e8f0;
+}
+
+.med-o-bottom-row.has-content {
+  background-color: #fef2f2;
+  border-top: 1px solid #fecaca;
+}
+
+.med-tier.tier-rx.has-content {
+  background-color: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+}
+
+.btn-ls-vitals-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.btn-micro-tool.btn-micro-dengue {
+  color: #ea580c;
+}
+
+.btn-micro-tool.btn-micro-abx {
+  color: #059669;
+}
+
+/* 5. Thanh Nhóm Buồng thông minh (Thu gọn/Mở rộng + Chip cảnh báo nhanh) */
+tr.room-group-row {
+  background: #f1f5f9 !important;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.14s ease;
+}
+
+tr.room-group-row:hover {
+  background: #e8eff7 !important;
+}
+
+tr.room-group-row td {
+  background: transparent !important;
+  padding: 7px 12px !important;
+  border-top: 1.5px solid #cbd5e1 !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+}
+
+.room-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.room-group-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.room-group-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: #475569;
+  transition: transform 0.16s ease, background-color 0.14s ease;
+}
+
+tr.room-group-row:hover .room-group-chevron {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+tr.room-group-row.is-collapsed .room-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.room-group-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.room-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.room-stat-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.room-stat-pill.stat-critical {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.room-stat-pill.stat-pending {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.room-stat-pill.stat-waiting {
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+tr.patient-row.is-room-collapsed {
+  display: none;
+}
+
+/* 6. Ẩn/Hiện nhanh cột (S) để mở rộng CLS & Y lệnh */
+body.hide-col-s table.med-table th.col-s,
+body.hide-col-s table.med-table td.col-s {
+  display: none;
+}
+
+body.hide-col-s table.med-table th.col-o,
+body.hide-col-s table.med-table td.col-o {
+  width: 42%;
+}
+
+body.hide-col-s table.med-table th.col-a,
+body.hide-col-s table.med-table td.col-a {
+  width: 15%;
+}
+
+body.hide-col-s table.med-table th.col-p,
+body.hide-col-s table.med-table td.col-p {
+  width: 20%;
+}
+
+/* ==============================================================================
+   DARK THEME — CLINICAL DATA GRID v2
+   ============================================================================== */
+body.dark-theme .table-wrapper {
+  border-color: #1e3152;
+  background: #0f192c;
+}
+
+body.dark-theme table.med-table th {
+  background: #132038;
+  border-bottom-color: #24385c;
+  border-right-color: #1a2b47;
+}
+
+body.dark-theme table.med-table .th-title {
+  color: #e2e8f0;
+}
+
+body.dark-theme .th-soap-badge.soap-s { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+body.dark-theme .th-soap-badge.soap-o { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+body.dark-theme .th-soap-badge.soap-a { background: rgba(45, 212, 191, 0.18); color: #5eead4; }
+body.dark-theme .th-soap-badge.soap-p { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+
+body.dark-theme table.med-table td {
+  background: #0f192c;
+  border-bottom-color: #1a2b47;
+  border-right-color: #15243e;
+}
+
+body.dark-theme table.med-table td.col-admin {
+  box-shadow: 2px 0 8px -3px rgba(0, 0, 0, 0.5);
+}
+
+body.dark-theme .med-admin-name {
+  color: #f8fafc;
+}
+
+body.dark-theme table.med-table tbody tr.patient-row:hover td {
+  background-color: #15243f;
+}
+
+body.dark-theme table.med-table tbody tr.patient-row:focus-within td {
+  background-color: #13294b !important;
+}
+
+body.dark-theme table.med-table tbody tr.patient-row:focus-within td.col-stt {
+  box-shadow: inset 3px 0 0 #38bdf8;
+  color: #38bdf8;
+}
+
+body.dark-theme .med-o-cell {
+  border-color: #1e3152;
+  background: #0d1627;
+}
+
+body.dark-theme .med-o-top-row,
+body.dark-theme .med-o-pane.med-o-ls {
+  border-color: #1e3152;
+}
+
+body.dark-theme .med-o-bottom-row.has-content {
+  background-color: rgba(239, 68, 68, 0.12);
+  border-top-color: rgba(239, 68, 68, 0.3);
+}
+
+body.dark-theme .med-tier.tier-rx.has-content {
+  background-color: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+body.dark-theme tr.room-group-row {
+  background: #14233d !important;
+}
+
+body.dark-theme tr.room-group-row:hover {
+  background: #1a2d4d !important;
+}
+
+body.dark-theme tr.room-group-row td {
+  border-top-color: #24385c !important;
+  border-bottom-color: #24385c !important;
+}
+
+body.dark-theme .room-group-chevron {
+  color: #94a3b8;
+}
+
+body.dark-theme tr.room-group-row:hover .room-group-chevron {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+
+body.dark-theme .room-stat-pill.stat-critical {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.38);
+}
+
+body.dark-theme .room-stat-pill.stat-pending {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+body.dark-theme .room-stat-pill.stat-waiting {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.36);
 }
 
 /* 7. System Reduced Motion Compliance (CRITICAL Accessibility & Performance Rule) */

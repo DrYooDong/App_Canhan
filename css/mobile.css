@@ -64,40 +64,77 @@ body.view-table .mobile-cards-view {
 }
 
 /* ==============================================================================
-   0.1. SHARED CLINICAL PATIENT CARDS ARCHITECTURE (DESKTOP, TABLET & MOBILE)
+   0.1. SHARED CLINICAL PATIENT CARDS ARCHITECTURE v2 (DESKTOP, TABLET & MOBILE)
    ============================================================================== */
 .mobile-patient-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
   border-radius: 14px;
-  padding: 15px 16px;
+  padding: 14px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   position: relative;
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, border-color 0.18s ease;
   touch-action: manipulation;
   width: 100%;
 }
 
+/* Dải nhấn trạng thái lâm sàng ở mép trên (không dùng overflow:hidden để giữ nguyên tooltip) */
+.mobile-patient-card::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  height: 3.5px;
+  border-radius: 14px 14px 0 0;
+  background: transparent;
+  pointer-events: none;
+}
+
 .mobile-patient-card:hover {
-  box-shadow: var(--shadow-md);
-  border-color: var(--border-dark);
+  box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  border-color: var(--border-dark, #cbd5e1);
 }
 
 .mobile-patient-card.card-critical {
-  border-left: 5px solid #dc2626;
   border-color: #fca5a5;
-  background: #fffcfc;
+  background: linear-gradient(180deg, #fffafa 0%, #ffffff 36%);
+}
+.mobile-patient-card.card-critical::before {
+  background: linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
 }
 
 .mobile-patient-card.card-pending {
-  border-left: 5px solid #d97706;
   border-color: #fcd34d;
-  background: #fffdf7;
+  background: linear-gradient(180deg, #fffdf5 0%, #ffffff 36%);
+}
+.mobile-patient-card.card-pending::before {
+  background: linear-gradient(90deg, #d97706 0%, #f59e0b 100%);
 }
 
+.mobile-patient-card.card-note::before {
+  background: linear-gradient(90deg, #7c3aed 0%, #a855f7 100%);
+}
+
+.mobile-patient-card.card-waiting-cls::before {
+  background: linear-gradient(90deg, #0284c7 0%, #38bdf8 100%);
+}
+
+.mobile-patient-card.card-resolved::before {
+  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+}
+
+.mobile-patient-card.card-discharged {
+  opacity: 0.86;
+}
+.mobile-patient-card.card-discharged::before {
+  background: #94a3b8;
+}
+
+/* Hàng 1 Header: Buồng-Giường + Metadata | Trạng thái */
 .card-header {
   display: flex;
   justify-content: space-between;
@@ -106,41 +143,71 @@ body.view-table .mobile-cards-view {
   cursor: pointer;
 }
 
+.card-header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.card-meta-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 .card-room-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
   color: #1e293b;
   font-weight: 800;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: 12.5px;
   letter-spacing: -0.1px;
+  line-height: 1.25;
 }
 
 .card-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 12px;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.1px;
+}
+
+.card-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .card-status-pill.status-critical {
-  background: #fee2e2;
-  color: #991b1b;
-  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+.card-status-pill.status-critical .card-status-dot {
+  background: #dc2626;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22);
 }
 
 .card-status-pill.status-pending {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
 }
 
 .card-status-pill.status-note {
@@ -150,9 +217,9 @@ body.view-table .mobile-cards-view {
 }
 
 .card-status-pill.status-waiting-cls {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
 }
 
 .card-status-pill.status-discharged {
@@ -163,31 +230,34 @@ body.view-table .mobile-cards-view {
 
 .card-status-pill.status-resolved {
   background: #ecfdf5;
-  color: #059669;
+  color: #047857;
   border: 1px solid #a7f3d0;
 }
 
 .card-status-pill.status-none {
-  background: #f1f5f9;
+  background: #f8fafc;
   color: #475569;
   border: 1px solid #e2e8f0;
 }
 
+/* Thân thẻ phẳng sạch */
 .card-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   cursor: pointer;
+  min-width: 0;
 }
 
-.card-name-row {
+/* Hàng 2: Tên bệnh nhân & Năm sinh/Tuổi thoáng đãng */
+.card-identity-row {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
+  gap: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid #f1f5f9;
-  padding-bottom: 6px;
-  gap: 8px;
 }
 
 .patient-name {
@@ -198,130 +268,265 @@ body.view-table .mobile-cards-view {
   line-height: 1.3;
   margin: 0;
   letter-spacing: -0.2px;
+  word-break: break-word;
 }
 
 .patient-age {
-  font-size: 13px;
+  font-size: 12.5px;
   color: #64748b;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.card-diagnosis-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12.5px;
-  color: #1e293b;
+/* Khối Chẩn đoán phẳng */
+.card-diagnosis-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.card-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #64748b;
+}
+
+.card-diagnosis-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-.card-diagnosis-box strong {
-  color: #475569;
-  font-size: 11px;
-  text-transform: uppercase;
-  display: block;
-  margin-bottom: 3px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-}
-
-.card-clinical-grid {
+.card-diagnosis-badges {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  margin-top: 2px;
 }
 
-.card-tier-box {
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  padding: 8px 10px;
-  background: #ffffff;
-  font-size: 12.5px;
+.card-vitals-wrap {
+  margin-top: -2px;
 }
 
-.card-tier-box.tier-cls {
-  border-left: 3.5px solid #0284c7;
-  background: #f0f9ff;
+/* Dải (S) Cơ năng tinh gọn */
+.card-s-strip {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  background: #faf5ff;
+  border-left: 2.5px solid #a855f7;
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  line-height: 1.38;
+  color: #3b0764;
 }
 
-.card-tier-box.tier-yl {
-  border-left: 3.5px solid #16a34a;
-  background: #f0fdf4;
+.card-s-tag {
+  font-weight: 800;
+  font-size: 10.5px;
+  color: #7e22ce;
+  flex-shrink: 0;
 }
 
-.card-tier-title {
-  font-size: 11px;
+.card-s-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* 2 Cột lâm sàng phẳng: (O) Thực thể & CLS | (P) Y lệnh & Điều trị */
+.card-clinical-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 9px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.card-clinical-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.card-col-p {
+  padding-left: 12px;
+  border-left: 1px solid #f1f5f9;
+}
+
+.card-col-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
-  margin-bottom: 3px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.35px;
+  color: #475569;
 }
 
-.tier-cls .card-tier-title { color: #0369a1; }
-.tier-yl .card-tier-title { color: #15803d; }
+.card-col-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.card-col-dot.dot-o { background: #0284c7; }
+.card-col-dot.dot-p { background: #16a34a; }
 
-.card-tier-content {
-  color: #0f172a;
-  line-height: 1.4;
+.card-col-body {
+  font-size: 12.2px;
+  color: #1e293b;
+  line-height: 1.42;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.card-tier-highlight {
-  margin-top: 5px;
-  padding-top: 4px;
-  border-top: 1px dashed #cbd5e1;
-  font-weight: 700;
-  color: #b91c1c;
-  font-size: 11.5px;
+.card-ls-line,
+.card-cls-line,
+.card-yl-line {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-.card-handover-alert {
+.card-ls-line {
+  margin-bottom: 3px;
+  -webkit-line-clamp: 2;
+}
+
+.card-inline-key {
+  font-weight: 700;
+  font-size: 11px;
+}
+.card-inline-key.key-ls { color: #0d9488; }
+.card-inline-key.key-cls { color: #0284c7; }
+
+.card-abx-wrap {
+  margin-top: 4px;
+}
+
+/* Dải việc cần làm & bàn giao nổi bật (luôn hiển thị đủ, không bị clamp) */
+.card-urgent-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.card-urgent-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.38;
+  word-break: break-word;
+}
+
+.card-urgent-item .urgent-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.card-urgent-item .urgent-value {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-urgent-item.urgent-cls {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+.card-urgent-item.urgent-cls .urgent-label { color: #dc2626; }
+
+.card-urgent-item.urgent-med {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+.card-urgent-item.urgent-med .urgent-label { color: #d97706; }
+
+.card-urgent-item.urgent-handover {
   background: #fff7ed;
   border: 1px solid #fed7aa;
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
   color: #9a3412;
-  line-height: 1.4;
 }
+.card-urgent-item.urgent-handover .urgent-label { color: #ea580c; }
 
-.card-note-alert {
-  background: #fbf9ff;
-  border: 1px solid #e9d5ff;
-  border-left: 3.5px solid #8b5cf6;
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
-  color: #581c87;
-  line-height: 1.4;
+.card-urgent-item.urgent-note {
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #5b21b6;
 }
+.card-urgent-item.urgent-note .urgent-label { color: #7c3aed; }
 
+/* Chân thẻ: Meta trái & Nút thao tác phải */
 .card-actions-row {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  border-top: 1px solid #f1f5f9;
+  padding-top: 9px;
+}
+
+.card-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  padding: 4px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+  cursor: pointer;
+  transition: color 0.15s ease;
+  text-align: left;
+  min-width: 0;
+}
+
+.card-footer-meta:hover {
+  color: #0284c7;
+}
+
+.card-footer-buttons {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: auto;
-  border-top: 1px dashed #e2e8f0;
-  padding-top: 8px;
-  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .card-btn-action {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
   color: #475569;
   display: inline-flex;
   align-items: center;
@@ -329,25 +534,23 @@ body.view-table .mobile-cards-view {
   cursor: pointer;
   touch-action: manipulation;
   flex-shrink: 0;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .card-btn-action:hover {
-  background: #f8fafc;
+  background: #f1f5f9;
   color: #0f172a;
-  border-color: #94a3b8;
-  transform: translateY(-1px);
+  border-color: #cbd5e1;
 }
 
 .card-btn-action:active {
-  background: #f1f5f9;
-  transform: translateY(0);
+  background: #e2e8f0;
 }
 
 .card-btn-action.btn-handover {
-  border-color: #fcd34d;
+  border-color: #fde68a;
   background: #fffbeb;
-  color: #92400e;
+  color: #b45309;
 }
 .card-btn-action.btn-handover:hover {
   background: #fef3c7;
@@ -369,11 +572,20 @@ body.view-table .mobile-cards-view {
 .card-btn-action.btn-danger {
   color: #dc2626;
   border-color: #fecaca;
+  background: #fff5f5;
 }
 .card-btn-action.btn-danger:hover {
   background: #fee2e2;
   border-color: #f87171;
   color: #b91c1c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-patient-card,
+  .card-btn-action,
+  .card-footer-meta {
+    transition: none !important;
+  }
 }
 
 /* ==============================================================================
@@ -402,7 +614,7 @@ body.view-table .mobile-cards-view {
   /* Khi Bác sĩ chọn xem dạng Thẻ trên Desktop & Laptop: Lưới hiện đại cân đối */
   body.view-cards .mobile-cards-view {
     display: grid !important;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
     gap: 16px;
     margin-bottom: 24px;
     align-items: stretch;
@@ -410,12 +622,12 @@ body.view-table .mobile-cards-view {
 
   body.view-cards .mobile-patient-card {
     height: 100%;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 3px 8px -2px rgba(15, 23, 42, 0.05);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 3px 10px -3px rgba(15, 23, 42, 0.05);
   }
 
   body.view-cards .mobile-patient-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 8px 20px -4px rgba(15, 23, 42, 0.09), 0 4px 8px -2px rgba(15, 23, 42, 0.04);
+    box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.1), 0 4px 10px -3px rgba(15, 23, 42, 0.05);
     border-color: #cbd5e1;
   }
 
@@ -776,86 +988,19 @@ body.view-table .mobile-cards-view {
     font-size: 13px;
   }
 
-  /* 5. Thẻ bệnh nhân Tablet phong cách Touch-Friendly */
+  /* 5. Thẻ bệnh nhân Tablet phong cách Touch-Friendly (kế thừa Clinical Card v2) */
   .mobile-patient-card {
-    background: var(--bg-card);
-    border: 1.5px solid var(--border);
-    border-radius: 14px;
-    padding: 14px 15px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    box-shadow: var(--shadow-sm);
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    padding: 14px 15px 12px;
   }
 
   .mobile-patient-card:active {
-    transform: scale(0.99);
-  }
-
-  .mobile-patient-card.card-critical {
-    border-left: 5px solid #dc2626;
-  }
-
-  .mobile-patient-card.card-pending {
-    border-left: 5px solid #d97706;
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .card-room-badge {
-    padding: 5px 12px;
-    font-size: 13.5px;
-    font-weight: 800;
-    border-radius: 8px;
-  }
-
-  .patient-name {
-    font-size: 16px;
-    font-weight: 800;
-  }
-
-  .patient-age {
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .card-clinical-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .card-tier-box {
-    padding: 8px 10px;
-    font-size: 12.5px;
-    border-radius: 8px;
-  }
-
-  .card-actions-row {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 8px;
-    padding-top: 10px;
-    margin-top: 4px;
-    border-top: 1px dashed var(--border);
+    transform: scale(0.992);
   }
 
   .card-btn-action {
-    width: 38px;
-    height: 38px;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 8px;
-    touch-action: manipulation;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
 
   /* 6. Modal trên Tablet: Floating Center Dialog */
@@ -1317,244 +1462,44 @@ body.view-table .mobile-cards-view {
     display: none !important;
   }
 
-  /* Thẻ bệnh nhân Mobile chuẩn xác */
+  /* Thẻ bệnh nhân Mobile (kế thừa Clinical Card v2, tối ưu một tay) */
   .mobile-patient-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 12px 13px;
-    display: flex;
-    flex-direction: column;
+    padding: 13px 14px 11px;
+    border-radius: 13px;
     gap: 9px;
-    position: relative;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    touch-action: manipulation;
-    width: 100%;
-  }
-
-  .mobile-patient-card.card-critical {
-    border-left: 5px solid #dc2626;
-    border-color: #fecaca;
-    background: #fffcfc;
-  }
-
-  .mobile-patient-card.card-pending {
-    border-left: 5px solid #d97706;
-    border-color: #fde68a;
-    background: #fffdf7;
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .card-room-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    color: #1e293b;
-    font-weight: 800;
-    padding: 3px 9px;
-    border-radius: 6px;
-    font-size: 12.5px;
-  }
-
-  .card-status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border-radius: 12px;
-    font-size: 10.5px;
-    font-weight: 700;
-  }
-
-  .card-status-pill.status-critical {
-    background: #fee2e2;
-    color: #991b1b;
-    border: 1px solid #fca5a5;
-  }
-
-  .card-status-pill.status-pending {
-    background: #fef3c7;
-    color: #92400e;
-    border: 1px solid #fcd34d;
-  }
-
-  .card-status-pill.status-note {
-    background: #f5f3ff;
-    color: #6d28d9;
-    border: 1px solid #ddd6fe;
-  }
-
-  .card-status-pill.status-waiting-cls {
-    background: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #bfdbfe;
-  }
-
-  .card-status-pill.status-none {
-    background: #f1f5f9;
-    color: #475569;
-    border: 1px solid #e2e8f0;
-  }
-
-  .card-name-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    border-bottom: 1px solid #f1f5f9;
-    padding-bottom: 5px;
   }
 
   .patient-name {
     font-size: 15px;
-    font-weight: 800;
-    color: #0f172a;
-    text-transform: uppercase;
-    line-height: 1.3;
   }
 
   .patient-age {
     font-size: 12px;
-    color: #64748b;
-    font-weight: 600;
   }
 
-  .card-diagnosis-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    padding: 7px 9px;
-    font-size: 12.5px;
-    color: #1e293b;
-    line-height: 1.4;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .card-diagnosis-box strong {
-    color: #334155;
-    font-size: 11px;
-    text-transform: uppercase;
-    display: block;
-    margin-bottom: 2px;
-  }
-
+  /* Trên màn hình điện thoại nhỏ (< 520px), chuyển 2 cột O/P thành 1 cột dọc sạch sẽ */
   .card-clinical-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 
-  .card-tier-box {
-    border-radius: 6px;
-    border: 1px solid #e2e8f0;
-    padding: 6px 8px;
-    background: #ffffff;
-    font-size: 12px;
-  }
-
-  .card-tier-box.tier-cls {
-    border-left: 3px solid #0284c7;
-    background: #f0f9ff;
-  }
-
-  .card-tier-box.tier-yl {
-    border-left: 3px solid #16a34a;
-    background: #f0fdf4;
-  }
-
-  .card-tier-title {
-    font-size: 10.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    margin-bottom: 2px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .tier-cls .card-tier-title { color: #0369a1; }
-  .tier-yl .card-tier-title { color: #15803d; }
-
-  .card-tier-content {
-    color: #0f172a;
-    line-height: 1.35;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .card-tier-highlight {
-    margin-top: 4px;
-    padding-top: 3px;
-    border-top: 1px dashed #cbd5e1;
-    font-weight: 700;
-    color: #b91c1c;
-    font-size: 11.5px;
-  }
-
-  .card-handover-alert {
-    background: #fff7ed;
-    border: 1px solid #fed7aa;
-    border-radius: 6px;
-    padding: 7px 9px;
-    font-size: 11.5px;
-    color: #9a3412;
-    line-height: 1.35;
-  }
-
-  .card-actions-row {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 5px;
-    margin-top: 2px;
+  .card-col-p {
+    padding-left: 0;
+    padding-top: 8px;
+    border-left: none;
     border-top: 1px dashed #e2e8f0;
-    padding-top: 7px;
-    flex-wrap: wrap;
+  }
+
+  .card-ls-line,
+  .card-cls-line,
+  .card-yl-line {
+    -webkit-line-clamp: 5;
   }
 
   .card-btn-action {
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border-radius: 8px;
-    border: 1px solid #cbd5e1;
-    background: #ffffff;
-    color: #334155;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    touch-action: manipulation;
-    flex-shrink: 0;
-  }
-
-  .card-btn-action:active {
-    background: #f1f5f9;
-  }
-
-  .card-btn-action.btn-handover {
-    border-color: #fcd34d;
-    background: #fffbeb;
-    color: #92400e;
-  }
-
-  .card-btn-action.btn-zalo {
-    border-color: #bae6fd;
-    background: #f0f9ff;
-    color: #0284c7;
-  }
-
-  .card-btn-action.btn-danger {
-    color: #dc2626;
-    border-color: #fecaca;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
 
   /* 7. NATIVE BOTTOM SHEET MODALS (TRƯỢT TỪ DƯỚI LÊN TRÊN MOBILE) */

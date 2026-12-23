@@ -1173,4 +1173,27 @@
   body.printing-handover-only .ho-doc-note {
     color: #333333 !important;
   }
+
+  /* Đảm bảo in A4 luôn mở đủ mọi buồng đang thu gọn & không dùng sticky */
+  tr.patient-row.is-room-collapsed {
+    display: table-row !important;
+  }
+
+  table.med-table th.col-stt,
+  table.med-table td.col-stt,
+  table.med-table th.col-admin,
+  table.med-table td.col-admin {
+    position: static !important;
+    left: auto !important;
+    box-shadow: none !important;
+  }
+
+  .th-soap-badge {
+    background: transparent !important;
+    color: #000000 !important;
+    border: 0.5pt solid #000000 !important;
+    width: auto !important;
+    height: auto !important;
+    padding: 0 2pt !important;
+  }
 }

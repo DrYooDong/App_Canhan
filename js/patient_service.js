@@ -22,8 +22,61 @@ class PatientController {
     this._maxUndoEntries = 15;
     this._inlineEditBefore = new Map();
     this._isRestoringUndo = false;
+    this.collapsedRooms = new Set();
+    this.hideColS = localStorage.getItem('medward_hide_col_s') === 'true';
 
     this.init();
+  }
+
+  applyColSVisibility() {
+    document.body.classList.toggle('hide-col-s', !!this.hideColS);
+    const btn = document.getElementById('btnToggleColS');
+    if (btn) {
+      btn.classList.toggle('active', !!this.hideColS);
+      btn.setAttribute('aria-pressed', this.hideColS ? 'true' : 'false');
+      btn.setAttribute(
+        'data-tooltip',
+        this.hideColS
+          ? 'Đang ẩn cột (S) — Bấm để hiện lại cột Triệu chứng'
+          : 'Ẩn/hiện cột (S) Triệu chứng để mở rộng cột CLS & Y lệnh'
+      );
+    }
+  }
+
+  toggleColS() {
+    this.hideColS = !this.hideColS;
+    localStorage.setItem('medward_hide_col_s', this.hideColS ? 'true' : 'false');
+    this.applyColSVisibility();
+    if (window.showToast) {
+      window.showToast(
+        this.hideColS
+          ? 'Đã ẩn cột (S) Triệu chứng — Mở rộng cột CLS & Y lệnh'
+          : 'Đã hiện lại cột (S) Triệu chứng'
+      );
+    }
+  }
+
+  toggleRoomCollapse(roomCode) {
+    const key = String(roomCode || '');
+    if (!key) return;
+    if (!this.collapsedRooms) this.collapsedRooms = new Set();
+    const isCollapsed = this.collapsedRooms.has(key);
+    if (isCollapsed) {
+      this.collapsedRooms.delete(key);
+    } else {
+      this.collapsedRooms.add(key);
+    }
+    const nextCollapsed = !isCollapsed;
+
+    const groupRow = document.querySelector(`#patientTableBody tr.room-group-row[data-room="${CSS.escape(key)}"]`);
+    if (groupRow) {
+      groupRow.classList.toggle('is-collapsed', nextCollapsed);
+      groupRow.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
+    }
+
+    document.querySelectorAll(`#patientTableBody tr.patient-row[data-room="${CSS.escape(key)}"]`).forEach(row => {
+      row.classList.toggle('is-room-collapsed', nextCollapsed);
+    });
   }
 
   getTodayIso() {
@@ -116,6 +169,7 @@ class PatientController {
   async init() {
     this.loadSettings();
     this.applyMobileViewMode();
+    this.applyColSVisibility();
     this.initModalRichEditors();
     this.initClinicalFormatToolbar();
     this.currentDate = this.getTodayDMY();
@@ -8535,11 +8589,18 @@ class PatientController {
     }
 
     let lastRoomCode = null;
-    const roomCounts = {};
+    const roomStats = {};
+    const hasSearchQuery = Boolean(this.currentFilterQuery && this.currentFilterQuery.length > 0);
     if (this.isGroupedByRoom) {
       filtered.forEach(item => {
         const rCode = this.extractRoomCode(item.phong_giuong);
-        roomCounts[rCode] = (roomCounts[rCode] || 0) + 1;
+        if (!roomStats[rCode]) {
+          roomStats[rCode] = { count: 0, critical: 0, pending: 0, waitingCls: 0 };
+        }
+        roomStats[rCode].count += 1;
+        if (item.handover_status === CONFIG.HANDOVER_STATUS.CRITICAL) roomStats[rCode].critical += 1;
+        else if (item.handover_status === CONFIG.HANDOVER_STATUS.PENDING) roomStats[rCode].pending += 1;
+        else if (item.handover_status === CONFIG.HANDOVER_STATUS.WAITING_CLS) roomStats[rCode].waitingCls += 1;
       });
     }
 
@@ -8549,18 +8610,40 @@ class PatientController {
       const roomTheme = this.getRoomTheme(roomCode);
       const isDengue = this.isDenguePatient(p);
       const delta = isDengue ? this.calculateDengueDelta(this.getPatientDengueTrends(p)) : null;
+      const isRoomCollapsed = Boolean(this.isGroupedByRoom && !hasSearchQuery && this.collapsedRooms && this.collapsedRooms.has(roomCode));
 
-      // Nhóm buồng
-      if (this.isGroupedByRoom && (!this.currentFilterQuery || this.currentFilterQuery.length === 0)) {
+      // Nhóm buồng thông minh (hiển thị tóm tắt ca nặng & cho phép thu gọn/mở rộng)
+      if (this.isGroupedByRoom && !hasSearchQuery) {
         if (roomCode !== lastRoomCode) {
           lastRoomCode = roomCode;
+          const st = roomStats[roomCode] || { count: 1, critical: 0, pending: 0, waitingCls: 0 };
           const groupTr = document.createElement('tr');
-          groupTr.className = 'room-group-row';
-          groupTr.style.borderLeft = `6px solid ${roomTheme.accent}`;
+          groupTr.className = `room-group-row${isRoomCollapsed ? ' is-collapsed' : ''}`;
+          groupTr.dataset.room = roomCode;
+          groupTr.setAttribute('role', 'button');
+          groupTr.setAttribute('aria-expanded', isRoomCollapsed ? 'false' : 'true');
+          groupTr.title = 'Bấm để thu gọn hoặc mở rộng buồng này';
+          groupTr.style.borderLeft = `4px solid ${roomTheme.accent}`;
+          groupTr.addEventListener('click', () => this.toggleRoomCollapse(roomCode));
+
+          const alertChips = [
+            st.critical > 0 ? `<span class="room-stat-pill stat-critical"><span class="room-stat-dot"></span>${st.critical} Báo động đỏ</span>` : '',
+            st.pending > 0 ? `<span class="room-stat-pill stat-pending"><span class="room-stat-dot"></span>${st.pending} Bàn giao</span>` : '',
+            st.waitingCls > 0 ? `<span class="room-stat-pill stat-waiting"><span class="room-stat-dot"></span>${st.waitingCls} Chờ CLS</span>` : ''
+          ].filter(Boolean).join('');
+
           groupTr.innerHTML = `
             <td colspan="7">
-              <span class="room-group-color-pill" style="background: ${roomTheme.accent}; color: #ffffff;">BUỒNG ${this.escape(roomCode)}</span>
-              <span class="room-badge-count">${roomCounts[roomCode] || 1} người bệnh</span>
+              <div class="room-group-bar">
+                <div class="room-group-left">
+                  <span class="room-group-chevron no-print" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                  <span class="room-group-color-pill" style="background: ${roomTheme.accent}; color: #ffffff;">BUỒNG ${this.escape(roomCode)}</span>
+                  <span class="room-badge-count">${st.count} NB</span>
+                </div>
+                ${alertChips ? `<div class="room-group-stats no-print">${alertChips}</div>` : ''}
+              </div>
             </td>
           `;
           tbody.appendChild(groupTr);
@@ -8572,8 +8655,9 @@ class PatientController {
       const isPending = p.handover_status === CONFIG.HANDOVER_STATUS.PENDING;
 
       const tr = document.createElement('tr');
-      tr.className = `patient-row ${isCritical ? 'row-critical' : (isPending ? 'row-pending' : '')}`;
+      tr.className = `patient-row ${isCritical ? 'row-critical' : (isPending ? 'row-pending' : '')}${isRoomCollapsed ? ' is-room-collapsed' : ''}`;
       tr.dataset.id = p.id;
+      tr.dataset.room = roomCode;
       tr.title = 'Nhấn vào Tên/Hành chính để xem chi tiết / Chuột phải để mở Menu';
 
       // Chỉ mở Modal Chi tiết khi nhấp vào Cột Hành chính (Tên, Buồng-Giường, Tuổi) hoặc Cột STT
@@ -8647,7 +8731,8 @@ class PatientController {
                     <button type="button" class="btn-ls-vitals-pill no-print"
                       title="Ghi nhận sinh hiệu (Mạch, HA, NT, T°, SpO₂, Tri giác) &amp; tự động tính NEWS2, qSOFA, SIRS, SOFA, MAP, SI"
                       onclick="event.stopPropagation(); window.patientController.openVitalsPopover(this, '${p.id}')">
-                      ❤️ Sinh hiệu
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                      <span>Sinh hiệu</span>
                     </button>
                   </div>
                   <div class="med-cell-tools no-print">
@@ -8709,7 +8794,7 @@ class PatientController {
           <div class="med-cd-cell">
             <div class="med-tier-header med-cd-header no-print">
               <div class="med-cell-tools no-print">
-                <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')">🦟</button>
+                <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path></svg></button>
                 <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
                 ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
                 <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
@@ -8733,7 +8818,7 @@ class PatientController {
             <div class="med-tier tier-orders" onclick="this.querySelector('.med-cell-editor')?.focus()">
               <div class="med-tier-header med-cell-tools-header no-print">
                 <div class="med-cell-tools no-print">
-                  <button type="button" class="btn-micro-tool btn-micro-abx" title="Chọn ngày bắt đầu Kháng sinh (tự tính ngày lên)" aria-label="Theo dõi ngày kháng sinh" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic')">💊</button>
+                  <button type="button" class="btn-micro-tool btn-micro-abx" title="Chọn ngày bắt đầu Kháng sinh (tự tính ngày lên)" aria-label="Theo dõi ngày kháng sinh" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"></path><path d="m8.5 8.5 7 7"></path></svg></button>
                   <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-tier').querySelector('.med-cell-editor'), '${p.id}', 'y_lenh')">${this.renderMicroSvg('number')}</button>
                   ${this.renderBulletMicroBtn(p.id, 'y_lenh', '.med-tier')}
                   <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'y_lenh')">${this.renderMicroSvg('highlight')}</button>
@@ -8882,150 +8967,186 @@ class PatientController {
       this.normalizePatientClsAndOrders(p);
       const isCritical = p.handover_status === CONFIG.HANDOVER_STATUS.CRITICAL;
       const isPending = p.handover_status === CONFIG.HANDOVER_STATUS.PENDING;
+      const isNote = p.handover_status === CONFIG.HANDOVER_STATUS.NOTE;
+      const isWaitingCls = p.handover_status === CONFIG.HANDOVER_STATUS.WAITING_CLS;
+      const isDischarged = p.handover_status === CONFIG.HANDOVER_STATUS.DISCHARGED;
+      const isResolved = p.handover_status === CONFIG.HANDOVER_STATUS.RESOLVED;
       const roomCode = this.extractRoomCode(p.phong_giuong);
       const roomTheme = this.getRoomTheme(roomCode);
 
+      let cardStatusClass = 'card-status-none';
       let statusPillHtml = '';
       if (isCritical) {
-        statusPillHtml = `<span class="card-status-pill status-critical">🚨 BÁO ĐỘNG ĐỎ</span>`;
+        cardStatusClass = 'card-critical';
+        statusPillHtml = `<span class="card-status-pill status-critical"><span class="card-status-dot"></span>Báo động đỏ</span>`;
       } else if (isPending) {
-        statusPillHtml = `<span class="card-status-pill status-pending">⏳ CẦN BÀN GIAO</span>`;
-      } else if (p.handover_status === CONFIG.HANDOVER_STATUS.NOTE) {
-        statusPillHtml = `<span class="card-status-pill status-note">📝 LƯU Ý</span>`;
-      } else if (p.handover_status === CONFIG.HANDOVER_STATUS.WAITING_CLS) {
-        statusPillHtml = `<span class="card-status-pill status-waiting-cls">⏳ CHỜ THỰC HIỆN</span>`;
-      } else if (p.handover_status === CONFIG.HANDOVER_STATUS.DISCHARGED) {
-        statusPillHtml = `<span class="card-status-pill status-discharged">🏠 XUẤT VIỆN</span>`;
-      } else if (p.handover_status === CONFIG.HANDOVER_STATUS.RESOLVED) {
-        statusPillHtml = `<span class="card-status-pill status-resolved">✅ ĐÃ XONG</span>`;
+        cardStatusClass = 'card-pending';
+        statusPillHtml = `<span class="card-status-pill status-pending"><span class="card-status-dot"></span>Cần bàn giao</span>`;
+      } else if (isNote) {
+        cardStatusClass = 'card-note';
+        statusPillHtml = `<span class="card-status-pill status-note"><span class="card-status-dot"></span>Lưu ý</span>`;
+      } else if (isWaitingCls) {
+        cardStatusClass = 'card-waiting-cls';
+        statusPillHtml = `<span class="card-status-pill status-waiting-cls"><span class="card-status-dot"></span>Chờ CLS</span>`;
+      } else if (isDischarged) {
+        cardStatusClass = 'card-discharged';
+        statusPillHtml = `<span class="card-status-pill status-discharged"><span class="card-status-dot"></span>Xuất viện</span>`;
+      } else if (isResolved) {
+        cardStatusClass = 'card-resolved';
+        statusPillHtml = `<span class="card-status-pill status-resolved"><span class="card-status-dot"></span>Đã xong</span>`;
       } else {
-        statusPillHtml = `<span class="card-status-pill status-none">✓ Ổn định</span>`;
+        statusPillHtml = `<span class="card-status-pill status-none"><span class="card-status-dot"></span>Ổn định</span>`;
       }
 
+      const adm = this.getAdmissionDateInfo(p);
+      const admitBadgeHtml = adm
+        ? `<button type="button" class="card-admit-badge" title="${this.escape(adm.tooltip)}" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">NV ${this.escape(adm.shortDMY)}</button>`
+        : '';
+
+      const w = this.parseWeightKg(p?.can_nang ?? p?.clinical_dates?.can_nang ?? p?.vitals?.weight);
+      const weightBadgeHtml = (w !== null)
+        ? (() => {
+            const dw = Number.isInteger(w) ? String(w) : w.toFixed(1);
+            return `<button type="button" class="card-weight-badge" title="Cân nặng ${dw} kg · Bấm để sửa" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">${dw}kg</button>`;
+          })()
+        : `<button type="button" class="card-weight-badge is-empty" title="Nhập cân nặng (kg)" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">+ CN</button>`;
+
+      const vitalsHtml = this.renderVitalsStripHtml(p, 'mobile');
+      const dengueBarHtml = this.renderDengueDayBarHtml(p, 'mobile');
+      const metricsFooterHtml = this.renderDiagnosisMetricsFooter(p, false);
+      const abxBarHtml = this.renderAntibioticBarHtml(p, 'mobile');
+
+      const hasUrgentStrips = Boolean(p.cls_can_lam || p.them_thuoc || p.handover_issues || p.handover_actions);
+      const stayLabel = (adm && adm.stayDays >= 1) ? `Ngày điều trị thứ ${adm.stayDays}` : 'Xem chi tiết hồ sơ';
+
       const card = document.createElement('div');
-      card.className = `mobile-patient-card ${isCritical ? 'card-critical' : (isPending ? 'card-pending' : '')}`;
+      card.className = `mobile-patient-card ${cardStatusClass}`;
       card.dataset.id = p.id;
-      card.style.borderLeft = `4.5px solid ${roomTheme.accent}`;
+      card.setAttribute('tabindex', '0');
 
       card.innerHTML = `
-        <!-- HEADER THẺ: BUỒNG GIƯỜNG & TRẠNG THÁI -->
+        <!-- HEADER THẺ: BUỒNG GIƯỜNG, METADATA & TRẠNG THÁI -->
         <div class="card-header" onclick="window.patientController.openPatientDetailModal('${p.id}')">
-          <div class="card-room-badge" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};">
-            <span class="card-room-dot" style="background: ${roomTheme.accent};"></span>
-            <span>${this.escape(p.phong_giuong || 'Chưa xếp phòng')}</span>
+          <div class="card-header-left">
+            <div class="card-room-badge" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};">
+              <span class="card-room-dot" style="background: ${roomTheme.accent};"></span>
+              <span>${this.escape(p.phong_giuong || 'Chưa xếp phòng')}</span>
+            </div>
+            <div class="card-meta-pills">
+              ${admitBadgeHtml}
+              ${weightBadgeHtml}
+            </div>
           </div>
           ${statusPillHtml}
         </div>
 
-        <!-- THÂN THẺ: TÊN & CHẨN ĐOÁN -->
+        <!-- THÂN THẺ: ĐỊNH DANH, CHẨN ĐOÁN & LÂM SÀNG -->
         <div class="card-body" onclick="window.patientController.openPatientDetailModal('${p.id}')">
-          <div class="card-name-row">
+          <div class="card-identity-row">
             <h3 class="patient-name">${this.escape(p.ten || 'BỆNH NHÂN CHƯA TÊN')}</h3>
-            <div class="card-meta-right">
-              <span class="patient-age">${this.escape(p.nam_sinh_tuoi || '')}</span>
-              ${(() => {
-                const adm = this.getAdmissionDateInfo(p);
-                return adm
-                  ? `<button type="button" class="card-admit-badge" title="${this.escape(adm.tooltip)}" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'admission')">NV: ${this.escape(adm.shortDMY)}</button>`
-                  : '';
-              })()}
-              ${(() => {
-                const w = this.parseWeightKg(p?.can_nang ?? p?.clinical_dates?.can_nang ?? p?.vitals?.weight);
-                if (w !== null) {
-                  const dw = Number.isInteger(w) ? String(w) : w.toFixed(1);
-                  return `<button type="button" class="card-weight-badge" title="Cân nặng ${dw} kg · Bấm để sửa" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">CN: ${dw}kg</button>`;
-                }
-                return `<button type="button" class="card-weight-badge is-empty" title="Nhập cân nặng (kg)" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'weight')">+ CN</button>`;
-              })()}
-            </div>
+            ${p.nam_sinh_tuoi ? `<span class="patient-age">${this.escape(p.nam_sinh_tuoi)}</span>` : ''}
           </div>
 
-          <div class="card-diagnosis-box">
-            <strong>(A) Chẩn đoán &amp; Vấn đề:</strong>
-            <div>${this.formatClinicalDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
-            ${this.renderDengueDayBarHtml(p, 'mobile')}
-            ${this.renderDiagnosisMetricsFooter(p, false)}
+          <div class="card-diagnosis-section">
+            <div class="card-section-label">Chẩn đoán &amp; Vấn đề</div>
+            <div class="card-diagnosis-text">${this.formatClinicalDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
+            ${(dengueBarHtml || metricsFooterHtml) ? `<div class="card-diagnosis-badges">${dengueBarHtml}${metricsFooterHtml}</div>` : ''}
           </div>
+
+          ${vitalsHtml ? `<div class="card-vitals-wrap">${vitalsHtml}</div>` : ''}
 
           ${p.trieu_chung ? `
-            <div class="card-s-box" style="margin-top: 6px; padding: 6px 8px; background: rgba(243, 232, 255, 0.4); border-left: 3px solid #a855f7; border-radius: var(--radius-xs); font-size: 12px; line-height: 1.35;">
-              <strong style="color: #7e22ce;">🗣️ (S) Cơ năng:</strong>
-              <div>${this.formatClinicalDisplay(p.trieu_chung)}</div>
+            <div class="card-s-strip">
+              <span class="card-s-tag">(S)</span>
+              <span class="card-s-text">${this.formatClinicalDisplay(p.trieu_chung)}</span>
             </div>
           ` : ''}
 
-          <!-- 2 TẦNG LÂM SÀNG: CLS & Y LỆNH -->
+          <!-- 2 CỘT LÂM SÀNG PHẲNG: (O) CLS & (P) Y LỆNH -->
           <div class="card-clinical-grid">
-            <div class="card-tier-box tier-cls">
-              <div class="card-tier-title">
-                <span>🔬 (O) Thực thể &amp; CLS</span>
+            <div class="card-clinical-col card-col-o">
+              <div class="card-col-header">
+                <span class="card-col-dot dot-o"></span>
+                <span>(O) Thực thể &amp; CLS</span>
               </div>
-              <div class="card-tier-content">
-                ${this.renderVitalsStripHtml(p, 'mobile')}
-                ${p.kham_lam_sang ? `
-                  <div class="card-mobile-o-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px dashed var(--border);">
-                    <div><span style="font-weight: 700; color: #0d9488;">LS:</span> ${this.formatClinicalDisplay(p.kham_lam_sang)}</div>
-                    <div><span style="font-weight: 700; color: #0284c7;">CLS:</span> ${this.formatClsDisplay(p.cls_hien_co || '—')}</div>
-                  </div>
-                ` : `
-                  <div><span style="font-weight: 700; color: #0284c7;">✓ CLS:</span> ${this.formatClsDisplay(p.cls_hien_co || '—')}</div>
-                `}
-                ${p.cls_can_lam ? `
-                  <div class="card-tier-highlight">
-                    <span>⚡ CLS cần làm:</span> ${this.formatClsDisplay(p.cls_can_lam)}
-                  </div>
-                ` : ''}
+              <div class="card-col-body">
+                ${p.kham_lam_sang ? `<div class="card-ls-line"><span class="card-inline-key key-ls">LS:</span> ${this.formatClinicalDisplay(p.kham_lam_sang)}</div>` : ''}
+                <div class="card-cls-line">${p.kham_lam_sang ? `<span class="card-inline-key key-cls">CLS:</span> ` : ''}${this.formatClsDisplay(p.cls_hien_co || '—')}</div>
               </div>
             </div>
 
-            <div class="card-tier-box tier-yl">
-              <div class="card-tier-title">
-                <span>📋 (P) Y lệnh &amp; Điều trị</span>
+            <div class="card-clinical-col card-col-p">
+              <div class="card-col-header">
+                <span class="card-col-dot dot-p"></span>
+                <span>(P) Y lệnh &amp; Điều trị</span>
               </div>
-              <div class="card-tier-content">
-                <div>${this.formatClinicalDisplay(p.y_lenh || '—')}</div>
-                ${this.renderAntibioticBarHtml(p, 'mobile')}
-                ${p.them_thuoc ? `
-                  <div class="card-tier-highlight" style="color: #b45309;">
-                    <span>💊 Thêm thuốc:</span> ${this.formatClinicalDisplay(p.them_thuoc)}
-                  </div>
-                ` : ''}
+              <div class="card-col-body">
+                <div class="card-yl-line">${this.formatClinicalDisplay(p.y_lenh || '—')}</div>
+                ${abxBarHtml ? `<div class="card-abx-wrap">${abxBarHtml}</div>` : ''}
               </div>
             </div>
           </div>
 
-          <!-- CẢNH BÁO BÀN GIAO HOẶC LƯU Ý TRỰC -->
-          ${(p.handover_issues || p.handover_actions) ? (
-            p.handover_status === CONFIG.HANDOVER_STATUS.NOTE ? `
-              <div class="card-note-alert" style="margin-top: 8px;">
-                <strong>📝 LƯU Ý CHO NGƯỜI BỆNH:</strong>
-                ${p.handover_issues ? `<div>📌 ${this.escape(p.handover_issues)}</div>` : ''}
-                ${p.handover_actions ? `<div>⚡ <em>Cần làm:</em> ${this.escape(p.handover_actions)}</div>` : ''}
-              </div>
-            ` : `
-              <div class="card-handover-alert" style="margin-top: 8px;">
-                <strong>🚨 BÀN GIAO CA TRỰC:</strong>
-                ${p.handover_issues ? `<div>⚠️ <em>Tồn đọng:</em> ${this.escape(p.handover_issues)}</div>` : ''}
-                ${p.handover_actions ? `<div>⚡ <em>Cần làm:</em> ${this.escape(p.handover_actions)}</div>` : ''}
-              </div>
-            `
-          ) : ''}
+          <!-- DẢI VIỆC CẦN LÀM & BÀN GIAO (KHÔNG BỊ CẮT LINE-CLAMP) -->
+          ${hasUrgentStrips ? `
+            <div class="card-urgent-strips">
+              ${p.cls_can_lam ? `
+                <div class="card-urgent-item urgent-cls">
+                  <span class="urgent-label">CLS cần làm</span>
+                  <span class="urgent-value">${this.formatClsDisplay(p.cls_can_lam)}</span>
+                </div>
+              ` : ''}
+              ${p.them_thuoc ? `
+                <div class="card-urgent-item urgent-med">
+                  <span class="urgent-label">Thêm thuốc</span>
+                  <span class="urgent-value">${this.formatClinicalDisplay(p.them_thuoc)}</span>
+                </div>
+              ` : ''}
+              ${(p.handover_issues || p.handover_actions) ? (
+                isNote ? `
+                  <div class="card-urgent-item urgent-note">
+                    <span class="urgent-label">Lưu ý</span>
+                    <span class="urgent-value">
+                      ${p.handover_issues ? `<span>${this.escape(p.handover_issues)}</span>` : ''}
+                      ${(p.handover_issues && p.handover_actions) ? ' · ' : ''}
+                      ${p.handover_actions ? `<em>Cần làm: ${this.escape(p.handover_actions)}</em>` : ''}
+                    </span>
+                  </div>
+                ` : `
+                  <div class="card-urgent-item urgent-handover">
+                    <span class="urgent-label">Bàn giao</span>
+                    <span class="urgent-value">
+                      ${p.handover_issues ? `<span>${this.escape(p.handover_issues)}</span>` : ''}
+                      ${(p.handover_issues && p.handover_actions) ? ' · ' : ''}
+                      ${p.handover_actions ? `<em>Cần làm: ${this.escape(p.handover_actions)}</em>` : ''}
+                    </span>
+                  </div>
+                `
+              ) : ''}
+            </div>
+          ` : ''}
         </div>
 
-        <!-- HÀNG NÚT HÀNH ĐỘNG DẠNG ICON GỌN GÀNG -->
+        <!-- CHÂN THẺ: THÔNG TIN PHỤ & HÀNH ĐỘNG NHANH -->
         <div class="card-actions-row">
-          <button type="button" class="card-btn-action btn-handover" title="Bàn giao ca trực" data-tooltip="Bàn giao ca trực" aria-label="Bàn giao ca trực" onclick="window.handoverController.openHandoverModal('${p.id}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+          <button type="button" class="card-footer-meta" onclick="window.patientController.openPatientDetailModal('${p.id}')" title="Mở hồ sơ chi tiết">
+            <span>${this.escape(stayLabel)}</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
           </button>
-          <button type="button" class="card-btn-action btn-zalo" title="Copy gửi Zalo" data-tooltip="Copy gửi Zalo" aria-label="Copy gửi Zalo" onclick="window.patientController.copySinglePatientZalo('${p.id}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"></path></svg>
-          </button>
-          <button type="button" class="card-btn-action" title="Chi tiết bệnh nhân" data-tooltip="Chi tiết bệnh nhân" aria-label="Chi tiết bệnh nhân" onclick="window.patientController.openPatientDetailModal('${p.id}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-          </button>
-          <button type="button" class="card-btn-action btn-danger" title="Xóa người bệnh" data-tooltip="Xóa người bệnh" aria-label="Xóa người bệnh" onclick="window.patientController.deletePatient('${p.id}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-          </button>
+          <div class="card-footer-buttons">
+            <button type="button" class="card-btn-action btn-handover" title="Bàn giao ca trực" data-tooltip="Bàn giao ca trực" aria-label="Bàn giao ca trực" onclick="window.handoverController.openHandoverModal('${p.id}')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+            </button>
+            <button type="button" class="card-btn-action btn-zalo" title="Copy gửi Zalo" data-tooltip="Copy gửi Zalo" aria-label="Copy gửi Zalo" onclick="window.patientController.copySinglePatientZalo('${p.id}')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v2"></path></svg>
+            </button>
+            <button type="button" class="card-btn-action" title="Chi tiết bệnh nhân" data-tooltip="Chi tiết bệnh nhân" aria-label="Chi tiết bệnh nhân" onclick="window.patientController.openPatientDetailModal('${p.id}')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+            </button>
+            <button type="button" class="card-btn-action btn-danger" title="Xóa người bệnh" data-tooltip="Xóa người bệnh" aria-label="Xóa người bệnh" onclick="window.patientController.deletePatient('${p.id}')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            </button>
+          </div>
         </div>
       `;
 
