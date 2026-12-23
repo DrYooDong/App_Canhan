@@ -168,10 +168,30 @@ begin
   delete from public.handover_logs where report_date < v_cutoff;
   get diagnostics v_deleted_logs = row_count;
 
-  -- Chỉ xóa ca đã xóa mềm hoặc đã ra viện; giữ nguyên ca đang điều trị nằm ở ngày cũ
-  delete from public.patients
-  where report_date < v_cutoff
-    and (is_deleted = true or is_discharged = true);
+  -- Xóa an toàn bản ghi cũ (< v_cutoff) theo chuỗi patient_uid (chống hồi sinh Zombie sau khi tách ngày):
+  --   1) Bản ghi thuộc ngày cũ hơn bản ghi mới nhất của cùng người bệnh (đã rollover sang ngày mới hơn) -> xóa snapshot cũ
+  --   2) Bản ghi mới nhất của người bệnh nằm trước v_cutoff VÀ đã xóa mềm / đã ra viện -> xóa toàn bộ chuỗi lịch sử
+  --   3) Giữ nguyên bản ghi mới nhất của ca ĐANG ĐIỀU TRỊ nằm ở ngày cũ (< v_cutoff) để lần mở app tới vẫn tự chuyển ngày
+  with latest_per_uid as (
+    select distinct on (coalesce(patient_uid, id))
+      coalesce(patient_uid, id) as uid_key,
+      report_date as latest_date,
+      (
+        coalesce(is_deleted, false) = true
+        or coalesce(is_discharged, false) = true
+        or lower(coalesce(handover_status, '')) = 'discharged'
+      ) as latest_closed
+    from public.patients
+    order by coalesce(patient_uid, id), report_date desc, updated_at desc, id desc
+  )
+  delete from public.patients p
+  using latest_per_uid l
+  where coalesce(p.patient_uid, p.id) = l.uid_key
+    and p.report_date < v_cutoff
+    and (
+      p.report_date < l.latest_date
+      or l.latest_closed = true
+    );
   get diagnostics v_deleted_patients = row_count;
 
   delete from public.work_days where report_date < v_cutoff;

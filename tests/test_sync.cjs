@@ -803,7 +803,140 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 15: Xác thực PIN Cloud/Bootstrap an toàn (trống profiles, đã đổi PIN Cloud, fail-closed, tài khoản cục bộ): PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 15 BỘ KIỂM THỬ ĐỒNG BỘ & XÁC THỰC ĐỀU ĐẠT 100%!');
+  // TEST 16: purgeOldData() dọn trọn chuỗi patient_uid đã ra viện/xóa (chống hồi sinh Zombie sau 2 ngày)
+  {
+    const day3Ago = (() => {
+      const n = new Date();
+      n.setDate(n.getDate() - 3);
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    const day2Ago = (() => {
+      const n = new Date();
+      n.setDate(n.getDate() - 2);
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    const uidDischarged = '77777777-7777-4777-8777-000000000001';
+    const uidActiveRolled = '77777777-7777-4777-8777-000000000002';
+    const uidStaleActive = '77777777-7777-4777-8777-000000000003';
+    const db = [
+      // Ca 1: 3 ngày trước đang điều trị, 2 ngày trước ra viện -> cả 2 dòng phải bị xóa để không hồi sinh
+      { id: '77777777-7777-4777-8777-100000000001', patient_uid: uidDischarged, report_date: day3Ago, ten: 'BN DA RA VIEN', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false },
+      { id: '77777777-7777-4777-8777-100000000002', patient_uid: uidDischarged, report_date: day2Ago, ten: 'BN DA RA VIEN', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: true },
+      // Ca 2: 3 ngày trước đã rollover sang hôm nay -> xóa snapshot cũ 3 ngày trước, giữ hôm nay
+      { id: '77777777-7777-4777-8777-200000000001', patient_uid: uidActiveRolled, report_date: day3Ago, ten: 'BN DANG DIEU TRI', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false },
+      { id: '77777777-7777-4777-8777-200000000002', patient_uid: uidActiveRolled, report_date: todayIso, ten: 'BN DANG DIEU TRI', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false },
+      // Ca 3: chưa mở app 3 ngày, vẫn đang điều trị -> phải giữ nguyên
+      { id: '77777777-7777-4777-8777-300000000001', patient_uid: uidStaleActive, report_date: day3Ago, ten: 'BN CHUA ROLLOVER', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false }
+    ];
+    const env = await createSettledAppEnv(db, docA);
+    const purgeRes = await env.sandbox.supabaseService.purgeOldData({ keepPreviousDays: 1 });
+    assert.strictEqual(purgeRes.success, true);
+    assert.strictEqual(db.some(r => r.patient_uid === uidDischarged), false, 'Phải xóa toàn bộ chuỗi lịch sử của ca đã ra viện để không hồi sinh Zombie');
+    assert.strictEqual(db.filter(r => r.patient_uid === uidActiveRolled).length, 1, 'Phải dọn snapshot cũ khi đã rollover sang hôm nay');
+    assert.strictEqual(db.find(r => r.patient_uid === uidActiveRolled).report_date, todayIso);
+    assert.strictEqual(db.filter(r => r.patient_uid === uidStaleActive).length, 1, 'Phải giữ nguyên ca đang điều trị chưa chuyển ngày');
+    console.log('✓ Test 16: purgeOldData() dọn trọn chuỗi patient_uid chống hồi sinh Zombie & giữ ca chưa rollover: PASS');
+  }
+
+  // TEST 17: Offline rollover rồi có mạng lại -> đối soát theo patient_uid không nhân đôi và không ghi đè chỉnh sửa mới trên Cloud
+  {
+    const sharedUid = '88888888-8888-4888-8888-000000000001';
+    const cloudIdToday = '88888888-8888-4888-8888-100000000001';
+    const localIdOffline = '88888888-8888-4888-8888-200000000001';
+    const db = [
+      {
+        id: cloudIdToday,
+        patient_uid: sharedUid,
+        report_date: todayIso,
+        ten: 'BN CHUYEN NGAY 2 MAY',
+        y_lenh: 'Y lệnh mới cập nhật trên điện thoại',
+        doctor_id: 'doc_dongnh',
+        doctor_name: docA.full_name,
+        is_deleted: false,
+        version: 2,
+        updated_at: new Date().toISOString()
+      }
+    ];
+    const envB = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+    // Giả lập Máy B chuyển ngày lúc offline tạo UUID khác cho cùng patient_uid
+    const offlineClone = {
+      id: localIdOffline,
+      patient_uid: sharedUid,
+      report_date: todayIso,
+      ten: 'BN CHUYEN NGAY 2 MAY',
+      y_lenh: 'Y lệnh cũ từ hôm qua',
+      doctor_id: 'doc_dongnh',
+      doctor_name: docA.full_name,
+      is_deleted: false,
+      version: 1,
+      _isRolloverClone: true,
+      updated_at: new Date().toISOString()
+    };
+    envB.sandbox.patientController.patientList = [offlineClone];
+    envB.sandbox.supabaseService.markPendingSync(localIdOffline);
+    envB.sandbox.patientController.saveLocalCache();
+
+    // Khi có mạng lại -> syncWithCloudOnResume phải nhận đúng bản Cloud, không nhân đôi và không ghi đè Cloud
+    await envB.sandbox.patientController.syncWithCloudOnResume(false);
+    assert.strictEqual(envB.sandbox.patientController.patientList.length, 1, 'Không được nhân đôi NB cùng patient_uid');
+    assert.strictEqual(envB.sandbox.patientController.patientList[0].id, cloudIdToday, 'Phải dùng UUID chuẩn từ Cloud');
+    assert.strictEqual(envB.sandbox.patientController.patientList[0].y_lenh, 'Y lệnh mới cập nhật trên điện thoại');
+    assert.strictEqual(db.find(r => r.id === cloudIdToday).y_lenh, 'Y lệnh mới cập nhật trên điện thoại', 'Không được ghi đè y lệnh mới trên Cloud');
+
+    // Realtime INSERT cùng patient_uid cũng không được nhân đôi
+    envB.sandbox.patientController.patientList = [{ ...offlineClone, id: '88888888-8888-4888-8888-300000000001' }];
+    envB.sandbox.patientController.applyRealtimePayload({
+      eventType: 'INSERT',
+      new: db[0]
+    });
+    assert.strictEqual(envB.sandbox.patientController.patientList.length, 1);
+    assert.strictEqual(envB.sandbox.patientController.patientList[0].id, cloudIdToday);
+    console.log('✓ Test 17: Đối soát theo patient_uid khi 2 máy chuyển ngày (Resume + Realtime) không nhân đôi/ghi đè: PASS');
+  }
+
+  // TEST 18: checkMidnightRollover() offline tự fallback chuyển ngày cục bộ + chống chạy song song
+  {
+    const db = [];
+    const env = await createSettledAppEnv(db, docA, { simulateOffline: true });
+    env.sandbox.patientController.patientList = [
+      { id: idA1, patient_uid: idA1, report_date: yesterdayIso, ten: 'BN CON DIEU TRI', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false },
+      { id: idA2, patient_uid: idA2, report_date: yesterdayIso, ten: 'BN DA RA VIEN', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: true }
+    ];
+    env.localStorage.setItem(env.sandbox.patientController.getDoctorSpaceKey('doc_dongnh'), JSON.stringify(env.sandbox.patientController.patientList));
+    env.localStorage.setItem('medward_last_active_date', yesterdayIso);
+
+    // Gọi song song 2 lần như visibilitychange + pageshow -> chỉ chạy 1 luồng duy nhất và chuyển ngày cục bộ an toàn
+    const [r1, r2] = await Promise.all([
+      env.sandbox.patientController.checkMidnightRollover(),
+      env.sandbox.patientController.checkMidnightRollover()
+    ]);
+    assert.strictEqual(r1, true);
+    assert.strictEqual(r2, true);
+    assert.strictEqual(env.sandbox.patientController.patientList.length, 1, 'Phải lọc bỏ ca đã ra viện khi chuyển ngày offline');
+    assert.strictEqual(env.sandbox.patientController.patientList[0].report_date, todayIso, 'report_date phải cập nhật sang hôm nay dù đang offline');
+    assert.strictEqual(env.localStorage.getItem('medward_last_active_date'), todayIso);
+    console.log('✓ Test 18: checkMidnightRollover() single-flight & fallback offline đúng ngày mới: PASS');
+  }
+
+  // TEST 19: Không hồi sinh ca đã ra viện hôm qua từ localStorage cũ của máy thứ 2
+  {
+    const uidOld = '99999999-9999-4999-8999-000000000001';
+    const db = [
+      // Hôm qua trên Cloud ca này đã ra viện
+      { id: '99999999-9999-4999-8999-100000000001', patient_uid: uidOld, report_date: yesterdayIso, ten: 'BN RA VIEN HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: true }
+    ];
+    const envB = await createSettledAppEnv(db, docA);
+    // Máy B vẫn còn cache cũ lúc ca này chưa ra viện
+    envB.localStorage.setItem(envB.sandbox.patientController.getDoctorSpaceKey('doc_dongnh'), JSON.stringify([
+      { id: '99999999-9999-4999-8999-100000000001', patient_uid: uidOld, report_date: yesterdayIso, ten: 'BN RA VIEN HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false }
+    ]));
+    await envB.sandbox.patientController.reloadFromSource(false);
+    assert.strictEqual(envB.sandbox.patientController.patientList.length, 0, 'Không được hồi sinh ca đã ra viện hôm qua từ localStorage máy thứ 2');
+    assert.strictEqual(db.filter(r => r.report_date === todayIso).length, 0, 'Không được đẩy ca đã ra viện hôm qua lên Cloud hôm nay');
+    console.log('✓ Test 19: Chống hồi sinh ca đã ra viện/xóa hôm qua từ localStorage máy thứ 2: PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 19 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

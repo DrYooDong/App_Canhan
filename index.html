@@ -3181,6 +3181,64 @@
         </div>
     </div>
 
+    <!-- Modal Xác Nhận Nhập CLS Từ Extension HIS BV Thủ Đức -->
+    <div class="modal-overlay" id="hisClsImportModal" style="z-index: 1080;">
+        <div class="modal-content modal-lg his-cls-import-card">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h2 class="modal-title">⚡ Nhận Kết Quả CLS Từ HIS (Popup F4)</h2>
+                    <p class="modal-subtitle" id="hisImportSourceMeta">Kiểm tra & chọn người bệnh nhận kết quả trước khi lưu</p>
+                </div>
+                <button type="button" class="btn-close-modal"
+                    onclick="window.patientController.closeHisClsImportModal()" aria-label="Đóng">✕</button>
+            </div>
+            <div class="modal-body his-import-body">
+                <div class="his-import-row">
+                    <label class="form-label" for="hisImportPatientSelect">Người bệnh nhận CLS:</label>
+                    <div class="his-import-select-wrap">
+                        <select id="hisImportPatientSelect" class="form-control"></select>
+                        <span id="hisImportMatchBadge" class="his-match-badge"></span>
+                    </div>
+                </div>
+
+                <div class="his-import-modes" id="hisImportModeBar">
+                    <button type="button" class="his-mode-chip active" data-mode="compact"
+                        onclick="window.patientController.switchHisImportMode('compact')">Gọn lâm sàng</button>
+                    <button type="button" class="his-mode-chip" data-mode="abnormal"
+                        onclick="window.patientController.switchHisImportMode('abnormal')">Chỉ bất thường</button>
+                    <button type="button" class="his-mode-chip" data-mode="full"
+                        onclick="window.patientController.switchHisImportMode('full')">Đầy đủ theo nhóm</button>
+                </div>
+
+                <div class="his-import-row">
+                    <label class="form-label" for="hisImportClsText">Nội dung sẽ đưa vào mục CLS hiện có (có thể chỉnh sửa nhanh):</label>
+                    <textarea id="hisImportClsText" class="form-control his-import-textarea" rows="7" spellcheck="false"></textarea>
+                </div>
+
+                <div class="his-import-options">
+                    <label class="his-opt-radio">
+                        <input type="radio" name="hisImportStrategy" value="append" checked>
+                        <span><b>Nối thêm</b> vào CLS hiện có (giữ nguyên CĐHA & ghi chú cũ)</span>
+                    </label>
+                    <label class="his-opt-radio">
+                        <input type="radio" name="hisImportStrategy" value="replace">
+                        <span><b>Thay thế</b> toàn bộ nội dung CLS hiện có</span>
+                    </label>
+                    <label class="his-opt-check" id="hisImportDengueWrap" style="display:none;">
+                        <input type="checkbox" id="hisImportSyncDengue" checked>
+                        <span id="hisImportDengueLabel">🩸 Đồng bộ các mốc Hct / PLT vào Biểu đồ SXH Dengue</span>
+                    </label>
+                </div>
+            </div>
+            <div class="modal-footer modal-footer-end">
+                <button type="button" class="btn btn-secondary"
+                    onclick="window.patientController.closeHisClsImportModal()">Hủy</button>
+                <button type="button" class="btn btn-primary"
+                    onclick="window.patientController.applyHisClsImport()">✓ Lưu Vào Hồ Sơ Người Bệnh</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Floating Rich Format & Highlight Toolbar -->
     <div id="clinicalFormatToolbar" class="clinical-format-toolbar" role="toolbar" aria-label="Định dạng & Highlight"
         onmousedown="event.preventDefault()">
@@ -3214,10 +3272,10 @@
     <script src="js/supabase_service.js?v=2.8"></script>
     <script src="js/pattern_lock.js?v=2.5"></script>
     <script src="js/auth.js?v=2.8"></script>
-    <script src="js/patient_service.js?v=3.0"></script>
+    <script src="js/patient_service.js?v=3.1"></script>
     <script src="js/handover_service.js?v=2.5"></script>
     <script src="js/clinical_hub.js?v=2.7"></script>
-    <script src="js/app.js?v=2.8"></script>
+    <script src="js/app.js?v=2.9"></script>
 
 </body>
 

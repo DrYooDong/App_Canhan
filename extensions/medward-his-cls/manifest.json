@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "MedWard Pro — HIS CLS Reader (BV Thủ Đức)",
+  "short_name": "MedWard HIS",
+  "version": "1.0.0",
+  "description": "Đọc & tóm tắt nhanh kết quả xét nghiệm từ popup [F4] HIS BVĐK Khu vực Thủ Đức và đẩy 1-click sang MedWard Pro.",
+  "permissions": [
+    "storage",
+    "tabs",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://his.benhvienkhuvucthuduc.vn/*",
+    "https://dryoodong.github.io/App_Canhan/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "MedWard Pro — HIS CLS Reader",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://his.benhvienkhuvucthuduc.vn/*"
+      ],
+      "js": [
+        "src/cls_summarizer.js",
+        "src/his_reader.js"
+      ],
+      "css": [
+        "src/his_overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://dryoodong.github.io/App_Canhan/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "src/medward_bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

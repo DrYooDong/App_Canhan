@@ -1457,7 +1457,12 @@ class SupabaseService {
   getLastFetchDeletedState(targetDate = null, targetDoctor = null) {
     const isoDate = this.formatDateToISO(targetDate || this.getCurrentWorkDate());
     const key = this._getFetchScopeKey(isoDate, targetDoctor);
-    return this._cloudDeletedScopeState?.get(key) || { hasDeleted: false, deletedIds: new Set() };
+    return this._cloudDeletedScopeState?.get(key) || {
+      hasDeleted: false,
+      deletedIds: new Set(),
+      deletedUids: new Set(),
+      excludedHistoricalUids: new Set()
+    };
   }
 
   _getClearedDateKey(targetDoctor = null, isAll = false) {
@@ -1551,18 +1556,30 @@ class SupabaseService {
 
       const scopeKey = this._getFetchScopeKey(isoDate, targetDoctor);
       const deletedTombstones = this.getDeletedTombstoneIds();
+      const pendingDeleteIds = this.getPendingDeleteIds();
       const matchedTodayAll = targetDoctor
         ? allToday.filter(p => this.matchesDoctorWorkspace(p, targetDoctor))
         : allToday;
       const cloudDeletedIdsToday = new Set(
         matchedTodayAll.filter(p => p.is_deleted && p.id).map(p => p.id)
       );
+      const cloudDeletedUidsToday = new Set();
+      matchedTodayAll.forEach(p => {
+        if (p?.is_deleted) {
+          if (p.patient_uid) cloudDeletedUidsToday.add(String(p.patient_uid).toLowerCase());
+          if (p.id) cloudDeletedUidsToday.add(String(p.id).toLowerCase());
+        }
+      });
+      const excludedHistoricalUids = new Set();
       const hasDeletedToday = cloudDeletedIdsToday.size > 0;
-      this._cloudDeletedScopeState.set(
-        scopeKey,
-        { hasDeleted: hasDeletedToday, deletedIds: cloudDeletedIdsToday }
-      );
-      const activeToday = matchedTodayAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id));
+      const scopeState = {
+        hasDeleted: hasDeletedToday,
+        deletedIds: cloudDeletedIdsToday,
+        deletedUids: cloudDeletedUidsToday,
+        excludedHistoricalUids
+      };
+      this._cloudDeletedScopeState.set(scopeKey, scopeState);
+      const activeToday = matchedTodayAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id) && !pendingDeleteIds.has(p.id));
 
       // Tập định danh (patient_uid & id) của MỌI ca đã xuất hiện trong ngày hôm nay (kể cả đã xóa mềm hoặc đã xuất viện hôm nay)
       // -> Không hồi sinh ca đã xóa hôm nay, nhưng vẫn chuyển đủ các ca ngày cũ chưa rollover (VD: chế độ Toàn Khoa hoặc mới thêm 1 ca sau 0h)
@@ -1576,10 +1593,11 @@ class SupabaseService {
       const clearedFlag = localStorage.getItem(this._getClearedDateKey(targetDoctor, !targetDoctor)) === isoDate ||
                           localStorage.getItem('medward_cleared_date_all') === isoDate;
       const shouldCheckRollover = isToday && !clearedFlag && (
-        !this._rolloverCheckedScopes.has(scopeKey) || activeToday.length === 0
+        !this._rolloverCheckedScopes.has(scopeKey) || (activeToday.length === 0 && !hasDeletedToday)
       );
 
       let mergedResult = [...activeToday];
+      let rolloverSyncError = null;
 
       if (shouldCheckRollover) {
         try {
@@ -1593,11 +1611,13 @@ class SupabaseService {
             .order('sort_order', { ascending: true })
             .limit(1000);
 
-          if (!latestErr) {
-            this._rolloverCheckedScopes.add(scopeKey);
-          }
-
           if (!latestErr && latestHistory && latestHistory.length > 0) {
+            if (!('dengue_trends' in latestHistory[0])) {
+              this.supportsDengueTrendsCol = false;
+            }
+            if (!('clinical_dates' in latestHistory[0])) {
+              this.supportsClinicalDatesCol = false;
+            }
             if (!('patient_uid' in latestHistory[0])) {
               this.supportsPatientUidCol = false;
             }
@@ -1609,15 +1629,36 @@ class SupabaseService {
                 latestByUid.set(key, p);
               }
             }
+            const recordExcludedUid = (p) => {
+              if (!p) return;
+              if (p.patient_uid) excludedHistoricalUids.add(String(p.patient_uid).toLowerCase());
+              if (p.id) excludedHistoricalUids.add(String(p.id).toLowerCase());
+            };
             // Bước 2: Chỉ chuyển sang ngày mới những ca mà bản ghi MỚI NHẤT vẫn đang điều trị,
             // CHƯA có mặt trong ngày hôm nay (theo patient_uid/id), và thuộc đúng workspace bác sĩ
             const matchedRecent = Array.from(latestByUid.values()).filter(p => {
-              if (!p || p.is_deleted === true || p.is_discharged === true || p.handover_status === 'discharged') return false;
-              if (deletedTombstones.has(p.id)) return false;
+              if (!p) return false;
+              const isClosed = p.is_deleted === true || p.is_discharged === true || p.handover_status === 'discharged';
+              if (isClosed) {
+                recordExcludedUid(p);
+                return false;
+              }
+              if (deletedTombstones.has(p.id) || pendingDeleteIds.has(p.id)) {
+                recordExcludedUid(p);
+                return false;
+              }
               const uidKey = p.patient_uid ? String(p.patient_uid).toLowerCase() : null;
               const idKey = p.id ? String(p.id).toLowerCase() : null;
-              if ((uidKey && todayKnownUids.has(uidKey)) || (idKey && todayKnownUids.has(idKey))) return false;
-              return targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
+              if ((uidKey && todayKnownUids.has(uidKey)) || (idKey && todayKnownUids.has(idKey))) {
+                recordExcludedUid(p);
+                return false;
+              }
+              const belongs = targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
+              if (!belongs) {
+                recordExcludedUid(p);
+                return false;
+              }
+              return true;
             });
 
             if (matchedRecent.length > 0) {
@@ -1655,16 +1696,21 @@ class SupabaseService {
                   this.sanitizePatientForSupabase({ ...p, sort_order: typeof p.sort_order === 'number' ? p.sort_order : (baseOrderOffset + idx) }, isoDate)
                 )
               );
+              let savedRolloverRows = null;
+              let needsCanonicalReload = false;
+
               if (rolloverPayloads.length > 0) {
                 try {
-                  const conflictTarget = this.supportsPatientUidCol ? 'patient_uid,report_date' : 'id';
-                  const ignoreDup = this.supportsPatientUidCol;
+                  let conflictTarget = this.supportsPatientUidCol ? 'patient_uid,report_date' : 'id';
+                  let ignoreDup = this.supportsPatientUidCol;
                   let { data: rolloverSaved, error: rolloverErr } = await this.client
                     .from('patients')
                     .upsert(rolloverPayloads, { onConflict: conflictTarget, ignoreDuplicates: ignoreDup })
                     .select();
                   // Nếu DB chưa tạo unique index (patient_uid, report_date) -> fallback về onConflict: 'id'
                   if (rolloverErr && (rolloverErr.code === '42P10' || String(rolloverErr.message || '').includes('ON CONFLICT'))) {
+                    conflictTarget = 'id';
+                    ignoreDup = false;
                     const fb = await this.client
                       .from('patients')
                       .upsert(rolloverPayloads, { onConflict: 'id', ignoreDuplicates: false })
@@ -1673,20 +1719,27 @@ class SupabaseService {
                     rolloverErr = fb.error;
                   }
                   for (let attempt = 0; attempt < 3 && rolloverErr && this.stripUnsupportedColsFromError(rolloverErr, rolloverPayloads); attempt++) {
+                    if (!this.supportsPatientUidCol) {
+                      conflictTarget = 'id';
+                      ignoreDup = false;
+                    }
                     const retryRollover = await this.client
                       .from('patients')
-                      .upsert(this._normalizeBatchPayloads(rolloverPayloads), { onConflict: 'id', ignoreDuplicates: false })
+                      .upsert(this._normalizeBatchPayloads(rolloverPayloads), { onConflict: conflictTarget, ignoreDuplicates: ignoreDup })
                       .select();
                     rolloverSaved = retryRollover.data;
                     rolloverErr = retryRollover.error;
                   }
                   if (rolloverErr) {
                     console.warn('Lưu ý lưu rollover mẻ lên Cloud, chuyển sang lưu từng ca:', rolloverErr?.message || rolloverErr);
+                    const perRowSaved = [];
                     for (const rowPayload of rolloverPayloads) {
                       try {
+                        let rowConflict = this.supportsPatientUidCol ? conflictTarget : 'id';
+                        let rowIgnore = this.supportsPatientUidCol ? ignoreDup : false;
                         let singleRes = await this.client
                           .from('patients')
-                          .upsert(rowPayload, { onConflict: this.supportsPatientUidCol ? 'patient_uid,report_date' : 'id', ignoreDuplicates: this.supportsPatientUidCol })
+                          .upsert(rowPayload, { onConflict: rowConflict, ignoreDuplicates: rowIgnore })
                           .select();
                         if (singleRes.error && (singleRes.error.code === '42P10' || String(singleRes.error.message || '').includes('ON CONFLICT'))) {
                           singleRes = await this.client
@@ -1694,31 +1747,61 @@ class SupabaseService {
                             .upsert(rowPayload, { onConflict: 'id', ignoreDuplicates: false })
                             .select();
                         }
-                        if (singleRes.error) {
+                        if (singleRes.error && this.supportsPatientUidCol && this._isPatientUidConflictError(singleRes.error)) {
+                          needsCanonicalReload = true;
+                        } else if (singleRes.error) {
+                          rolloverSyncError = rolloverSyncError || singleRes.error;
                           this.markPendingSync(rowPayload.id);
+                        } else if (this.supportsPatientUidCol && (!Array.isArray(singleRes.data) || singleRes.data.length === 0)) {
+                          // Thiết bị khác đã chèn bản ghi cho (patient_uid, report_date) trước -> cần tải lại danh sách chuẩn
+                          needsCanonicalReload = true;
+                        } else if (Array.isArray(singleRes.data) && singleRes.data.length > 0) {
+                          perRowSaved.push(singleRes.data[0]);
                         }
                       } catch (singleRollErr) {
+                        rolloverSyncError = rolloverSyncError || singleRollErr;
                         this.markPendingSync(rowPayload.id);
                       }
                     }
+                    if (!rolloverSyncError && !needsCanonicalReload && perRowSaved.length === rolloverPayloads.length) {
+                      savedRolloverRows = perRowSaved;
+                    }
                   } else if (this.supportsPatientUidCol && Array.isArray(rolloverSaved) && rolloverSaved.length < rolloverPayloads.length) {
-                    // Thiết bị khác vừa tạo một số ca cho hôm nay trước -> tải lại danh sách chuẩn của hôm nay để khớp ID
-                    const { data: canonicalToday } = await this.client
+                    needsCanonicalReload = true;
+                  } else if (Array.isArray(rolloverSaved) && rolloverSaved.length === rolloverPayloads.length) {
+                    savedRolloverRows = rolloverSaved;
+                  }
+
+                  if (needsCanonicalReload) {
+                    // Thiết bị khác vừa tạo (hoặc đã xóa) một số ca cho hôm nay trước -> tải lại danh sách chuẩn của hôm nay để khớp ID và trạng thái
+                    const { data: canonicalToday, error: canonicalErr } = await this.client
                       .from('patients')
                       .select('*')
                       .eq('report_date', isoDate)
-                      .eq('is_deleted', false)
-                      .order('sort_order', { ascending: true });
-                    if (Array.isArray(canonicalToday) && canonicalToday.length > 0) {
-                      const scopedCanonical = targetDoctor
-                        ? canonicalToday.filter(p => this.matchesDoctorWorkspace(p, targetDoctor) && !deletedTombstones.has(p.id))
-                        : canonicalToday.filter(p => !deletedTombstones.has(p.id));
+                      .order('sort_order', { ascending: true })
+                      .order('created_at', { ascending: true });
+                    if (!canonicalErr && Array.isArray(canonicalToday)) {
+                      const scopedCanonicalAll = targetDoctor
+                        ? canonicalToday.filter(p => this.matchesDoctorWorkspace(p, targetDoctor))
+                        : canonicalToday;
+                      scopedCanonicalAll.forEach(p => {
+                        if (p?.is_deleted) {
+                          if (p.id) scopeState.deletedIds.add(p.id);
+                          if (p.patient_uid) scopeState.deletedUids.add(String(p.patient_uid).toLowerCase());
+                          if (p.id) scopeState.deletedUids.add(String(p.id).toLowerCase());
+                        }
+                      });
+                      scopeState.hasDeleted = scopeState.deletedIds.size > 0;
+                      const scopedCanonical = scopedCanonicalAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id) && !pendingDeleteIds.has(p.id));
                       scopedCanonical.forEach(p => {
                         if (window.patientController && typeof window.patientController.normalizePatientClsAndOrders === 'function') {
                           window.patientController.normalizePatientClsAndOrders(p);
                         }
                       });
-                      this.lastSyncError = null;
+                      if (!rolloverSyncError) {
+                        this._rolloverCheckedScopes.add(scopeKey);
+                      }
+                      this.lastSyncError = rolloverSyncError ? this._formatSyncError(rolloverSyncError) : null;
                       this.isSyncing = false;
                       this.lastSyncedAt = new Date();
                       this.notifyStateChange();
@@ -1726,15 +1809,21 @@ class SupabaseService {
                     }
                   }
                 } catch (rolloverEx) {
+                  rolloverSyncError = rolloverSyncError || rolloverEx;
                   console.warn('Lưu ý lưu rollover lên Cloud:', rolloverEx?.message || rolloverEx);
                   rolloverPayloads.forEach(r => { if (r?.id) this.markPendingSync(r.id); });
                 }
               }
 
-              mergedResult = [...activeToday, ...activeRecent];
+              mergedResult = [...activeToday, ...(savedRolloverRows || activeRecent)];
             }
           }
+
+          if (!latestErr && !rolloverSyncError) {
+            this._rolloverCheckedScopes.add(scopeKey);
+          }
         } catch (e) {
+          rolloverSyncError = rolloverSyncError || e;
           console.warn('Lỗi truy vấn danh sách gần nhất trên cloud:', e);
         }
       }
@@ -1746,7 +1835,7 @@ class SupabaseService {
       });
       mergedResult.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
-      this.lastSyncError = null;
+      this.lastSyncError = rolloverSyncError ? this._formatSyncError(rolloverSyncError) : null;
       this.isSyncing = false;
       this.lastSyncedAt = new Date();
       this.notifyStateChange();
@@ -1984,6 +2073,10 @@ class SupabaseService {
 
     this.clearDeletedTombstone(patient.id);
     this.clearPendingDelete(patient.id);
+    // Đánh dấu người bệnh có chỉnh sửa cục bộ thực sự (không còn là bản sao rollover chưa sửa)
+    if (patient._isRolloverClone) {
+      delete patient._isRolloverClone;
+    }
     // Đánh dấu chờ đồng bộ ngay trước khi gọi mạng để không bị mất sửa đổi nếu tắt tab/app giữa chừng
     this.markPendingSync(patient.id);
 
@@ -2838,6 +2931,47 @@ class SupabaseService {
   }
 
   /**
+   * Tính danh sách bản ghi bệnh nhân cũ (< cutoffIso) đủ điều kiện dọn an toàn theo chuỗi patient_uid:
+   * - Xóa snapshot ngày cũ hơn bản ghi mới nhất của cùng patient_uid (đã rollover sang ngày mới hơn)
+   * - Xóa toàn bộ chuỗi lịch sử nếu bản ghi mới nhất đã xóa mềm / đã ra viện và nằm trước cutoffIso
+   * - Giữ nguyên bản ghi mới nhất của ca đang điều trị nằm trước cutoffIso (chưa rollover)
+   */
+  _selectPurgeablePatientRows(rows, cutoffIso) {
+    if (!Array.isArray(rows) || rows.length === 0 || !cutoffIso) return [];
+    const latestByUid = new Map();
+    for (const row of rows) {
+      if (!row || !row.id) continue;
+      const uidKey = String(row.patient_uid || row.id).toLowerCase();
+      const rowDate = row.report_date ? this.formatDateToISO(row.report_date) : '';
+      const rowUpdated = String(row.updated_at || '');
+      const prev = latestByUid.get(uidKey);
+      if (!prev ||
+          rowDate > prev.latestDate ||
+          (rowDate === prev.latestDate && rowUpdated > prev.latestUpdated) ||
+          (rowDate === prev.latestDate && rowUpdated === prev.latestUpdated && String(row.id) > String(prev.latestId))) {
+        const isClosed = row.is_deleted === true ||
+                         row.is_discharged === true ||
+                         String(row.handover_status || '').toLowerCase() === 'discharged';
+        latestByUid.set(uidKey, {
+          latestDate: rowDate,
+          latestUpdated: rowUpdated,
+          latestId: row.id,
+          isClosed
+        });
+      }
+    }
+    return rows.filter(row => {
+      if (!row || !row.id) return false;
+      const rowDate = row.report_date ? this.formatDateToISO(row.report_date) : '';
+      if (!rowDate || rowDate >= cutoffIso) return false;
+      const uidKey = String(row.patient_uid || row.id).toLowerCase();
+      const latest = latestByUid.get(uidKey);
+      if (!latest) return false;
+      return rowDate < latest.latestDate || latest.isClosed;
+    });
+  }
+
+  /**
    * Kiểm tra (chỉ đọc) số lượng dữ liệu cũ trên Supabase trước mốc cutoffIso
    */
   async inspectOldCloudData(keepPreviousDays = null) {
@@ -2857,11 +2991,9 @@ class SupabaseService {
       const [patRes, logRes, dayRes] = await Promise.all([
         this.client
           .from('patients')
-          .select('report_date', { count: 'exact' })
-          .lt('report_date', cutoffInfo.cutoffIso)
-          .or('is_deleted.eq.true,is_discharged.eq.true')
+          .select('id, patient_uid, report_date, is_deleted, is_discharged, handover_status, updated_at')
           .order('report_date', { ascending: false })
-          .limit(500),
+          .limit(2000),
         this.client
           .from('handover_logs')
           .select('report_date', { count: 'exact' })
@@ -2876,11 +3008,25 @@ class SupabaseService {
           .limit(500)
       ]);
 
-      if (patRes.error) throw patRes.error;
+      let patRows = patRes.data || [];
+      let patErr = patRes.error;
+      if (patErr && this.isMissingColumnError(patErr, 'patient_uid')) {
+        this.supportsPatientUidCol = false;
+        const fbPat = await this.client
+          .from('patients')
+          .select('id, report_date, is_deleted, is_discharged, handover_status, updated_at')
+          .order('report_date', { ascending: false })
+          .limit(2000);
+        patRows = fbPat.data || [];
+        patErr = fbPat.error;
+      }
+
+      if (patErr) throw patErr;
       if (logRes.error && !this._isMissingTableError(logRes.error)) throw logRes.error;
       if (dayRes.error && !this._isMissingTableError(dayRes.error)) throw dayRes.error;
 
-      const patientsCount = typeof patRes.count === 'number' ? patRes.count : (patRes.data?.length || 0);
+      const purgeablePatRows = this._selectPurgeablePatientRows(patRows, cutoffInfo.cutoffIso);
+      const patientsCount = purgeablePatRows.length;
       const handoverLogsCount = (!logRes.error)
         ? (typeof logRes.count === 'number' ? logRes.count : (logRes.data?.length || 0))
         : 0;
@@ -2889,7 +3035,7 @@ class SupabaseService {
         : 0;
 
       const dateSet = new Set();
-      (patRes.data || []).forEach(r => { if (r?.report_date) dateSet.add(r.report_date); });
+      purgeablePatRows.forEach(r => { if (r?.report_date) dateSet.add(r.report_date); });
       (!logRes.error ? (logRes.data || []) : []).forEach(r => { if (r?.report_date) dateSet.add(r.report_date); });
       (!dayRes.error ? (dayRes.data || []) : []).forEach(r => { if (r?.report_date) dateSet.add(r.report_date); });
 
@@ -2995,15 +3141,38 @@ class SupabaseService {
         }
         deletedLogs = typeof logRes.count === 'number' ? logRes.count : 0;
 
-        const patRes = await this.client
+        // Chọn bản ghi cần xóa theo chuỗi patient_uid (đồng nhất với RPC purge_old_medical_data, chống hồi sinh Zombie)
+        let allPatRes = await this.client
           .from('patients')
-          .delete({ count: 'exact' })
-          .lt('report_date', cutoffInfo.cutoffIso)
-          .or('is_deleted.eq.true,is_discharged.eq.true');
-        if (patRes.error) {
-          throw patRes.error;
+          .select('id, patient_uid, report_date, is_deleted, is_discharged, handover_status, updated_at')
+          .order('report_date', { ascending: false })
+          .limit(5000);
+        if (allPatRes.error && this.isMissingColumnError(allPatRes.error, 'patient_uid')) {
+          this.supportsPatientUidCol = false;
+          allPatRes = await this.client
+            .from('patients')
+            .select('id, report_date, is_deleted, is_discharged, handover_status, updated_at')
+            .order('report_date', { ascending: false })
+            .limit(5000);
         }
-        deletedPatients = typeof patRes.count === 'number' ? patRes.count : 0;
+        if (allPatRes.error) {
+          throw allPatRes.error;
+        }
+        const purgeableIds = this._selectPurgeablePatientRows(allPatRes.data || [], cutoffInfo.cutoffIso)
+          .map(r => r.id)
+          .filter(Boolean);
+        deletedPatients = 0;
+        for (let i = 0; i < purgeableIds.length; i += 100) {
+          const chunk = purgeableIds.slice(i, i + 100);
+          const patRes = await this.client
+            .from('patients')
+            .delete({ count: 'exact' })
+            .in('id', chunk);
+          if (patRes.error) {
+            throw patRes.error;
+          }
+          deletedPatients += typeof patRes.count === 'number' ? patRes.count : chunk.length;
+        }
 
         const dayRes = await this.client
           .from('work_days')

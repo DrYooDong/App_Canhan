@@ -1067,6 +1067,15 @@ class AuthController {
     this.resetAutoLockTimer(true);
 
     if (window.patientController) {
+      // Nếu màn hình bị khóa qua 0h sang ngày mới, cập nhật ngày làm việc sang hôm nay TRƯỚC khi tải dữ liệu từ Cloud
+      const todayIso = window.patientController.getTodayIso?.();
+      const lastActive = localStorage.getItem('medward_last_active_date');
+      const curDateIso = window.supabaseService?.formatDateToISO
+        ? window.supabaseService.formatDateToISO(window.patientController.currentDate)
+        : null;
+      if (todayIso && ((lastActive && lastActive !== todayIso) || (!lastActive && curDateIso && curDateIso !== todayIso))) {
+        window.patientController.syncDateDisplayToToday?.();
+      }
       await window.patientController.switchWorkspaceDoctor(this.activeDoctor.id);
       await window.patientController.checkAndExecuteAutoRollover?.();
     }

@@ -66,6 +66,7 @@ class PatientController {
     }
     dd = dd.padStart(2, '0');
     mm = mm.padStart(2, '0');
+    if (mode === 'dmy') return `${dd}/${mm}/${yyyy}`;
     return mode === 'dmy-dash' ? `${dd}-${mm}-${yyyy}` : `${dd}/${mm}`;
   }
 
@@ -75,6 +76,37 @@ class PatientController {
       return window.supabaseService.formatDateToISO(d);
     }
     return String(d).trim();
+  }
+
+  _getPatientUidKey(p) {
+    if (!p) return null;
+    const raw = p.patient_uid || p.id;
+    return raw ? String(raw).toLowerCase() : null;
+  }
+
+  syncDateDisplayToToday() {
+    const todayDMY = this.getTodayDMY();
+    const todayIso = this.getTodayIso();
+    this.currentDate = todayDMY;
+
+    const repDateInput = document.getElementById('reportDate');
+    if (repDateInput) repDateInput.value = todayDMY;
+    const nativeDate = document.getElementById('nativeDatePicker');
+    if (nativeDate) nativeDate.value = todayIso;
+    const mobSummaryDate = document.getElementById('mobileSummaryDate');
+    if (mobSummaryDate) mobSummaryDate.innerText = todayDMY;
+
+    const todayBadge = document.querySelector('.badge-today-pill');
+    if (todayBadge) {
+      todayBadge.innerHTML = '<span class="today-dot" aria-hidden="true"></span>Hôm nay';
+      todayBadge.title = 'Danh sách ngày hôm nay';
+      todayBadge.classList.remove('badge-history-date');
+    }
+
+    if (window.medWardApp && typeof window.medWardApp.updatePrintDateNote === 'function') {
+      window.medWardApp.updatePrintDateNote();
+    }
+    return { todayDMY, todayIso };
   }
 
   async init() {
@@ -331,11 +363,28 @@ class PatientController {
     const conflictedNames = [];
     const pendingToPush = [];
     const localMap = new Map();
-    this.patientList.forEach(p => localMap.set(p.id, p));
+    const localByUid = new Map();
+    this.patientList.forEach(p => {
+      if (!p || !p.id) return;
+      localMap.set(p.id, p);
+      if (p.patient_uid) {
+        localByUid.set(String(p.patient_uid).toLowerCase(), p);
+      }
+    });
+
+    const cloudSeenUids = new Set();
+    cloudPatients.forEach(cp => {
+      if (cp?.patient_uid) cloudSeenUids.add(String(cp.patient_uid).toLowerCase());
+      if (cp?.id) cloudSeenUids.add(String(cp.id).toLowerCase());
+    });
 
     const mergedList = [];
     cloudPatients.forEach(cloudP => {
-      const inLocal = localMap.has(cloudP.id);
+      const cloudUidKey = cloudP?.patient_uid ? String(cloudP.patient_uid).toLowerCase() : null;
+      const byIdLocal = localMap.get(cloudP.id) || null;
+      const byUidLocal = (!byIdLocal && cloudUidKey) ? (localByUid.get(cloudUidKey) || null) : null;
+      const matchedLocal = byIdLocal || byUidLocal;
+      const inLocal = !!matchedLocal;
       const belongsToScope = isAll || (window.supabaseService.matchesDoctorWorkspace
         ? window.supabaseService.matchesDoctorWorkspace(cloudP, doctor)
         : true);
@@ -346,20 +395,34 @@ class PatientController {
 
       this.normalizePatientClsAndOrders(cloudP);
 
+      const removeMatchedLocal = () => {
+        if (!matchedLocal) return;
+        localMap.delete(matchedLocal.id);
+        if (matchedLocal.patient_uid) {
+          const k = String(matchedLocal.patient_uid).toLowerCase();
+          if (localByUid.get(k)?.id === matchedLocal.id) localByUid.delete(k);
+        }
+      };
+
       // Nếu ca bệnh bị đánh dấu xóa trên Cloud hoặc nằm trong hàng đợi xóa cục bộ
       if (cloudP.is_deleted) {
         window.supabaseService.markDeletedTombstone(cloudP.id);
         window.supabaseService.clearPendingSync(cloudP.id);
         if (inLocal) {
-          localMap.delete(cloudP.id);
+          if (matchedLocal.id !== cloudP.id) {
+            window.supabaseService.markDeletedTombstone(matchedLocal.id);
+            window.supabaseService.clearPendingSync(matchedLocal.id);
+          }
+          removeMatchedLocal();
           changeCount++;
         }
         return;
       }
 
-      if (pendingDeleteIds.has(cloudP.id) || deletedTombstones.has(cloudP.id)) {
+      if (pendingDeleteIds.has(cloudP.id) || deletedTombstones.has(cloudP.id) ||
+          (matchedLocal && (pendingDeleteIds.has(matchedLocal.id) || deletedTombstones.has(matchedLocal.id)))) {
         if (inLocal) {
-          localMap.delete(cloudP.id);
+          removeMatchedLocal();
           changeCount++;
         }
         return;
@@ -367,42 +430,60 @@ class PatientController {
 
       // Nếu ca bệnh trước đây thuộc bác sĩ này nhưng đã được chuyển sang bác sĩ khác trên Cloud
       if (!isAll && !belongsToScope && inLocal) {
-        localMap.delete(cloudP.id);
+        removeMatchedLocal();
         changeCount++;
         return;
       }
 
       if (inLocal) {
-        const localP = localMap.get(cloudP.id);
-        const isLocallyDirty = pendingSyncIds.has(cloudP.id);
+        const localP = matchedLocal;
+        const sameId = (localP.id === cloudP.id);
+        const isLocallyDirty = pendingSyncIds.has(localP.id) || pendingSyncIds.has(cloudP.id);
+        const isUneditedRolloverClone = !sameId && !!localP._isRolloverClone;
         const cloudVer = Number(cloudP.version || 0);
         const localVer = Number(localP.version || 0);
         const cloudTime = new Date(cloudP.updated_at || cloudP.client_updated_at || 0).getTime();
         const localTime = new Date(localP.updated_at || localP.client_updated_at || 0).getTime();
 
-        if (!isLocallyDirty) {
-          // Không có thay đổi offline chưa lưu trên máy này -> ưu tiên bản mới nhất từ Cloud (ưu tiên version DB)
-          if (cloudVer > localVer || cloudTime > localTime) {
-            mergedList.push(this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP));
+        if (!sameId) {
+          window.supabaseService.clearPendingSync(localP.id);
+        }
+
+        if (!isLocallyDirty || isUneditedRolloverClone) {
+          // Không có thay đổi offline thực sự trên máy này (hoặc chỉ là bản sao rollover chưa sửa) -> nhận bản chuẩn từ Cloud
+          if (!sameId || cloudVer > localVer || cloudTime > localTime) {
+            const adopted = this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP);
+            delete adopted._isRolloverClone;
+            mergedList.push(adopted);
             changeCount++;
           } else {
             mergedList.push(localP);
           }
         } else {
-          // Có chỉnh sửa offline trên máy này
-          if (cloudVer > localVer && cloudTime > localTime) {
+          // Có chỉnh sửa offline thực sự trên máy này
+          const cloudWins = (cloudVer > localVer && cloudTime > localTime) || (!sameId && cloudVer > localVer);
+          if (cloudWins) {
             // Cloud mới hơn -> dùng bản Cloud nhưng SAO LƯU bản sửa offline và báo cho bác sĩ (không bỏ âm thầm)
             this.backupConflictedLocalPatient(localP, cloudP);
             conflictedNames.push(localP.ten || cloudP.ten || 'Người bệnh');
-            mergedList.push(this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP));
+            const adopted = this.mergeCloudPatientWithLocalClinicalDates(localP, cloudP);
+            delete adopted._isRolloverClone;
+            mergedList.push(adopted);
             window.supabaseService.clearPendingSync(cloudP.id);
             changeCount++;
           } else {
+            if (!sameId) {
+              localP.id = cloudP.id;
+              if (cloudP.patient_uid) localP.patient_uid = cloudP.patient_uid;
+              localP.report_date = isoDate;
+              changeCount++;
+            }
+            delete localP._isRolloverClone;
             mergedList.push(localP);
             pendingToPush.push(localP);
           }
         }
-        localMap.delete(cloudP.id);
+        removeMatchedLocal();
       } else {
         // Ca mới được thêm từ thiết bị khác trong cùng workspace
         mergedList.push(cloudP);
@@ -422,9 +503,16 @@ class PatientController {
       hasScopedDeleted
     ));
     const cloudHasRecords = scopedCloudPatients.length > 0;
+    const todayIsoNow = this.getTodayIso();
+    const useDateSnapshot = !!window.supabaseService?.supportsPatientUidCol;
+    const nowIsoResume = new Date().toISOString();
 
     for (const [id, localP] of localMap.entries()) {
-      if (localP.is_deleted || deletedTombstones.has(id) || pendingDeleteIds.has(id)) {
+      const uidKey = this._getPatientUidKey(localP);
+      if (localP.is_deleted || deletedTombstones.has(id) || pendingDeleteIds.has(id) || (uidKey && cloudSeenUids.has(uidKey))) {
+        if (uidKey && cloudSeenUids.has(uidKey)) {
+          window.supabaseService.clearPendingSync(id);
+        }
         changeCount++;
         continue;
       }
@@ -432,8 +520,40 @@ class PatientController {
       const shouldKeepAndSync = pendingSyncIds.has(id) || (!cloudHasRecords && !isClearedIntentional);
 
       if (shouldKeepAndSync) {
-        mergedList.push(localP);
-        pendingToPush.push(localP);
+        const lpDateIso = localP.report_date && window.supabaseService?.formatDateToISO
+          ? window.supabaseService.formatDateToISO(localP.report_date)
+          : localP.report_date;
+        // Nếu đang đồng bộ cho ngày hôm nay nhưng bản ghi local vẫn mang ngày cũ -> chuyển ngày an toàn (tạo dòng mới, không ghi ngược về ngày cũ)
+        if (isoDate === todayIsoNow && lpDateIso && lpDateIso !== todayIsoNow) {
+          if (localP.is_discharged === true || localP.handover_status === CONFIG.HANDOVER_STATUS.DISCHARGED) {
+            window.supabaseService.clearPendingSync(id);
+            changeCount++;
+            continue;
+          }
+          const rolledLocal = useDateSnapshot
+            ? {
+                ...localP,
+                id: (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()),
+                patient_uid: localP.patient_uid || localP.id,
+                report_date: todayIsoNow,
+                version: 1,
+                created_at: nowIsoResume,
+                updated_at: nowIsoResume
+              }
+            : {
+                ...localP,
+                report_date: todayIsoNow,
+                updated_at: nowIsoResume
+              };
+          delete rolledLocal._isRolloverClone;
+          window.supabaseService.clearPendingSync(id);
+          mergedList.push(rolledLocal);
+          pendingToPush.push(rolledLocal);
+          changeCount++;
+        } else {
+          mergedList.push(localP);
+          pendingToPush.push(localP);
+        }
       } else {
         changeCount++;
       }
@@ -441,11 +561,32 @@ class PatientController {
 
     if (pendingToPush.length > 0) {
       for (const localP of pendingToPush) {
+        const beforeId = localP.id;
         await window.supabaseService.savePatient(localP, isoDate).catch(() => {});
+        if (localP.id !== beforeId) {
+          changeCount++;
+        }
       }
     }
 
-    mergedList.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    // Khử trùng lặp cuối cùng theo id và patient_uid để bảo đảm không bao giờ nhân đôi dòng trên giao diện
+    const dedupedList = [];
+    const seenFinalIds = new Set();
+    const seenFinalUids = new Set();
+    for (const item of mergedList) {
+      if (!item || !item.id) continue;
+      const idKey = String(item.id).toLowerCase();
+      const uidKey = (useDateSnapshot && item.patient_uid) ? String(item.patient_uid).toLowerCase() : null;
+      if (seenFinalIds.has(idKey) || (uidKey && seenFinalUids.has(uidKey))) {
+        changeCount++;
+        continue;
+      }
+      seenFinalIds.add(idKey);
+      if (uidKey) seenFinalUids.add(uidKey);
+      dedupedList.push(item);
+    }
+
+    dedupedList.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
     const showToast = !!this._resumeSyncWantToast;
 
     if (conflictedNames.length > 0 && window.showToast) {
@@ -459,7 +600,7 @@ class PatientController {
     }
 
     if (changeCount > 0) {
-      this.patientList = mergedList;
+      this.patientList = dedupedList;
       this.saveLocalCache();
       this.updateDoctorFilterDropdown();
       this.render();
@@ -549,6 +690,32 @@ class PatientController {
 
         const exists = this.patientList.some(p => p.id === newRecord.id);
         if (!exists) {
+          // Chống nhân đôi khi 2 thiết bị cùng chuyển ngày (trùng patient_uid nhưng khác UUID)
+          const incUid = newRecord.patient_uid ? String(newRecord.patient_uid).toLowerCase() : null;
+          const uidIdx = incUid
+            ? this.patientList.findIndex(p => p?.patient_uid && String(p.patient_uid).toLowerCase() === incUid)
+            : -1;
+          if (uidIdx >= 0) {
+            const curP = this.patientList[uidIdx];
+            const curDirty = !!window.supabaseService?.getPendingSyncIds?.().has(curP.id);
+            const curIsClone = !!curP._isRolloverClone;
+            const incVer = Number(newRecord.version || 0);
+            const curVer = Number(curP.version || 0);
+            if (!curDirty || curIsClone || incVer > curVer) {
+              window.supabaseService?.clearPendingSync?.(curP.id);
+              const adopted = this.mergeCloudPatientWithLocalClinicalDates(curP, newRecord);
+              delete adopted._isRolloverClone;
+              this.patientList[uidIdx] = adopted;
+            } else {
+              curP.id = newRecord.id;
+              delete curP._isRolloverClone;
+            }
+            this.saveLocalCache();
+            this.updateDoctorFilterDropdown();
+            this.render();
+            return;
+          }
+
           this.normalizePatientClsAndOrders(newRecord);
           this.patientList.push(newRecord);
           this.patientList.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
@@ -579,7 +746,14 @@ class PatientController {
         const belongsToScope = isAll || (window.supabaseService?.matchesDoctorWorkspace
           ? window.supabaseService.matchesDoctorWorkspace(newRecord, doctor)
           : true);
-        const idx = this.patientList.findIndex(p => p.id === newRecord.id);
+        let idx = this.patientList.findIndex(p => p.id === newRecord.id);
+        if (idx === -1 && newRecord.patient_uid) {
+          const incUid = String(newRecord.patient_uid).toLowerCase();
+          idx = this.patientList.findIndex(p => p?.patient_uid && String(p.patient_uid).toLowerCase() === incUid);
+          if (idx >= 0 && this.patientList[idx].id !== newRecord.id) {
+            window.supabaseService?.clearPendingSync?.(this.patientList[idx].id);
+          }
+        }
 
         // Nếu ca này trước đó có trong workspace nhưng vừa được chuyển sang bác sĩ khác
         if (idx >= 0 && !belongsToScope) {
@@ -816,6 +990,7 @@ class PatientController {
     this.currentDate = reqDate;
     const { doctor, isAll, isAdmin } = this.getEffectiveDoctor();
     let data = null;
+    let loadedFromCloud = false;
 
     if (isAll) {
       // Chế độ Quản trị viên xem toàn bộ khoa: Ưu tiên đồng bộ trực tiếp từ Cloud nếu online
@@ -823,16 +998,22 @@ class PatientController {
         try {
           const cloudAll = await window.supabaseService.fetchPatients(null, reqDate);
           if (cloudAll && Array.isArray(cloudAll)) {
+            loadedFromCloud = true;
             const deletedTombstones = window.supabaseService.getDeletedTombstoneIds();
             const pendingSyncIds = window.supabaseService.getPendingSyncIds();
             data = cloudAll.filter(p => !p.is_deleted && !deletedTombstones.has(p.id));
 
-            // Bảo toàn các thay đổi offline chưa đẩy lên Cloud khi xem Toàn Khoa (chỉ ghép đúng ngày đang xem)
+            // Bảo toàn các thay đổi offline chưa đẩy lên Cloud khi xem Toàn Khoa (chỉ ghép đúng ngày đang xem, đối soát cả patient_uid)
             const reqIsoAll = window.supabaseService ? window.supabaseService.formatDateToISO(reqDate) : reqDate;
             const isTodayAll = reqIsoAll === this.getTodayIso();
+            const cloudAllDeletedState = window.supabaseService?.getLastFetchDeletedState?.(reqIsoAll, null);
             if (pendingSyncIds.size > 0) {
               const allDocs = window.authController?.getKnownDoctors?.() || [CONFIG.DEFAULT_DEMO_DOCTOR];
               const dataMap = new Map(data.map(p => [p.id, p]));
+              const dataByUid = new Map();
+              data.forEach(p => {
+                if (p?.patient_uid) dataByUid.set(String(p.patient_uid).toLowerCase(), p);
+              });
               for (const d of allDocs) {
                 let localRaw = [];
                 try {
@@ -846,17 +1027,37 @@ class PatientController {
                     ? window.supabaseService.formatDateToISO(localP.report_date)
                     : null;
                   if (lpDateIso && lpDateIso !== reqIsoAll) continue;
-                  const cloudP = dataMap.get(localP.id);
+                  const uidKey = localP.patient_uid ? String(localP.patient_uid).toLowerCase() : null;
+                  if (uidKey && cloudAllDeletedState?.deletedUids?.has(uidKey)) {
+                    window.supabaseService.clearPendingSync(localP.id);
+                    continue;
+                  }
+                  const cloudP = dataMap.get(localP.id) || (uidKey ? dataByUid.get(uidKey) : null);
                   if (!cloudP) {
+                    delete localP._isRolloverClone;
                     data.push(localP);
                     dataMap.set(localP.id, localP);
+                    if (uidKey) dataByUid.set(uidKey, localP);
                     window.supabaseService.savePatient(localP, reqDate).catch(() => { });
                   } else {
+                    const sameId = (cloudP.id === localP.id);
+                    const cloudVer = Number(cloudP.version || 0);
+                    const localVer = Number(localP.version || 0);
                     const localTime = new Date(localP.updated_at || localP.client_updated_at || 0).getTime();
                     const cloudTime = new Date(cloudP.updated_at || cloudP.client_updated_at || 0).getTime();
-                    if (localTime >= cloudTime) {
-                      const idx = data.findIndex(x => x.id === localP.id);
+                    const localWins = (!localP._isRolloverClone) && (
+                      sameId ? (localTime >= cloudTime && localVer >= cloudVer) : (localVer >= cloudVer && localTime > cloudTime)
+                    );
+                    if (localWins) {
+                      if (!sameId) {
+                        window.supabaseService.clearPendingSync(localP.id);
+                        localP.id = cloudP.id;
+                      }
+                      delete localP._isRolloverClone;
+                      const idx = data.findIndex(x => x.id === cloudP.id);
                       if (idx >= 0) data[idx] = localP;
+                      dataMap.set(cloudP.id, localP);
+                      if (uidKey) dataByUid.set(uidKey, localP);
                       window.supabaseService.savePatient(localP, reqDate).catch(() => { });
                     } else {
                       window.supabaseService.clearPendingSync(localP.id);
@@ -864,6 +1065,9 @@ class PatientController {
                   }
                 }
               }
+            }
+            if (isTodayAll) {
+              localStorage.setItem('medward_last_active_date', reqIsoAll);
             }
           }
         } catch (err) {
@@ -896,6 +1100,7 @@ class PatientController {
         try {
           const cloudData = await window.supabaseService.fetchPatients(doctor, reqDate);
           if (cloudData && Array.isArray(cloudData)) {
+            loadedFromCloud = true;
             const pendingSyncIds = window.supabaseService.getPendingSyncIds();
             const deletedTombstones = window.supabaseService.getDeletedTombstoneIds();
 
@@ -908,8 +1113,9 @@ class PatientController {
 
             const reqIsoDoc = window.supabaseService ? window.supabaseService.formatDateToISO(reqDate) : reqDate;
             const isTodayDoc = reqIsoDoc === this.getTodayIso();
+            const cloudDeletedState = window.supabaseService?.getLastFetchDeletedState?.(reqIsoDoc, doctor);
 
-            // Bảo toàn các thay đổi / ca bệnh tạo offline chưa đẩy được lên Cloud (chỉ lấy đúng ngày đang xem)
+            // Bảo toàn các thay đổi / ca bệnh tạo offline chưa đẩy được lên Cloud (đối soát cả id và patient_uid)
             if (pendingSyncIds.size > 0) {
               let localRaw = [];
               try {
@@ -918,6 +1124,11 @@ class PatientController {
               } catch (e) { }
 
               const matchedMap = new Map(matched.map(p => [p.id, p]));
+              const matchedByUid = new Map();
+              matched.forEach(p => {
+                if (p?.patient_uid) matchedByUid.set(String(p.patient_uid).toLowerCase(), p);
+              });
+
               localRaw.forEach(localP => {
                 if (!localP?.id || localP.is_deleted || deletedTombstones.has(localP.id)) return;
                 if (!pendingSyncIds.has(localP.id)) return;
@@ -926,16 +1137,38 @@ class PatientController {
                   : null;
                 if (lpDateIso && lpDateIso !== reqIsoDoc) return;
 
-                const cloudP = matchedMap.get(localP.id);
+                const uidKey = localP.patient_uid ? String(localP.patient_uid).toLowerCase() : null;
+                if (uidKey && cloudDeletedState?.deletedUids?.has(uidKey)) {
+                  window.supabaseService.clearPendingSync(localP.id);
+                  return;
+                }
+
+                const cloudP = matchedMap.get(localP.id) || (uidKey ? matchedByUid.get(uidKey) : null);
                 if (!cloudP) {
+                  delete localP._isRolloverClone;
                   matched.push(localP);
+                  matchedMap.set(localP.id, localP);
+                  if (uidKey) matchedByUid.set(uidKey, localP);
                   window.supabaseService.savePatient(localP, reqDate).catch(() => { });
                 } else {
+                  const sameId = (cloudP.id === localP.id);
+                  const cloudVer = Number(cloudP.version || 0);
+                  const localVer = Number(localP.version || 0);
                   const localTime = new Date(localP.updated_at || localP.client_updated_at || 0).getTime();
                   const cloudTime = new Date(cloudP.updated_at || cloudP.client_updated_at || 0).getTime();
-                  if (localTime >= cloudTime) {
-                    const idx = matched.findIndex(x => x.id === localP.id);
+                  const localWins = (!localP._isRolloverClone) && (
+                    sameId ? (localTime >= cloudTime && localVer >= cloudVer) : (localVer >= cloudVer && localTime > cloudTime)
+                  );
+                  if (localWins) {
+                    if (!sameId) {
+                      window.supabaseService.clearPendingSync(localP.id);
+                      localP.id = cloudP.id;
+                    }
+                    delete localP._isRolloverClone;
+                    const idx = matched.findIndex(x => x.id === cloudP.id);
                     if (idx >= 0) matched[idx] = localP;
+                    matchedMap.set(cloudP.id, localP);
+                    if (uidKey) matchedByUid.set(uidKey, localP);
                     window.supabaseService.savePatient(localP, reqDate).catch(() => { });
                   } else {
                     window.supabaseService.clearPendingSync(localP.id);
@@ -944,11 +1177,10 @@ class PatientController {
               });
             }
 
-            const reqIso = window.supabaseService ? window.supabaseService.formatDateToISO(reqDate) : reqDate;
+            const reqIso = reqIsoDoc;
             const todayIso = this.getTodayIso();
             const isToday = (reqIso === todayIso);
             const clearedKey = window.supabaseService ? window.supabaseService._getClearedDateKey(doctor, false) : null;
-            const cloudDeletedState = window.supabaseService?.getLastFetchDeletedState?.(reqIso, doctor);
             if (cloudDeletedState?.deletedIds?.size > 0 && window.supabaseService?.markDeletedTombstone) {
               cloudDeletedState.deletedIds.forEach(did => window.supabaseService.markDeletedTombstone(did));
             }
@@ -965,12 +1197,20 @@ class PatientController {
               const latestTombstones = window.supabaseService ? window.supabaseService.getDeletedTombstoneIds() : deletedTombstones;
               const pendingDeleteIds = window.supabaseService ? window.supabaseService.getPendingDeleteIds() : new Set();
               const cloudHasDeletedToday = !!cloudDeletedState?.hasDeleted;
+              const cloudDeletedUids = cloudDeletedState?.deletedUids || new Set();
+              const excludedHistUids = cloudDeletedState?.excludedHistoricalUids || new Set();
 
               localFallback = localFallback.filter(localP => {
                 if (!localP || !localP.id || localP.is_deleted) return false;
                 if (localP.is_discharged === true || localP.handover_status === CONFIG.HANDOVER_STATUS.DISCHARGED) return false;
                 if (latestTombstones.has(localP.id) || pendingDeleteIds.has(localP.id)) return false;
                 if (cloudDeletedState?.deletedIds?.has(localP.id)) return false;
+                const uidKey = localP.patient_uid ? String(localP.patient_uid).toLowerCase() : null;
+                const idKey = String(localP.id).toLowerCase();
+                if ((uidKey && cloudDeletedUids.has(uidKey)) || cloudDeletedUids.has(idKey)) return false;
+                // Nếu Cloud lịch sử đã ghi nhận ca này đã ra viện / đã xóa / đã chuyển sang BS khác -> không hồi sinh từ localStorage cũ
+                const isExcludedOnCloud = (uidKey && excludedHistUids.has(uidKey)) || excludedHistUids.has(idKey);
+                if (isExcludedOnCloud && (!pendingSyncIds.has(localP.id) || localP._isRolloverClone)) return false;
                 // Nếu trên Cloud hôm nay đã từng có dữ liệu và đã bị xóa sạch ở thiết bị khác,
                 // chỉ giữ lại những ca tạo/sửa offline trên máy này (pendingSyncIds)
                 if (cloudHasDeletedToday && !pendingSyncIds.has(localP.id)) return false;
@@ -995,13 +1235,17 @@ class PatientController {
                     report_date: todayIso,
                     version: useDateSnapshot ? 1 : (localP.version || 1),
                     created_at: useDateSnapshot ? nowIsoFb : (localP.created_at || nowIsoFb),
-                    updated_at: nowIsoFb
+                    updated_at: nowIsoFb,
+                    _isRolloverClone: true
                   };
                 });
                 console.log(`🛡️ [Bảo toàn dữ liệu] Chuyển ${rolledFallback.length} ca bệnh đang điều trị từ local cache sang ngày mới ${todayIso}.`);
                 matched = rolledFallback;
                 if (window.supabaseService) {
-                  window.supabaseService.syncBatchPatients(matched, todayIso, { isFullReplace: false, doctor, isAll: false }).catch(() => {});
+                  const fbSyncRes = await window.supabaseService.syncBatchPatients(matched, todayIso, { isFullReplace: false, doctor, isAll: false }).catch(() => null);
+                  if (fbSyncRes && !fbSyncRes.offlineSaved && !fbSyncRes.error) {
+                    matched.forEach(item => { delete item._isRolloverClone; });
+                  }
                 }
               }
             }
@@ -1080,15 +1324,24 @@ class PatientController {
       this.normalizePatientClsAndOrders(p);
     });
 
+    const todayIsoCheck = this.getTodayIso();
+    const hasUnrolledLegacyRow = this.patientList.some(p => {
+      const pIso = p?.report_date && window.supabaseService?.formatDateToISO
+        ? window.supabaseService.formatDateToISO(p.report_date)
+        : p?.report_date;
+      return !pIso || pIso !== todayIsoCheck;
+    });
+
     if (cleaned) {
-      this.saveLocalCache();
-      if (window.supabaseService) {
+      // Nếu đang offline và danh sách vẫn mang ngày cũ, KHÔNG ghi đè medward_last_active_date để checkAndExecuteAutoRollover() còn chạy tiếp
+      this.saveLocalCache({ updateLastActiveDate: loadedFromCloud || !hasUnrolledLegacyRow });
+      if (window.supabaseService && loadedFromCloud) {
         window.supabaseService.syncBatchPatients(this.patientList, reqDate, { isFullReplace: false, doctor, isAll }).catch(err => {
           console.warn('Lỗi đồng bộ chuẩn hóa dữ liệu lên Cloud:', err);
         });
       }
     } else if (isAll && this.patientList.length > 0) {
-      this.saveLocalCache();
+      this.saveLocalCache({ updateLastActiveDate: loadedFromCloud || !hasUnrolledLegacyRow });
     }
 
     this.updateDoctorFilterDropdown();
@@ -1099,6 +1352,8 @@ class PatientController {
       const spaceLabel = isAll ? 'Toàn Khoa' : doctor.full_name;
       window.updateSaveStatus(`✓ Đã vào Không gian: ${spaceLabel} (${this.patientList.length} NB)`);
     }
+
+    return { fromCloud: loadedFromCloud, count: this.patientList.length };
   }
 
   // ==============================================================================
@@ -2689,7 +2944,7 @@ class PatientController {
     }
   }
 
-  saveLocalCache() {
+  saveLocalCache(options = {}) {
     const { doctor, isAll } = this.getEffectiveDoctor();
     const curIso = window.supabaseService ? window.supabaseService.formatDateToISO(this.currentDate) : this.currentDate;
     const isToday = (curIso === this.getTodayIso());
@@ -2721,8 +2976,8 @@ class PatientController {
       }
       localStorage.setItem(this.getDoctorSpaceKey(doctor.id, this.currentDate), JSON.stringify(this.patientList));
     }
-    // Ghi nhớ mốc ngày hoạt động gần nhất
-    if (isToday) {
+    // Ghi nhớ mốc ngày hoạt động gần nhất (trừ khi caller yêu cầu hoãn để không chặn auto-rollover offline)
+    if (isToday && options.updateLastActiveDate !== false) {
       localStorage.setItem('medward_last_active_date', this.getTodayIso());
     }
     this.updateStorageHudUI();
@@ -6578,9 +6833,12 @@ class PatientController {
     // Nếu là chuyển ngày tự động (manualTrigger === false), loại bỏ ca đã xuất viện để đồng nhất với Cloud rollover.
     let sourceList = this.patientList;
     const removedTodayIds = [];
+    const unselectedUids = new Set();
     if (selectedIds && selectedIds instanceof Set) {
       sourceList.forEach(p => {
         if (!selectedIds.has(p.id)) {
+          if (p?.patient_uid) unselectedUids.add(String(p.patient_uid).toLowerCase());
+          if (p?.id) unselectedUids.add(String(p.id).toLowerCase());
           const prevIso = p.report_date && window.supabaseService?.formatDateToISO
             ? window.supabaseService.formatDateToISO(p.report_date)
             : p.report_date;
@@ -6605,7 +6863,7 @@ class PatientController {
       const shouldCloneRow = useDateSnapshot && prevDateIso !== todayIso;
       const stableUid = p.patient_uid || p.id;
       // Bảo toàn 100% dữ liệu lâm sàng: Tạo dòng mới cho ngày hôm nay (giữ nguyên dòng ngày cũ trên Cloud)
-      return {
+      const nextRow = {
         ...p,
         id: shouldCloneRow ? (CONFIG.generateUUID ? CONFIG.generateUUID() : crypto.randomUUID()) : p.id,
         patient_uid: stableUid,
@@ -6620,11 +6878,17 @@ class PatientController {
         handover_actions: p.handover_actions || '',
         updated_at: nowIso
       };
+      if (shouldCloneRow && !manualTrigger) {
+        nextRow._isRolloverClone = true;
+      } else {
+        delete nextRow._isRolloverClone;
+      }
+      return nextRow;
     });
 
-    // Cập nhật mốc ngày hoạt động trước khi lưu cache cục bộ để không ghi đè cache ngày cũ
+    // Cập nhật mốc ngày hoạt động & DOM trước khi lưu cache cục bộ để không ghi đè cache ngày cũ
     localStorage.setItem('medward_last_active_date', todayIso);
-    this.currentDate = todayDMY;
+    this.syncDateDisplayToToday();
 
     // Cập nhật danh sách ngày hôm nay
     this.patientList = activePatients;
@@ -6640,30 +6904,49 @@ class PatientController {
         }
       }
       // Đồng bộ danh sách ngày hôm nay và chờ hoàn tất để tránh đụng độ với syncWithCloudOnResume
-      await window.supabaseService.syncBatchPatients(this.patientList, todayIso, {
+      const syncRes = await window.supabaseService.syncBatchPatients(this.patientList, todayIso, {
         isFullReplace: false,
         doctor,
         isAll
       }).catch(err => {
         console.warn('Lỗi đồng bộ ngày hôm nay lên Cloud:', err);
+        return null;
       });
+      if (syncRes && !syncRes.offlineSaved && !syncRes.error) {
+        this.patientList.forEach(p => { delete p._isRolloverClone; });
+        if (Array.isArray(syncRes.data) && syncRes.data.length > 0) {
+          const existingIds = new Set(this.patientList.map(p => String(p.id).toLowerCase()));
+          const existingUids = new Set(this.patientList.filter(p => p.patient_uid).map(p => String(p.patient_uid).toLowerCase()));
+          const removedSet = new Set(removedTodayIds.map(id => String(id).toLowerCase()));
+          let mergedNewFromCloud = false;
+          for (const cp of syncRes.data) {
+            if (!cp || !cp.id || cp.is_deleted) continue;
+            const cId = String(cp.id).toLowerCase();
+            const cUid = cp.patient_uid ? String(cp.patient_uid).toLowerCase() : null;
+            if (existingIds.has(cId) || (cUid && existingUids.has(cUid))) continue;
+            if (removedSet.has(cId) || unselectedUids.has(cId) || (cUid && unselectedUids.has(cUid))) continue;
+            this.normalizePatientClsAndOrders(cp);
+            this.patientList.push(cp);
+            existingIds.add(cId);
+            if (cUid) existingUids.add(cUid);
+            mergedNewFromCloud = true;
+          }
+          if (mergedNewFromCloud) {
+            this.patientList.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+          }
+        }
+        // Lưu lại localStorage sau khi syncBatchPatients ánh xạ ID chuẩn & phiên bản từ Cloud
+        this.saveLocalCache();
+      }
       window.supabaseService.setWorkDayStatus(todayIso, 'active', this.patientList.length);
     }
-
-    // Cập nhật DOM
-    const repDateInput = document.getElementById('reportDate');
-    if (repDateInput) repDateInput.value = todayDMY;
-    const nativeDate = document.getElementById('nativeDatePicker');
-    if (nativeDate) nativeDate.value = todayIso;
-    const mobSummaryDate = document.getElementById('mobileSummaryDate');
-    if (mobSummaryDate) mobSummaryDate.innerText = todayDMY;
 
     this.render();
     this.updateDoctorFilterDropdown();
     this.updateStorageHudUI();
 
     const noticeTitle = manualTrigger ? '⏭️ CHUYỂN NGÀY THÀNH CÔNG' : '🌅 CẬP NHẬT NGÀY MỚI';
-    const msg = `Hôm nay: ${todayDMY}\n• Đã cập nhật danh sách ${activePatients.length} người bệnh sang ngày mới`;
+    const msg = `Hôm nay: ${todayDMY}\n• Đã cập nhật danh sách ${this.patientList.length} người bệnh sang ngày mới`;
 
     if (window.showToast) {
       window.showToast({
@@ -6673,7 +6956,7 @@ class PatientController {
         duration: 5000
       });
     } else if (window.updateSaveStatus) {
-      window.updateSaveStatus(`✓ ${noticeTitle}: Cập nhật ${activePatients.length} người bệnh`);
+      window.updateSaveStatus(`✓ ${noticeTitle}: Cập nhật ${this.patientList.length} người bệnh`);
     }
   }
 
@@ -6713,12 +6996,25 @@ class PatientController {
     }
   }
 
-  // 7. THEO DÕI 0H REALTIME (KHI BÁC SĨ MỞ MÁY QUA ĐÊM)
+  // 7. THEO DÕI 0H REALTIME (KHI BÁC SĨ MỞ MÁY QUA ĐÊM) — DÙNG SINGLE-FLIGHT LOCK CHỐNG CHẠY SONG SONG
   async checkMidnightRollover() {
     if (window.authController && !window.authController.isLoggedIn) {
       return false;
     }
+    if (this._midnightRolloverPromise) {
+      return this._midnightRolloverPromise;
+    }
+    this._midnightRolloverPromise = (async () => {
+      try {
+        return await this._checkMidnightRolloverImpl();
+      } finally {
+        this._midnightRolloverPromise = null;
+      }
+    })();
+    return this._midnightRolloverPromise;
+  }
 
+  async _checkMidnightRolloverImpl() {
     const todayIso = this.getTodayIso();
     const todayDMY = this.getTodayDMY();
     const lastActive = localStorage.getItem('medward_last_active_date');
@@ -6732,41 +7028,34 @@ class PatientController {
         // Đẩy nốt các thay đổi đang gõ dở (nếu có) trước khi sang ngày mới
         await this.flushPendingAutoSaves?.().catch(() => {});
 
-        // Nếu đang online với Cloud: Tải & rollover chuẩn từ Cloud (tránh lấy RAM cũ trên tab mở qua đêm đè lên dữ liệu mới từ điện thoại/máy khác!)
-        if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client) {
-          this.currentDate = todayDMY;
-          const repDateInput = document.getElementById('reportDate');
-          if (repDateInput) repDateInput.value = todayDMY;
-          const nativeDate = document.getElementById('nativeDatePicker');
-          if (nativeDate) nativeDate.value = todayIso;
-          const mobSummaryDate = document.getElementById('mobileSummaryDate');
-          if (mobSummaryDate) mobSummaryDate.innerText = todayDMY;
-          const todayBadge = document.querySelector('.badge-today-pill');
-          if (todayBadge) {
-            todayBadge.innerHTML = '<span class="today-dot" aria-hidden="true"></span>Hôm nay';
-            todayBadge.title = 'Danh sách ngày hôm nay';
-            todayBadge.classList.remove('badge-history-date');
-          }
-          if (window.medWardApp && typeof window.medWardApp.updatePrintDateNote === 'function') {
-            window.medWardApp.updatePrintDateNote();
-          }
+        const prevViewingIso = window.supabaseService?.formatDateToISO
+          ? window.supabaseService.formatDateToISO(this.currentDate)
+          : this.currentDate;
+        const isOnline = (typeof navigator === 'undefined' || navigator.onLine !== false);
+        let rolledViaCloud = false;
 
-          await this.reloadFromSource(false, todayDMY);
-          localStorage.setItem('medward_last_active_date', todayIso);
-          if (window.showToast) {
-            window.showToast({
-              title: '🌅 ĐÃ SANG NGÀY MỚI',
-              message: `Hôm nay: ${todayDMY} • Đã đồng bộ danh sách ${this.patientList.length} người bệnh từ Cloud.`,
-              type: 'success',
-              duration: 5000
-            });
+        // Nếu đang online với Cloud: Tải & rollover chuẩn từ Cloud (tránh lấy RAM cũ trên tab mở qua đêm đè lên dữ liệu mới từ điện thoại/máy khác!)
+        if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client && isOnline) {
+          this.syncDateDisplayToToday();
+          const reloadRes = await this.reloadFromSource(false, todayDMY);
+          if (reloadRes?.fromCloud) {
+            rolledViaCloud = true;
+            localStorage.setItem('medward_last_active_date', todayIso);
+            if (window.showToast) {
+              window.showToast({
+                title: '🌅 ĐÃ SANG NGÀY MỚI',
+                message: `Hôm nay: ${todayDMY} • Đã đồng bộ danh sách ${this.patientList.length} người bệnh từ Cloud.`,
+                type: 'success',
+                duration: 5000
+              });
+            }
           }
-        } else {
-          // Chế độ Offline: Nếu đang mở xem 1 ngày lịch sử cũ trước 0h, nạp lại danh sách gần nhất thay vì rollover ngày lịch sử đó
-          const curViewingIso = window.supabaseService?.formatDateToISO
-            ? window.supabaseService.formatDateToISO(this.currentDate)
-            : this.currentDate;
-          if (curViewingIso && curViewingIso < lastActive) {
+        }
+
+        if (!rolledViaCloud) {
+          // Chế độ Offline (hoặc Cloud tạm mất kết nối lúc qua 0h):
+          // Nếu đang mở xem 1 ngày lịch sử cũ trước 0h, nạp lại danh sách gần nhất thay vì rollover ngày lịch sử đó
+          if (prevViewingIso && prevViewingIso < lastActive) {
             const { doctor, isAll } = this.getEffectiveDoctor();
             if (!isAll && doctor?.id) {
               this.patientList = this.loadDoctorPatients(doctor.id, null);
@@ -10602,6 +10891,252 @@ class PatientController {
   closeDuplicateAlertModal() {
     const modal = document.getElementById('duplicateAlertModal');
     if (modal) modal.classList.remove('active');
+  }
+
+  // ==============================================================================
+  // 20. NHẬN KẾT QUẢ CLS TỪ EDGE EXTENSION HIS BVĐK KHU VỰC THỦ ĐỨC (POPUP F4)
+  // ==============================================================================
+  _foldNameForHisMatch(str) {
+    if (!str) return '';
+    if (window.CLSParser?.foldVietnamese) {
+      return window.CLSParser.foldVietnamese(str).replace(/\s+/g, ' ').trim();
+    }
+    return String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  _findBestPatientForHisImport(maNb, patientName) {
+    const activeList = (this.patientList || []).filter(p => p && !p.is_deleted);
+    const cleanMa = String(maNb || '').trim().toUpperCase();
+    const cleanName = this._foldNameForHisMatch(patientName);
+
+    if (cleanMa) {
+      const byCode = activeList.find(p => String(p.clinical_dates?.his_ma_nb || '').trim().toUpperCase() === cleanMa);
+      if (byCode) return { patient: byCode, matchType: 'exact_code' };
+    }
+
+    if (cleanName) {
+      const exactMatches = activeList.filter(p => this._foldNameForHisMatch(p.ten) === cleanName);
+      if (exactMatches.length === 1) {
+        return { patient: exactMatches[0], matchType: 'exact_name' };
+      }
+      if (exactMatches.length > 1) {
+        return { patient: exactMatches[0], matchType: 'duplicate_name' };
+      }
+    }
+
+    // Nếu Modal chi tiết người bệnh đang mở, gợi ý ngay người bệnh đang xem
+    const openId = document.getElementById('editPatientId')?.value;
+    if (openId) {
+      const openP = activeList.find(p => p.id === openId);
+      if (openP) return { patient: openP, matchType: 'open_modal' };
+    }
+
+    return { patient: null, matchType: 'none' };
+  }
+
+  receiveHisClsPayload(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    this._pendingHisImport = payload;
+    this.openHisClsImportModal(payload);
+    return true;
+  }
+
+  openHisClsImportModal(payload) {
+    const modal = document.getElementById('hisClsImportModal');
+    if (!modal || !payload) return;
+
+    const metaEl = document.getElementById('hisImportSourceMeta');
+    const selectEl = document.getElementById('hisImportPatientSelect');
+    const badgeEl = document.getElementById('hisImportMatchBadge');
+    const taEl = document.getElementById('hisImportClsText');
+    const dengueWrap = document.getElementById('hisImportDengueWrap');
+    const dengueCheck = document.getElementById('hisImportSyncDengue');
+    const dengueLabel = document.getElementById('hisImportDengueLabel');
+
+    if (metaEl) {
+      const parts = [];
+      if (payload.patientName) parts.push(`HIS: ${payload.patientName}`);
+      if (payload.maNb) parts.push(`Mã NB: ${payload.maNb}`);
+      if (typeof payload.totalLabs === 'number') {
+        parts.push(`${payload.totalLabs} chỉ số (${payload.abnormalCount || 0} bất thường)`);
+      }
+      metaEl.textContent = parts.join(' · ') || 'Dữ liệu CLS từ HIS Popup [F4]';
+    }
+
+    const activeList = (this.patientList || []).filter(p => p && !p.is_deleted);
+    const { patient: matched, matchType } = this._findBestPatientForHisImport(payload.maNb, payload.patientName);
+
+    if (selectEl) {
+      const opts = ['<option value="">-- Chọn người bệnh nhận CLS --</option>'];
+      activeList.forEach(p => {
+        const room = p.phong_giuong ? `[${this.escape(p.phong_giuong)}] ` : '';
+        const selected = matched && matched.id === p.id ? ' selected' : '';
+        opts.push(`<option value="${this.escape(p.id)}"${selected}>${room}${this.escape(p.ten || 'Chưa rõ tên')}</option>`);
+      });
+      selectEl.innerHTML = opts.join('');
+    }
+
+    if (badgeEl) {
+      if (matchType === 'exact_code' || matchType === 'exact_name') {
+        badgeEl.className = 'his-match-badge match-exact';
+        badgeEl.textContent = '✓ Khớp chính xác';
+      } else if (matchType === 'duplicate_name') {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = '⚠️ Trùng họ tên — kiểm tra buồng/giường';
+      } else if (matchType === 'open_modal') {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = '💡 Đang mở hồ sơ này';
+      } else {
+        badgeEl.className = 'his-match-badge match-manual';
+        badgeEl.textContent = 'Chưa khớp tên — vui lòng chọn thủ công';
+      }
+    }
+
+    // Đặt chế độ tóm tắt & nội dung preview
+    const mode = payload.mode || 'compact';
+    document.querySelectorAll('#hisImportModeBar .his-mode-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+
+    if (taEl) {
+      taEl.value = payload.summaryText || payload.summaries?.[mode] || '';
+    }
+
+    // Mặc định luôn chọn Nối thêm để bảo toàn CĐHA / ghi chú cũ
+    const appendRadio = document.querySelector('input[name="hisImportStrategy"][value="append"]');
+    if (appendRadio) appendRadio.checked = true;
+
+    const trends = Array.isArray(payload.dengueTrends) ? payload.dengueTrends : [];
+    if (dengueWrap && dengueCheck && dengueLabel) {
+      if (trends.length > 0) {
+        dengueWrap.style.display = 'flex';
+        dengueCheck.checked = true;
+        dengueLabel.textContent = `🩸 Đồng bộ ${trends.length} mốc Hct / PLT vào Biểu đồ SXH Dengue`;
+      } else {
+        dengueWrap.style.display = 'none';
+        dengueCheck.checked = false;
+      }
+    }
+
+    modal.classList.add('active');
+  }
+
+  switchHisImportMode(mode) {
+    const payload = this._pendingHisImport;
+    if (!payload) return;
+    document.querySelectorAll('#hisImportModeBar .his-mode-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+    const taEl = document.getElementById('hisImportClsText');
+    if (taEl && payload.summaries && typeof payload.summaries[mode] === 'string') {
+      taEl.value = payload.summaries[mode];
+    }
+  }
+
+  closeHisClsImportModal() {
+    const modal = document.getElementById('hisClsImportModal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  _mergeDengueTrendsFromHis(patient, incomingTrends) {
+    if (!patient || !Array.isArray(incomingTrends) || incomingTrends.length === 0) return 0;
+    if (!Array.isArray(patient.dengue_trends)) {
+      patient.dengue_trends = this.getPatientDengueTrends(patient) || [];
+    }
+    const existingKeys = new Set(
+      patient.dengue_trends.map(t => `${String(t.date || '').trim()}|${String(t.time || '').trim()}`)
+    );
+    let added = 0;
+    incomingTrends.forEach((pt, idx) => {
+      const hct = parseFloat(pt.hct);
+      const tc = parseFloat(pt.tc);
+      if (isNaN(hct) || isNaN(tc)) return;
+      const dateVal = String(pt.date || this.currentDate || this.getTodayDMY()).trim();
+      const timeVal = String(pt.time || '08:00').trim();
+      const key = `${dateVal}|${timeVal}`;
+      if (existingKeys.has(key)) return;
+      existingKeys.add(key);
+      patient.dengue_trends.push({
+        id: 'dt_his_' + Date.now() + '_' + idx,
+        date: dateVal,
+        time: timeVal,
+        hct,
+        tc,
+        note: pt.note || 'HIS F4'
+      });
+      added++;
+    });
+    return added;
+  }
+
+  applyHisClsImport() {
+    const patientId = document.getElementById('hisImportPatientSelect')?.value;
+    const textVal = (document.getElementById('hisImportClsText')?.value || '').trim();
+    const strategy = document.querySelector('input[name="hisImportStrategy"]:checked')?.value || 'append';
+    const syncDengue = !!document.getElementById('hisImportSyncDengue')?.checked;
+
+    if (!patientId) {
+      alert('Vui lòng chọn người bệnh nhận kết quả CLS!');
+      return;
+    }
+    if (!textVal) {
+      alert('Nội dung CLS đang trống!');
+      return;
+    }
+
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) {
+      alert('Không tìm thấy hồ sơ người bệnh đã chọn!');
+      return;
+    }
+
+    const oldCls = (p.cls_hien_co || '').trim();
+    if (strategy === 'replace' || !oldCls) {
+      p.cls_hien_co = textVal;
+    } else {
+      p.cls_hien_co = `${oldCls}\n------\n${textVal}`;
+    }
+
+    // Lưu kèm Mã NB HIS vào clinical_dates (JSONB có sẵn) để các lần sau tự khớp chính xác 100%
+    const payload = this._pendingHisImport || {};
+    if (payload.maNb) {
+      if (!p.clinical_dates || typeof p.clinical_dates !== 'object' || Array.isArray(p.clinical_dates)) {
+        p.clinical_dates = {};
+      }
+      p.clinical_dates.his_ma_nb = String(payload.maNb).trim();
+    }
+
+    let addedTrends = 0;
+    if (syncDengue && Array.isArray(payload.dengueTrends) && payload.dengueTrends.length > 0) {
+      addedTrends = this._mergeDengueTrendsFromHis(p, payload.dengueTrends);
+    }
+
+    this.normalizePatientClsAndOrders(p);
+    p.updated_at = new Date().toISOString();
+
+    this.saveLocalCache();
+    if (window.supabaseService) {
+      window.supabaseService.savePatient(p, this.currentDate).catch(() => {});
+    }
+
+    // Nếu Modal chi tiết của chính bệnh nhân này đang mở, cập nhật ngay ô nhập & chip
+    if (document.getElementById('editPatientId')?.value === p.id) {
+      const ta = document.getElementById('editClsHienCo');
+      const rich = document.getElementById('editClsHienCoRich');
+      if (ta) ta.value = p.cls_hien_co;
+      if (rich) rich.innerHTML = this.formatClsDisplay(p.cls_hien_co);
+      this.updateModalDiagnosisMetricsPreview?.();
+    }
+
+    this.render();
+    this.closeHisClsImportModal();
+
+    const extraMsg = addedTrends > 0 ? ` (+${addedTrends} mốc Hct/PLT)` : '';
+    if (window.showToast) {
+      window.showToast(`✓ Đã cập nhật CLS từ HIS cho ${p.ten}${extraMsg}`);
+    } else if (window.updateSaveStatus) {
+      window.updateSaveStatus(`✓ Đã cập nhật CLS từ HIS cho ${p.ten}${extraMsg}`);
+    }
   }
 
   escape(str) {

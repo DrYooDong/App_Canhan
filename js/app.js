@@ -19,8 +19,39 @@ class MedWardApp {
     this.bindGlobalEvents();
     this.setupKeyboardShortcuts();
     this.setupClipboardPaste();
+    this.setupHisExtensionBridge();
     this.setupPWA();
     this.setupMultiDeviceLifecycle();
+  }
+
+  setupHisExtensionBridge() {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data.source !== 'MEDWARD_HIS_CLS_EXTENSION' || data.type !== 'IMPORT_HIS_CLS') {
+        return;
+      }
+
+      const sendAck = (ok, message = '') => {
+        window.postMessage(
+          { source: 'MEDWARD_PRO_APP_ACK', reqId: data.reqId, ok, message },
+          window.location.origin
+        );
+      };
+
+      if (window.authController && !window.authController.isLoggedIn) {
+        window.authController.showGateOverlay?.();
+        sendAck(false, 'Vui lòng mở khóa / đăng nhập MedWard Pro trước rồi bấm Gửi lại.');
+        return;
+      }
+
+      if (window.patientController?.receiveHisClsPayload) {
+        window.patientController.receiveHisClsPayload(data.payload);
+        sendAck(true);
+      } else {
+        sendAck(false, 'MedWard Pro chưa khởi tạo xong danh sách người bệnh.');
+      }
+    });
   }
 
   setupMultiDeviceLifecycle() {
@@ -65,6 +96,10 @@ class MedWardApp {
         if (window.supabaseService && !window.supabaseService.client && window.supabase) {
           await window.supabaseService.init().catch(() => {});
         }
+        try {
+          const rolled = await window.patientController?.checkMidnightRollover?.();
+          if (rolled) return;
+        } catch (e) {}
         window.patientController?.syncWithCloudOnResume?.(true);
       }, 300);
     });
@@ -452,6 +487,7 @@ class MedWardApp {
     window.patientController?.closeNextDayModal?.();
     window.patientController?.closeNursePrintModal?.();
     window.patientController?.closeExportBackupModal?.();
+    window.patientController?.closeHisClsImportModal?.();
     window.patientController?.closeSmartSoapPasteModal?.();
     window.patientController?.closeDuplicateModal?.();
     window.patientController?.closeDuplicateAlertModal?.();
