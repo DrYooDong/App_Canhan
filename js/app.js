@@ -1518,9 +1518,19 @@ class MedWardApp {
     const { doctor, isAll } = pCtrl.getEffectiveDoctor();
     const prevSnapshot = pCtrl._cloneForUndo ? pCtrl._cloneForUndo(pCtrl.patientList || []) : null;
     const prevCount = Array.isArray(prevSnapshot) ? prevSnapshot.length : 0;
+    const usedImportedUids = new Set();
     imported.forEach(item => {
       if (!isAll && !item.doctor_id && (!item.doctor_name || window.supabaseService?.matchesDoctorWorkspace?.(item, doctor))) {
         item.doctor_id = doctor.id;
+      }
+      // Bảo toàn patient_uid nếu ca nạp lại khớp với bệnh nhân đang có trong ngày -> giữ định danh xuyên ngày
+      if (Array.isArray(prevSnapshot) && prevSnapshot.length > 0) {
+        const matchedPrev = this.findMatchingPatient(item, prevSnapshot);
+        const prevUid = matchedPrev ? (matchedPrev.patient_uid || matchedPrev.id) : null;
+        if (prevUid && !usedImportedUids.has(String(prevUid).toLowerCase())) {
+          item.patient_uid = prevUid;
+          usedImportedUids.add(String(prevUid).toLowerCase());
+        }
       }
     });
 

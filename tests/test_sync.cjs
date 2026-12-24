@@ -524,7 +524,7 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 6: An toàn debounce theo patientId & quickAssignDoctor cập nhật doctor_id: PASS');
   }
 
-  // TEST 7: Bảo toàn 100% dữ liệu khi qua ngày mới (không xóa gì, không thay đổi gì)
+  // TEST 7: Bảo toàn 100% dữ liệu của ĐÚNG ngày làm việc gần nhất (không xóa/sửa dữ liệu, KHÔNG trộn ngày cũ hơn)
   {
     const twoDaysAgoIso = (() => {
       const n = new Date();
@@ -533,9 +533,10 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     })();
 
     const db = [
-      // Ca 1 từ hôm qua có thông tin bàn giao pending
+      // Ca 1 từ hôm qua (ngày làm việc gần nhất của BS Đông) có thông tin bàn giao pending
       {
         id: idA1,
+        patient_uid: idA1,
         report_date: yesterdayIso,
         ten: 'BN HOM QUA',
         doctor_id: 'doc_dongnh',
@@ -549,9 +550,10 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
         is_deleted: false,
         version: 1
       },
-      // Ca 2 từ 2 ngày trước (không bị bỏ sót chỉ vì khác newestDate)
+      // Ca 2 từ 2 ngày trước của cùng BS Đông (đã không còn trong danh sách hôm qua -> KHÔNG được trộn vào hôm nay!)
       {
         id: idA2,
+        patient_uid: idA2,
         report_date: twoDaysAgoIso,
         ten: 'BN HAI NGAY TRUOC',
         doctor_id: 'doc_dongnh',
@@ -564,30 +566,43 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
         handover_actions: '',
         is_deleted: false,
         version: 1
+      },
+      // Ca 3 từ 2 ngày trước của BS B (BS B nghỉ hôm qua -> ngày làm việc gần nhất của BS B là 2 ngày trước)
+      {
+        id: idB1,
+        patient_uid: idB1,
+        report_date: twoDaysAgoIso,
+        ten: 'BN BS B HAI NGAY TRUOC',
+        doctor_id: 'doc_b',
+        doctor_name: docB.full_name,
+        chan_doan: 'Nhiễm trùng tiểu',
+        y_lenh: 'Ciprofloxacin',
+        is_deleted: false,
+        version: 1
       }
     ];
 
-    const env = await createSettledAppEnv(db, docA);
-    // Sáng sớm mở app vào ngày mới (chưa có ca nào trên Cloud hôm nay)
-    await env.sandbox.patientController.reloadFromSource(false);
+    const envA = await createSettledAppEnv(db, docA);
+    // Sáng sớm BS Đông mở app vào ngày mới -> CHỈ chuyển đầy đủ dữ liệu hôm qua, KHÔNG trộn ca 2 ngày trước
+    await envA.sandbox.patientController.reloadFromSource(false);
 
-    // Cả 2 ca đều phải được giữ lại và chuyển sang ngày hôm nay
-    assert.strictEqual(env.sandbox.patientController.patientList.length, 2, 'Không được bỏ sót ca 2 ngày trước');
-    
-    const p1 = env.sandbox.patientController.patientList.find(p => p.id === idA1);
-    const p2 = env.sandbox.patientController.patientList.find(p => p.id === idA2);
-
-    // Kiểm tra không xóa gì, không thay đổi gì:
+    assert.strictEqual(envA.sandbox.patientController.patientList.length, 1, 'Chỉ chuyển danh sách của ngày làm việc gần nhất, không trộn ngày cũ hơn');
+    const p1 = envA.sandbox.patientController.patientList[0];
+    assert.strictEqual(p1.patient_uid, idA1);
     assert.strictEqual(p1.handover_status, 'pending', 'handover_status phải được giữ nguyên');
     assert.strictEqual(p1.handover_issues, 'Theo dõi dấu hiệu cảnh báo, tiểu cầu giảm', 'handover_issues phải được giữ nguyên');
     assert.strictEqual(p1.handover_actions, 'Làm lại CTM lúc 14h', 'handover_actions phải được giữ nguyên');
     assert.strictEqual(p1.chan_doan, 'Sốt xuất huyết Dengue ngày 4');
     assert.strictEqual(p1.report_date, todayIso);
 
-    assert.strictEqual(p2.chan_doan, 'Viêm phổi cộng đồng');
-    assert.strictEqual(p2.report_date, todayIso);
+    // BS B nghỉ hôm qua -> khi BS B mở không gian riêng, vẫn nhận đầy đủ danh sách ngày làm việc gần nhất của riêng BS B (2 ngày trước)
+    const envB = await createSettledAppEnv(db, docB);
+    await envB.sandbox.patientController.reloadFromSource(false);
+    assert.strictEqual(envB.sandbox.patientController.patientList.length, 1, 'BS nghỉ hôm qua vẫn chuyển được danh sách từ ngày làm việc gần nhất của họ');
+    assert.strictEqual(envB.sandbox.patientController.patientList[0].patient_uid, idB1);
+    assert.strictEqual(envB.sandbox.patientController.patientList[0].report_date, todayIso);
 
-    console.log('✓ Test 7: Bảo toàn 100% dữ liệu khi qua ngày mới (không xóa gì, không thay đổi gì): PASS');
+    console.log('✓ Test 7: Chỉ chuyển đầy đủ ngày làm việc gần nhất (không trộn nhiều ngày cũ & bảo toàn 100% nội dung): PASS');
   }
 
   // TEST 8: purgeOldData() không xóa dữ liệu cũ trên database Supabase
@@ -936,7 +951,100 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 19: Chống hồi sinh ca đã ra viện/xóa hôm qua từ localStorage máy thứ 2: PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 19 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
+  // TEST 20: Chống trộn danh sách nhiều ngày khi hôm qua đã nạp đè HIS/Excel (sau 16h)
+  {
+    const day2Ago = (() => {
+      const n = new Date();
+      n.setDate(n.getDate() - 2);
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    const day3Ago = (() => {
+      const n = new Date();
+      n.setDate(n.getDate() - 3);
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    const db = [
+      // 3 ngày trước: danh sách cũ (UUID khác)
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000001', report_date: day3Ago, ten: 'BN NGAY 3 TRUOC', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false, sort_order: 0 },
+      // 2 ngày trước: danh sách cũ (UUID khác)
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000002', report_date: day2Ago, ten: 'BN NGAY 2 TRUOC', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false, sort_order: 0 },
+      // Hôm qua sáng (trước 16h): đã bị soft-delete khi nạp đè danh sách chiều 16h
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000003', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000003', report_date: yesterdayIso, ten: 'BN SANG HOM QUA DA THAY THE', doctor_id: 'doc_dongnh', is_deleted: true, is_discharged: false, sort_order: 0 },
+      // Hôm qua chiều (sau 16h): 2 ca đang điều trị chuẩn + 1 ca đã ra viện
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000004', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000004', report_date: yesterdayIso, ten: 'BN CHIEU HOM QUA 1', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false, sort_order: 0 },
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000005', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000005', report_date: yesterdayIso, ten: 'BN CHIEU HOM QUA 2', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false, sort_order: 1 },
+      { id: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000006', patient_uid: 'aaaaaaaa-aaaa-4aaa-8aaa-100000000006', report_date: yesterdayIso, ten: 'BN RA VIEN CHIEU HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: true, sort_order: 2 }
+    ];
+
+    const env = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+    await env.sandbox.patientController.reloadFromSource(false);
+
+    const namesToday = env.sandbox.patientController.patientList.map(p => p.ten);
+    assert.deepStrictEqual(namesToday, ['BN CHIEU HOM QUA 1', 'BN CHIEU HOM QUA 2'], 'Hôm nay CHỈ được nhận đúng các ca đang điều trị chiều hôm qua, không trộn 2-3 ngày trước');
+    assert.strictEqual(db.filter(r => r.report_date === todayIso && !r.is_deleted).length, 2);
+    console.log('✓ Test 20: Chỉ chuyển đúng danh sách chiều hôm qua (sau 16h), tuyệt đối không trộn các ngày trước đó: PASS');
+  }
+
+  // TEST 21: Reload / thiết bị thứ 2 mở ngày hôm nay SAU KHI hôm nay đã có danh sách (VD: nạp đè HIS/Excel) -> không trộn lại ca hôm qua
+  {
+    const db = [
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001', patient_uid: 'bbbbbbbb-bbbb-4bbb-8bbb-100000000001', report_date: yesterdayIso, ten: 'BN CU HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false },
+      { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000002', patient_uid: 'bbbbbbbb-bbbb-4bbb-8bbb-100000000002', report_date: todayIso, ten: 'BN MOI NAP HOM NAY', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: false }
+    ];
+    const dev2 = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+    await dev2.sandbox.patientController.reloadFromSource(false);
+    assert.strictEqual(dev2.sandbox.patientController.patientList.length, 1, 'Ngày hôm nay đã có dữ liệu -> thiết bị thứ 2/F5 không được kéo lại ca hôm qua trộn vào');
+    assert.strictEqual(dev2.sandbox.patientController.patientList[0].ten, 'BN MOI NAP HOM NAY');
+    console.log('✓ Test 21: Ngày hôm nay đã khởi tạo thì F5 / thiết bị khác không trộn lại ca hôm qua: PASS');
+  }
+
+  // TEST 22: Chế độ Toàn Khoa không trộn nhiều ngày và không ghi đè BS đã khởi tạo hôm nay
+  {
+    const day2Ago = (() => {
+      const n = new Date();
+      n.setDate(n.getDate() - 2);
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    const db = [
+      { id: 'cccccccc-cccc-4ccc-8ccc-000000000001', patient_uid: 'cccccccc-cccc-4ccc-8ccc-100000000001', report_date: day2Ago, ten: 'BN 2 NGAY TRUOC', doctor_id: 'doc_dongnh', is_deleted: false },
+      { id: 'cccccccc-cccc-4ccc-8ccc-000000000002', patient_uid: 'cccccccc-cccc-4ccc-8ccc-100000000002', report_date: yesterdayIso, ten: 'BN A CU HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false },
+      { id: 'cccccccc-cccc-4ccc-8ccc-000000000003', patient_uid: 'cccccccc-cccc-4ccc-8ccc-100000000003', report_date: yesterdayIso, ten: 'BN B HOM QUA', doctor_id: 'doc_b', doctor_name: docB.full_name, is_deleted: false },
+      // BS Đông hôm nay đã nạp danh sách mới hoàn toàn (khác patient_uid), còn BS B chưa mở app hôm nay
+      { id: 'cccccccc-cccc-4ccc-8ccc-000000000004', patient_uid: 'cccccccc-cccc-4ccc-8ccc-100000000004', report_date: todayIso, ten: 'BN A MOI HOM NAY', doctor_id: 'doc_dongnh', is_deleted: false }
+    ];
+    const envAll = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+    envAll.sandbox.patientController.activeWorkspaceDoctorId = 'all';
+    await envAll.sandbox.patientController.reloadFromSource(false);
+    const names = envAll.sandbox.patientController.patientList.map(p => p.ten).sort();
+    assert.deepStrictEqual(names, ['BN A MOI HOM NAY', 'BN B HOM QUA'], 'Toàn Khoa chỉ bổ sung BS chưa sang ngày từ ngày gần nhất, không trộn 2 ngày trước và không kéo lại ca cũ của BS đã làm hôm nay');
+    console.log('✓ Test 22: Chế độ Toàn Khoa tách ngày chặt chẽ và bảo toàn workspace BS đã khởi tạo hôm nay: PASS');
+  }
+
+  // TEST 23: Chuyển ngày thủ công từ hôm qua sang hôm nay ghi đè sạch danh sách bị trộn trên hôm nay, giữ nguyên lịch sử hôm qua
+  {
+    const [yy, mm, dd] = yesterdayIso.split('-');
+    const yesterdayDMY = `${dd}/${mm}/${yy}`;
+    const db = [
+      { id: 'dddddddd-dddd-4ddd-8ddd-000000000001', patient_uid: 'dddddddd-dddd-4ddd-8ddd-100000000001', report_date: yesterdayIso, ten: 'BN CHUAN CHIEU HOM QUA', doctor_id: 'doc_dongnh', is_deleted: false },
+      // Hôm nay đang bị dữ liệu trộn rác từ trước
+      { id: 'dddddddd-dddd-4ddd-8ddd-000000000002', patient_uid: 'dddddddd-dddd-4ddd-8ddd-100000000002', report_date: todayIso, ten: 'BN RAC BI TRON', doctor_id: 'doc_dongnh', is_deleted: false }
+    ];
+    const env = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
+    await env.sandbox.patientController.changeReportDate(yesterdayDMY);
+    assert.strictEqual(env.sandbox.patientController.patientList.length, 1);
+
+    const selected = new Set([env.sandbox.patientController.patientList[0].id]);
+    await env.sandbox.patientController.performSmartDailyRollover(1, yesterdayDMY, todayIso, true, selected);
+
+    assert.strictEqual(env.sandbox.patientController.patientList.length, 1, 'Chuyển ngày thủ công phải thay thế sạch dữ liệu bị trộn hôm nay');
+    assert.strictEqual(env.sandbox.patientController.patientList[0].ten, 'BN CHUAN CHIEU HOM QUA');
+    assert.strictEqual(env.sandbox.patientController.patientList[0].report_date, todayIso);
+    assert.strictEqual(db.find(r => r.ten === 'BN RAC BI TRON').is_deleted, true, 'Bản ghi rác bị trộn hôm nay phải bị soft-delete');
+    assert.strictEqual(db.find(r => r.report_date === yesterdayIso && r.ten === 'BN CHUAN CHIEU HOM QUA').is_deleted, false, 'Lịch sử hôm qua phải còn nguyên vẹn');
+    console.log('✓ Test 23: Chuyển ngày thủ công từ ngày cũ thay thế sạch dữ liệu bị trộn trên ngày hôm nay: PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 23 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

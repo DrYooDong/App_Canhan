@@ -1276,6 +1276,28 @@ class PatientController {
               });
 
               if (localFallback.length > 0) {
+                // Nếu cache cục bộ vô tình chứa nhiều mốc ngày cũ khác nhau, chỉ lấy ngày gần nhất
+                // (vẫn giữ nguyên các ca đã mang ngày hôm nay hoặc đang chờ đồng bộ offline)
+                let newestLocalOldDate = null;
+                localFallback.forEach(localP => {
+                  const lpIso = localP.report_date && window.supabaseService?.formatDateToISO
+                    ? window.supabaseService.formatDateToISO(localP.report_date)
+                    : null;
+                  if (lpIso && lpIso < todayIso && (!newestLocalOldDate || lpIso > newestLocalOldDate)) {
+                    newestLocalOldDate = lpIso;
+                  }
+                });
+                if (newestLocalOldDate) {
+                  localFallback = localFallback.filter(localP => {
+                    if (pendingSyncIds.has(localP.id)) return true;
+                    const lpIso = localP.report_date && window.supabaseService?.formatDateToISO
+                      ? window.supabaseService.formatDateToISO(localP.report_date)
+                      : null;
+                    if (!lpIso || lpIso >= todayIso) return true;
+                    return lpIso === newestLocalOldDate;
+                  });
+                }
+
                 const useDateSnapshot = !!window.supabaseService?.supportsPatientUidCol;
                 const nowIsoFb = new Date().toISOString();
                 const rolledFallback = localFallback.map(localP => {
@@ -7101,9 +7123,19 @@ class PatientController {
           await window.supabaseService.deletePatient(remId).catch(() => {});
         }
       }
-      // Đồng bộ danh sách ngày hôm nay và chờ hoàn tất để tránh đụng độ với syncWithCloudOnResume
+      if (manualTrigger) {
+        this.patientList.forEach(p => {
+          if (p?.id) {
+            window.supabaseService.clearDeletedTombstone?.(p.id);
+            window.supabaseService.clearPendingDelete?.(p.id);
+          }
+        });
+      }
+      // Chuyển ngày thủ công (từ modal): ghi đè sạch danh sách ngày hôm nay trong workspace hiện tại
+      // để không bị trộn lẫn với dữ liệu cũ/lỗi đã tồn tại trên ngày hôm nay (giữ nguyên vẹn lịch sử ngày cũ!).
+      // Chuyển ngày tự động (offline fallback): giữ isFullReplace: false để không đè ca mới từ thiết bị khác.
       const syncRes = await window.supabaseService.syncBatchPatients(this.patientList, todayIso, {
-        isFullReplace: false,
+        isFullReplace: !!manualTrigger,
         doctor,
         isAll
       }).catch(err => {
@@ -7112,7 +7144,7 @@ class PatientController {
       });
       if (syncRes && !syncRes.offlineSaved && !syncRes.error) {
         this.patientList.forEach(p => { delete p._isRolloverClone; });
-        if (Array.isArray(syncRes.data) && syncRes.data.length > 0) {
+        if (!manualTrigger && Array.isArray(syncRes.data) && syncRes.data.length > 0) {
           const existingIds = new Set(this.patientList.map(p => String(p.id).toLowerCase()));
           const existingUids = new Set(this.patientList.filter(p => p.patient_uid).map(p => String(p.patient_uid).toLowerCase()));
           const removedSet = new Set(removedTodayIds.map(id => String(id).toLowerCase()));

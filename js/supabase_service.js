@@ -202,6 +202,25 @@ class SupabaseService {
            !!nameMatch;
   }
 
+  _getDoctorRolloverKeys(patient) {
+    if (!patient) return ['doc_dongnh'];
+    const pDocId = String(patient.doctor_id || '').toLowerCase().trim();
+    const pDocNameRaw = String(patient.doctor_name || patient.handover_by || '').toLowerCase().trim();
+    if (
+      pDocId === 'doc_dongnh' ||
+      pDocId === 'dongnh' ||
+      /\bnguyễn hữu đông\b|\bnguyen huu dong\b/i.test(pDocNameRaw) ||
+      (!pDocId && !pDocNameRaw)
+    ) {
+      return ['doc_dongnh'];
+    }
+    const keys = [];
+    if (pDocId) keys.push(`id:${pDocId}`);
+    const normName = this._normalizeWorkspaceToken(pDocNameRaw);
+    if (normName) keys.push(`name:${normName}`);
+    return keys.length > 0 ? keys : ['doc_dongnh'];
+  }
+
   extractPayloadRecord(payload) {
     const hasNew = payload?.new && Object.keys(payload.new).length > 0;
     return hasNew ? payload.new : (payload?.old || null);
@@ -1614,8 +1633,14 @@ class SupabaseService {
       const isToday = (isoDate === this.formatDateToISO(new Date()));
       const clearedFlag = localStorage.getItem(this._getClearedDateKey(targetDoctor, !targetDoctor)) === isoDate ||
                           localStorage.getItem('medward_cleared_date_all') === isoDate;
+      // CHỈ chuyển ngày khi ngày hôm nay CHƯA được khởi tạo trong phạm vi này:
+      // - Phạm vi 1 bác sĩ (targetDoctor != null): chỉ chạy khi hôm nay CHƯA có bất kỳ bản ghi nào của bác sĩ đó
+      //   (nếu hôm nay đã có dữ liệu — kể cả sau khi rollover, nạp đè HIS/Excel, hay xóa trắng — tuyệt đối KHÔNG trộn thêm ca ngày cũ!)
+      // - Phạm vi Toàn Khoa (targetDoctor == null): chạy khi hôm nay trống, hoặc kiểm tra 1 lần/phiên cho bác sĩ khác chưa có bản ghi hôm nay
       const shouldCheckRollover = isToday && !clearedFlag && (
-        !this._rolloverCheckedScopes.has(scopeKey) || (activeToday.length === 0 && !hasDeletedToday)
+        targetDoctor
+          ? (matchedTodayAll.length === 0)
+          : (allToday.length === 0 || !this._rolloverCheckedScopes.has(scopeKey))
       );
 
       let mergedResult = [...activeToday];
@@ -1623,14 +1648,15 @@ class SupabaseService {
 
       if (shouldCheckRollover) {
         try {
-          // Lấy lịch sử gần nhất (không lọc is_deleted/is_discharged trước khi gom theo patient_uid)
-          // để biết trạng thái MỚI NHẤT của từng người bệnh -> KHÔNG hồi sinh ca đã ra viện / đã xóa / đã chuyển BS!
+          // Lấy lịch sử các ngày trước isoDate, sắp xếp theo ngày mới nhất trước (không lọc is_deleted/is_discharged
+          // để nhận diện chính xác ngày làm việc gần nhất & trạng thái mới nhất của từng người bệnh)
           const { data: latestHistory, error: latestErr } = await this.client
             .from('patients')
             .select('*')
             .lt('report_date', isoDate)
             .order('report_date', { ascending: false })
             .order('sort_order', { ascending: true })
+            .order('updated_at', { ascending: false })
             .limit(1000);
 
           if (!latestErr && latestHistory && latestHistory.length > 0) {
@@ -1643,45 +1669,122 @@ class SupabaseService {
             if (!('patient_uid' in latestHistory[0])) {
               this.supportsPatientUidCol = false;
             }
-            // Bước 1: Xác định bản ghi MỚI NHẤT của từng người bệnh xuyên suốt các ngày
-            const latestByUid = new Map();
-            for (const p of latestHistory) {
-              const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id).toLowerCase() : null;
-              if (key && !latestByUid.has(key)) {
-                latestByUid.set(key, p);
-              }
-            }
+
             const recordExcludedUid = (p) => {
               if (!p) return;
               if (p.patient_uid) excludedHistoricalUids.add(String(p.patient_uid).toLowerCase());
               if (p.id) excludedHistoricalUids.add(String(p.id).toLowerCase());
             };
-            // Bước 2: Chỉ chuyển sang ngày mới những ca mà bản ghi MỚI NHẤT vẫn đang điều trị,
-            // CHƯA có mặt trong ngày hôm nay (theo patient_uid/id), và thuộc đúng workspace bác sĩ
-            const matchedRecent = Array.from(latestByUid.values()).filter(p => {
-              if (!p) return false;
-              const isClosed = p.is_deleted === true || p.is_discharged === true || p.handover_status === 'discharged';
-              if (isClosed) {
-                recordExcludedUid(p);
-                return false;
+
+            // Bước 1: Xác định bản ghi MỚI NHẤT của từng người bệnh (theo patient_uid/id) xuyên suốt lịch sử
+            // để biết chắc ca đó có bị cho ra viện / xóa / chuyển sang BS khác ở một ngày mới hơn hay không
+            const latestByUid = new Map();
+            for (const p of latestHistory) {
+              const key = (p && (p.patient_uid || p.id)) ? String(p.patient_uid || p.id).toLowerCase() : null;
+              if (!key) continue;
+              const prev = latestByUid.get(key);
+              if (!prev) {
+                latestByUid.set(key, p);
+              } else {
+                const pDate = p.report_date ? this.formatDateToISO(p.report_date) : '';
+                const prevDate = prev.report_date ? this.formatDateToISO(prev.report_date) : '';
+                if (pDate > prevDate) {
+                  latestByUid.set(key, p);
+                } else if (pDate === prevDate) {
+                  const pTime = new Date(p.updated_at || p.client_updated_at || 0).getTime();
+                  const prevTime = new Date(prev.updated_at || prev.client_updated_at || 0).getTime();
+                  if (pTime > prevTime) latestByUid.set(key, p);
+                }
               }
-              if (deletedTombstones.has(p.id) || pendingDeleteIds.has(p.id)) {
-                recordExcludedUid(p);
-                return false;
+            }
+
+            // Bước 2: Xác định ĐÚNG 1 NGÀY LÀM VIỆC GẦN NHẤT (latestSourceDate < isoDate) trong phạm vi hiện tại
+            // TUYỆT ĐỐI KHÔNG gom/trộn người bệnh từ nhiều ngày cũ khác nhau (VD: 21/12, 22/12 trộn chung với 23/12 -> 24/12)!
+            // Xét toàn bộ bản ghi của phạm vi (gồm cả is_deleted & is_discharged) để xác định đúng ngày hoạt động cuối cùng.
+            let latestSourceDate = null;
+            for (const p of latestHistory) {
+              if (!p || !p.report_date) continue;
+              if (targetDoctor && !this.matchesDoctorWorkspace(p, targetDoctor)) continue;
+              const rowDateIso = this.formatDateToISO(p.report_date);
+              if (!rowDateIso || rowDateIso >= isoDate) continue;
+              if (!latestSourceDate || rowDateIso > latestSourceDate) {
+                latestSourceDate = rowDateIso;
               }
-              const uidKey = p.patient_uid ? String(p.patient_uid).toLowerCase() : null;
-              const idKey = p.id ? String(p.id).toLowerCase() : null;
-              if ((uidKey && todayKnownUids.has(uidKey)) || (idKey && todayKnownUids.has(idKey))) {
-                recordExcludedUid(p);
-                return false;
+            }
+
+            // Trong chế độ Toàn Khoa khi hôm nay đã có dữ liệu của một số bác sĩ:
+            // KHÔNG rollover lại cho những bác sĩ đã có bản ghi ngày hôm nay (tránh hồi sinh ca họ đã xóa/thay thế HIS hôm nay)
+            const todayDoctorBuckets = new Set();
+            if (!targetDoctor && allToday.length > 0) {
+              for (const row of allToday) {
+                for (const bk of this._getDoctorRolloverKeys(row)) {
+                  todayDoctorBuckets.add(bk);
+                }
               }
-              const belongs = targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
-              if (!belongs) {
-                recordExcludedUid(p);
-                return false;
+            }
+
+            // Bước 3: CHỈ chuyển sang ngày mới các ca ĐANG ĐIỀU TRỊ thuộc ĐÚNG ngày làm việc gần nhất (latestSourceDate)
+            // Mọi bản ghi thuộc các ngày cũ hơn (rowDateIso < latestSourceDate) đều bị bỏ qua để không trộn lẫn nhiều ngày!
+            const seenSourceUids = new Set();
+            const keptUids = new Set();
+            const keptIds = new Set();
+            const matchedRecent = [];
+
+            if (latestSourceDate) {
+              for (const p of latestHistory) {
+                if (!p || !p.report_date) continue;
+                const rowDateIso = this.formatDateToISO(p.report_date);
+                if (rowDateIso !== latestSourceDate) continue;
+
+                const belongs = targetDoctor ? this.matchesDoctorWorkspace(p, targetDoctor) : true;
+                if (!belongs) continue;
+
+                const uidKey = (p.patient_uid || p.id) ? String(p.patient_uid || p.id).toLowerCase() : null;
+                if (uidKey) {
+                  if (seenSourceUids.has(uidKey)) continue;
+                  seenSourceUids.add(uidKey);
+                }
+
+                const latestState = (uidKey && latestByUid.get(uidKey)) || p;
+                const latestBelongs = targetDoctor ? this.matchesDoctorWorkspace(latestState, targetDoctor) : true;
+                const isClosed =
+                  p.is_deleted === true || p.is_discharged === true || p.handover_status === 'discharged' ||
+                  latestState.is_deleted === true || latestState.is_discharged === true || latestState.handover_status === 'discharged';
+                if (isClosed || !latestBelongs) continue;
+
+                if (deletedTombstones.has(p.id) || pendingDeleteIds.has(p.id) ||
+                    deletedTombstones.has(latestState.id) || pendingDeleteIds.has(latestState.id)) {
+                  continue;
+                }
+
+                const pUidKey = p.patient_uid ? String(p.patient_uid).toLowerCase() : null;
+                const pIdKey = p.id ? String(p.id).toLowerCase() : null;
+                if ((pUidKey && todayKnownUids.has(pUidKey)) || (pIdKey && todayKnownUids.has(pIdKey))) {
+                  continue;
+                }
+
+                if (!targetDoctor && todayDoctorBuckets.size > 0) {
+                  const docKeys = this._getDoctorRolloverKeys(p);
+                  if (docKeys.some(k => todayDoctorBuckets.has(k))) {
+                    continue;
+                  }
+                }
+
+                matchedRecent.push(p);
+                if (pUidKey) keptUids.add(pUidKey);
+                if (pIdKey) keptIds.add(pIdKey);
               }
-              return true;
-            });
+            }
+
+            // Đánh dấu mọi bản ghi lịch sử KHÔNG được chuyển ngày (ngày cũ hơn, đã ra viện, đã xóa, khác BS)
+            // để localStorage fallback trên thiết bị khác không hồi sinh chúng
+            for (const p of latestHistory) {
+              if (!p) continue;
+              const pUidKey = p.patient_uid ? String(p.patient_uid).toLowerCase() : null;
+              const pIdKey = p.id ? String(p.id).toLowerCase() : null;
+              if ((pUidKey && keptUids.has(pUidKey)) || (pIdKey && keptIds.has(pIdKey))) continue;
+              recordExcludedUid(p);
+            }
 
             if (matchedRecent.length > 0) {
               const nowIso = new Date().toISOString();
@@ -2324,6 +2427,10 @@ class SupabaseService {
                     rec.id = existingId;
                     if (rawSources[i]) rawSources[i].id = existingId;
                     this.clearPendingSync(oldId);
+                    if (options?.isFullReplace) {
+                      this.clearDeletedTombstone(existingId);
+                      this.clearPendingDelete(existingId);
+                    }
                     this.recentlySavedPatientIds.set(existingId, Date.now());
                   }
                 }
@@ -2590,6 +2697,10 @@ class SupabaseService {
 
       if (staleRefreshedCount > 0) {
         this._refreshLocalViewAfterStaleMerge();
+      }
+
+      if (deduplicatedRecords.length > 0 || options?.isFullReplace) {
+        this._rolloverCheckedScopes.add(this._getFetchScopeKey(isoDate, isAllScope ? null : targetDoctor));
       }
 
       this.batchSyncLock = false;
