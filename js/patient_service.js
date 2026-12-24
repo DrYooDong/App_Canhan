@@ -362,6 +362,7 @@ class PatientController {
   // TỰ ĐỘNG ĐỒNG BỘ 2 CHIỀU KHI THỨC DẬY / MỞ LẠI APP / MẠNG PHỤC HỒI
   // ==============================================================================
   async syncWithCloudOnResume(showToast = false) {
+    if (window.authController && !window.authController.isLoggedIn) return;
     if (!window.supabaseService || !window.supabaseService.isCloudEnabled) return;
 
     // Chống chạy song song (visibilitychange + pageshow + online cùng kích hoạt) -> gộp vào 1 lần đồng bộ
@@ -849,8 +850,17 @@ class PatientController {
           }
 
           if (isLocallyDirty) {
-            window.supabaseService?.backupConflictedLocalPatient?.(oldP, newRecord, 'realtime_cloud_wins');
+            this.backupConflictedLocalPatient(oldP, newRecord);
             window.supabaseService?.clearPendingSync?.(newRecord.id);
+            if (window.showToast) {
+              window.showToast({
+                title: '⚠️ XUNG ĐỘT REALTIME',
+                message: `Ca ${newRecord.ten || oldP.ten || 'người bệnh'} đã được thiết bị khác cập nhật mới hơn. Đã nhận bản Cloud và sao lưu bản sửa tạm vào máy (medward_sync_conflicts_v1).`,
+                type: 'critical',
+                icon: '⚠️',
+                duration: 8000
+              });
+            }
           }
 
           this.patientList[idx] = this.mergeCloudPatientWithLocalClinicalDates(this.patientList[idx], newRecord);
@@ -955,6 +965,27 @@ class PatientController {
     }
     const safeDate = cleanDate.replace(/[\/\-\.]/g, '_');
     return `${base}_${safeDate}`;
+  }
+
+  getLastActiveDateKey(docId = null) {
+    let resolvedId = docId;
+    if (!resolvedId) {
+      const eff = this.getEffectiveDoctor();
+      resolvedId = eff.isAll ? 'all' : (eff.doctor?.id || 'doc_dongnh');
+    }
+    return `medward_last_active_date_${resolvedId}`;
+  }
+
+  getLastActiveDate(docId = null) {
+    const perDoc = localStorage.getItem(this.getLastActiveDateKey(docId));
+    if (perDoc) return perDoc;
+    return localStorage.getItem('medward_last_active_date');
+  }
+
+  setLastActiveDate(isoDate, docId = null) {
+    if (!isoDate) return;
+    localStorage.setItem(this.getLastActiveDateKey(docId), isoDate);
+    localStorage.setItem('medward_last_active_date', isoDate);
   }
 
   getEffectiveDoctor() {
@@ -1125,7 +1156,7 @@ class PatientController {
               }
             }
             if (isTodayAll) {
-              localStorage.setItem('medward_last_active_date', reqIsoAll);
+              this.setLastActiveDate(reqIsoAll, 'all');
             }
           }
         } catch (err) {
@@ -1333,7 +1364,7 @@ class PatientController {
             data = matched;
             if (isToday) {
               localStorage.setItem(this.getDoctorSpaceKey(doctor.id), JSON.stringify(matched));
-              localStorage.setItem('medward_last_active_date', todayIso);
+              this.setLastActiveDate(todayIso, doctor.id);
             } else {
               localStorage.setItem(this.getDoctorSpaceKey(doctor.id, reqDate), JSON.stringify(matched));
             }
@@ -3145,7 +3176,11 @@ class PatientController {
         if (d?.id) partitionMap[d.id] = [];
       });
       this.patientList.forEach(p => {
-        const dId = p.doctor_id || p.handover_by_id || 'doc_dongnh';
+        let matchedDoc = null;
+        if (window.supabaseService?.matchesDoctorWorkspace) {
+          matchedDoc = allDocs.find(d => window.supabaseService.matchesDoctorWorkspace(p, d)) || null;
+        }
+        const dId = matchedDoc?.id || p.doctor_id || p.handover_by_id || 'doc_dongnh';
         if (!partitionMap[dId]) partitionMap[dId] = [];
         partitionMap[dId].push(p);
       });
@@ -3156,18 +3191,22 @@ class PatientController {
         localStorage.setItem(this.getDoctorSpaceKey(dId, this.currentDate), JSON.stringify(partitionMap[dId]));
       });
     } else {
+      // Chỉ lưu vào không gian riêng những ca thuộc bác sĩ hiện tại (tránh lưu nhầm ca vừa chuyển sang BS khác qua quickAssignDoctor)
+      const scopedList = window.supabaseService?.matchesDoctorWorkspace
+        ? this.patientList.filter(p => !p?.doctor_id || window.supabaseService.matchesDoctorWorkspace(p, doctor))
+        : this.patientList;
       const key = this.getDoctorSpaceKey(doctor.id);
       if (isToday) {
-        localStorage.setItem(key, JSON.stringify(this.patientList));
+        localStorage.setItem(key, JSON.stringify(scopedList));
         if (doctor.id === 'doc_dongnh' || window.authController?.isDongAdmin?.(doctor)) {
-          localStorage.setItem(CONFIG.STORAGE_KEYS.PATIENT_DATA, JSON.stringify(this.patientList));
+          localStorage.setItem(CONFIG.STORAGE_KEYS.PATIENT_DATA, JSON.stringify(scopedList));
         }
       }
-      localStorage.setItem(this.getDoctorSpaceKey(doctor.id, this.currentDate), JSON.stringify(this.patientList));
+      localStorage.setItem(this.getDoctorSpaceKey(doctor.id, this.currentDate), JSON.stringify(scopedList));
     }
-    // Ghi nhớ mốc ngày hoạt động gần nhất (trừ khi caller yêu cầu hoãn để không chặn auto-rollover offline)
+    // Ghi nhớ mốc ngày hoạt động gần nhất theo từng tài khoản (trừ khi caller yêu cầu hoãn để không chặn auto-rollover offline)
     if (isToday && options.updateLastActiveDate !== false) {
-      localStorage.setItem('medward_last_active_date', this.getTodayIso());
+      this.setLastActiveDate(this.getTodayIso(), isAll ? 'all' : doctor.id);
     }
     this.updateStorageHudUI();
   }
@@ -3349,6 +3388,21 @@ class PatientController {
 
   async switchWorkspaceDoctor(docId) {
     await this.flushPendingAutoSaves();
+    // Xóa toàn bộ trạng thái RAM tạm của không gian trước (tránh Ctrl+Z / patch Realtime / bộ lọc bị rò sang tài khoản mới)
+    this.undoStack = [];
+    this.pendingRealtimePatches = [];
+    this._inlineEditBefore = new Map();
+    this._pendingModalRender = false;
+    this.collapsedRooms = new Set();
+    this.currentFilterQuery = '';
+    this.activeMobileFilter = 'all';
+    const deskSearch = document.getElementById('searchInput');
+    if (deskSearch) deskSearch.value = '';
+    const mobSearch = document.getElementById('mobileSearchInput');
+    if (mobSearch) mobSearch.value = '';
+    const clearSearchBtn = document.getElementById('btnDesktopClearSearch');
+    if (clearSearchBtn) clearSearchBtn.style.display = 'none';
+
     const activeDoc = window.authController?.getActiveDoctor?.() || CONFIG.DEFAULT_DEMO_DOCTOR;
     const isAdmin = window.authController?.isDongAdmin?.(activeDoc);
 
@@ -7045,7 +7099,7 @@ class PatientController {
     const todayDMY = this.getTodayDMY();
 
     if (!this.patientList || this.patientList.length === 0) {
-      localStorage.setItem('medward_last_active_date', todayIso);
+      this.setLastActiveDate(todayIso);
       return;
     }
 
@@ -7107,7 +7161,7 @@ class PatientController {
     });
 
     // Cập nhật mốc ngày hoạt động & DOM trước khi lưu cache cục bộ để không ghi đè cache ngày cũ
-    localStorage.setItem('medward_last_active_date', todayIso);
+    this.setLastActiveDate(todayIso);
     this.syncDateDisplayToToday();
 
     // Cập nhật danh sách ngày hôm nay
@@ -7197,9 +7251,9 @@ class PatientController {
     }
 
     const todayIso = this.getTodayIso();
-    const lastActive = localStorage.getItem('medward_last_active_date');
+    const lastActive = this.getLastActiveDate();
     if (!lastActive) {
-      localStorage.setItem('medward_last_active_date', todayIso);
+      this.setLastActiveDate(todayIso);
       return;
     }
 
@@ -7213,7 +7267,7 @@ class PatientController {
         return !pIso || pIso !== todayIso;
       });
       if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client && !hasLegacyDateRow) {
-        localStorage.setItem('medward_last_active_date', todayIso);
+        this.setLastActiveDate(todayIso);
         return;
       }
 
@@ -7247,7 +7301,7 @@ class PatientController {
   async _checkMidnightRolloverImpl() {
     const todayIso = this.getTodayIso();
     const todayDMY = this.getTodayDMY();
-    const lastActive = localStorage.getItem('medward_last_active_date');
+    const lastActive = this.getLastActiveDate();
     if (lastActive && lastActive !== todayIso) {
       console.log(`⏰ [Midnight Watcher] Vừa qua 0h sang ngày mới: ${lastActive} ➔ ${todayIso}`);
       const d1 = new Date(lastActive);
@@ -7270,7 +7324,7 @@ class PatientController {
           const reloadRes = await this.reloadFromSource(false, todayDMY);
           if (reloadRes?.fromCloud) {
             rolledViaCloud = true;
-            localStorage.setItem('medward_last_active_date', todayIso);
+            this.setLastActiveDate(todayIso);
             if (window.showToast) {
               window.showToast({
                 title: '🌅 ĐÃ SANG NGÀY MỚI',
@@ -11466,11 +11520,22 @@ class PatientController {
       const maNb = String(raw?.ma_nb || '').trim();
       const clinicalDates = {};
       if (maNb) clinicalDates.his_ma_nb = maNb;
-      if (raw?.ngay_nhap_vien) clinicalDates.admission_date = String(raw.ngay_nhap_vien).trim();
+      if (raw?.ngay_nhap_vien) clinicalDates.ngay_nhap_vien = String(raw.ngay_nhap_vien).trim();
 
       let chanDoan = String(raw?.chan_doan || '').trim();
       if (chanDoan && (chanDoan === maNb || /^\[?mã\s*nb/i.test(chanDoan))) {
         chanDoan = '';
+      }
+
+      const rawDocName = String(raw?.doctor_name || (!isAll && doctor?.full_name ? doctor.full_name : '')).trim();
+      let resolvedDocId = !isAll && doctor?.id ? doctor.id : '';
+      if (!resolvedDocId && rawDocName && window.supabaseService?.matchesDoctorWorkspace) {
+        const knownDocs = window.authController?.getKnownDoctors?.() || [];
+        const matchedDoc = knownDocs.find(d => window.supabaseService.matchesDoctorWorkspace({ doctor_name: rawDocName }, d));
+        if (matchedDoc?.id) resolvedDocId = matchedDoc.id;
+      }
+      if (!resolvedDocId) {
+        resolvedDocId = doctor?.id || 'doc_dongnh';
       }
 
       const item = {
@@ -11494,8 +11559,8 @@ class PatientController {
         handover_issues: '',
         handover_actions: '',
         handover_by: '',
-        doctor_name: String(raw?.doctor_name || (!isAll && doctor?.full_name ? doctor.full_name : '')).trim(),
-        doctor_id: !isAll && doctor?.id ? doctor.id : '',
+        doctor_name: rawDocName,
+        doctor_id: resolvedDocId,
         sort_order: idx,
         is_discharged: false,
         is_deleted: false,

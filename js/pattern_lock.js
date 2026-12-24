@@ -354,7 +354,7 @@ class PatternLockController {
   }
 
   // Xử lý kiểm tra mở khóa trên màn hình đăng nhập chính
-  handleGatePointerUp() {
+  async handleGatePointerUp() {
     if (this._isUnlocking) return;
     const statusEl = document.getElementById('gatePatternStatus');
     const svg = document.getElementById('patternLockSvg');
@@ -396,6 +396,36 @@ class PatternLockController {
     const isValid = (patternCode === docSavedPattern);
 
     if (isValid) {
+      // Nếu bật Cloud nhưng chưa có phiên Supabase Auth cho đúng tài khoản này (VD: vừa đăng xuất hoặc đổi sang BS khác)
+      // và không có PIN cục bộ -> yêu cầu mở khóa bằng PIN 1 lần để thiết lập phiên đồng bộ Cloud (tránh rơi vào RLS 42501)
+      if (window.supabaseService?.isCloudEnabled && window.supabaseService?.client && !selectedDoc.pin) {
+        let hasMatchingCloudSession = false;
+        try {
+          const { data: { session } } = await window.supabaseService.client.auth.getSession();
+          if (session && !session.user?.is_anonymous) {
+            const sessEmail = String(session.user?.email || '').toLowerCase().trim();
+            const rawEmail = String(selectedDoc.email || '').toLowerCase().trim();
+            const expectedEmail = (rawEmail && rawEmail.includes('@') && !rawEmail.endsWith('@medward.local'))
+              ? rawEmail
+              : (selectedDoc.username ? window.supabaseService.usernameToEmail(selectedDoc.username).toLowerCase() : '');
+            hasMatchingCloudSession = !expectedEmail || !sessEmail || sessEmail === expectedEmail;
+          }
+        } catch (e) {}
+
+        if (!hasMatchingCloudSession) {
+          if (statusEl) {
+            statusEl.className = 'gate-pattern-status error';
+            statusEl.innerText = `🔑 Hình vẽ đúng! Hãy nhập mã PIN 1 lần cho "${selectedDoc.full_name}" để khôi phục đồng bộ Cloud (các lần khóa màn hình sau dùng hình vẽ bình thường).`;
+          }
+          if (this._gateResetTimer) clearTimeout(this._gateResetTimer);
+          this._gateResetTimer = setTimeout(() => {
+            this.reset();
+            window.authController?.switchGateMode?.('pin');
+          }, 1800);
+          return;
+        }
+      }
+
       this._isUnlocking = true;
       // Mở khóa thành công cho đúng tài khoản đang chọn!
       if (statusEl) {

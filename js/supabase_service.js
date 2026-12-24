@@ -157,7 +157,9 @@ class SupabaseService {
     if (!patient) return false;
     if (!doctor) return true;
     const docId = String(doctor.id || '').toLowerCase().trim();
+    const docProfileUuid = String(doctor.profile_uuid || '').toLowerCase().trim();
     const docUsername = String(doctor.username || '').toLowerCase().trim();
+    const docUsernameId = docUsername ? `doc_${docUsername}` : '';
     const docNameRaw = String(doctor.full_name || '').toLowerCase().trim();
     const docNameNorm = this._normalizeWorkspaceToken(docNameRaw);
     const isDongTarget = this.isDongDoctor(doctor);
@@ -168,17 +170,50 @@ class SupabaseService {
     const pDocNameRaw = String(patient.doctor_name || patient.handover_by || '').toLowerCase().trim();
     const pDocNameNorm = this._normalizeWorkspaceToken(pDocNameRaw);
 
+    const matchesDocId = !!(
+      pDocId && (
+        (docId && pDocId === docId) ||
+        (docProfileUuid && pDocId === docProfileUuid) ||
+        (docUsername && (pDocId === docUsername || pDocId === docUsernameId)) ||
+        (isDongTarget && pDocId === 'doc_dongnh')
+      )
+    );
+
+    const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const nameMatch = !!(docNameNorm && pDocNameNorm && (
+      pDocNameNorm === docNameNorm ||
+      pDocNameRaw === docNameRaw
+    ));
+
+    // Tương thích ngược: tài khoản tạo ở phiên bản cũ (doctor_id dạng doc_<timestamp>) vẫn khớp đúng giữa các thiết bị
+    // miễn là ID đó không thuộc một bác sĩ khác trong danh bạ và họ tên chuẩn hóa trùng khớp
+    let isLegacyTimestampIdForSameDoctor = false;
+    if (pDocId && !matchesDocId && nameMatch && !isDongTarget && pDocId !== 'doc_dongnh' && pDocId !== 'dongnh') {
+      const knownDocs = (typeof window !== 'undefined' && window.authController?.getKnownDoctors?.()) || [];
+      const belongsToOtherKnownDoc = knownDocs.some(d => {
+        if (!d) return false;
+        const kId = String(d.id || '').toLowerCase().trim();
+        const kUser = String(d.username || '').toLowerCase().trim();
+        const kUuid = String(d.profile_uuid || '').toLowerCase().trim();
+        const isSelf = (docId && kId === docId) || (docUsername && kUser === docUsername) || (docProfileUuid && kUuid === docProfileUuid);
+        if (isSelf) return false;
+        return pDocId === kId || (kUser && (pDocId === kUser || pDocId === `doc_${kUser}`)) || (kUuid && pDocId === kUuid);
+      });
+      if (!belongsToOtherKnownDoc && /^doc_[a-z0-9]{6,12}$/.test(pDocId)) {
+        isLegacyTimestampIdForSameDoctor = true;
+      }
+    }
+
     // Nếu bệnh nhân đã có doctor_id tường minh trỏ sang một bác sĩ KHÁC -> không khớp bằng user_id / handover_by_id cũ
     const hasExplicitOtherDocId = !!(
       pDocId &&
-      pDocId !== docId &&
-      (!docUsername || pDocId !== docUsername) &&
-      !(isDongTarget && pDocId === 'doc_dongnh')
+      !matchesDocId &&
+      !isLegacyTimestampIdForSameDoctor
     );
 
     if (isDongTarget) {
       if (hasExplicitOtherDocId) return false;
-      return pDocId === 'doc_dongnh' ||
+      return matchesDocId ||
              (docId && (pDocId === docId || pUserId === docId)) ||
              /\bnguyễn hữu đông\b|\bnguyen huu dong\b/i.test(pDocNameRaw) ||
              (!pDocNameRaw && !pDocId);
@@ -186,18 +221,16 @@ class SupabaseService {
 
     if (hasExplicitOtherDocId) return false;
 
-    const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const nameMatch = docNameNorm && pDocNameNorm && (
-      pDocNameNorm === docNameNorm ||
-      pDocNameRaw === docNameRaw
-    );
     const userMatch = docUsername && (
       pDocId === docUsername ||
+      pDocId === docUsernameId ||
       pDocNameRaw === docUsername ||
       (docUsername.length >= 3 && new RegExp(`(?:^|[^a-z0-9])${escapeRx(docUsername)}(?:$|[^a-z0-9])`, 'i').test(pDocNameRaw))
     );
 
-    return (docId && (pDocId === docId || (!pDocId && (pUserId === docId || pHandoverId === docId)))) ||
+    return matchesDocId ||
+           isLegacyTimestampIdForSameDoctor ||
+           (docId && !pDocId && (pUserId === docId || pHandoverId === docId)) ||
            !!userMatch ||
            !!nameMatch;
   }
@@ -474,7 +507,7 @@ class SupabaseService {
     const msg = String(err.message || err.details || err || '').trim();
     const lower = msg.toLowerCase();
     if (code === '42501' || lower.includes('permission denied') || lower.includes('row-level security')) {
-      return 'Chưa có phiên xác thực Supabase (RLS 42501). Hãy bật Anonymous sign-ins hoặc tắt Confirm email trên Supabase Dashboard.';
+      return 'Chưa có phiên xác thực Supabase (RLS 42501). Hãy tắt "Confirm email" trên Supabase Dashboard (Authentication → Providers → Email) và mở khóa lại bằng mã PIN.';
     }
     if (code === 'PGRST102' || lower.includes('all object keys must match')) {
       return 'Cấu trúc dữ liệu đồng bộ không đồng nhất (PGRST102).';
@@ -483,7 +516,7 @@ class SupabaseService {
       return 'Xung đột khóa duy nhất bản ghi ngày làm việc (23505).';
     }
     if (lower.includes('anonymous sign-ins are disabled') || lower.includes('email not confirmed')) {
-      return 'Supabase Auth đang tắt Anonymous sign-ins và bật Confirm email.';
+      return 'Supabase Auth đang bật "Confirm email" — hãy tắt trong Authentication → Providers → Email để tài khoản mới tự nhận phiên đồng bộ.';
     }
     if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('offline')) {
       return 'Mất kết nối mạng tới Supabase Cloud.';
@@ -548,7 +581,7 @@ class SupabaseService {
       const sessionPin = (() => {
         try { return sessionStorage.getItem('medward_session_pin') || ''; } catch (e) { return ''; }
       })();
-      const cleanPin = String(pin || sessionPin || localStorage.getItem('medward_doctor_pin') || targetDoc?.pin || '').trim();
+      const cleanPin = String(pin || sessionPin || targetDoc?.pin || '').trim();
       let authFailHint = null;
 
       if (authEmail && cleanPin) {
@@ -596,7 +629,7 @@ class SupabaseService {
           return signUpData.session;
         }
         if (!signUpErr && signUpData?.user && !signUpData?.session) {
-          authFailHint = new Error('Email not confirmed: cần tắt Confirm email hoặc bật Allow anonymous sign-ins trên Supabase Dashboard.');
+          authFailHint = new Error('Email not confirmed: cần tắt Confirm email trong Supabase Dashboard (Authentication → Providers → Email).');
         } else if (signUpErr) {
           authFailHint = signUpErr;
         }
@@ -1258,22 +1291,35 @@ class SupabaseService {
           error = fallbackRes.error;
         }
         if (!error && data && data.length > 0) {
+          // Loại bỏ các tài khoản từng đồng bộ Cloud (có profile_uuid) nhưng đã bị Admin xóa trên Cloud
+          const cloudUuids = new Set(data.map(p => String(p.id || '').toLowerCase()).filter(Boolean));
+          const cloudUsernames = new Set(data.map(p => String(p.username || '').toLowerCase().trim()).filter(Boolean));
+          docs = docs.filter(d => {
+            if (!d) return false;
+            if (this.isDongDoctor(d)) return true;
+            if (!d.profile_uuid) return true; // Tài khoản tạo cục bộ chưa đồng bộ Cloud -> giữ nguyên
+            const dUuid = String(d.profile_uuid).toLowerCase();
+            const dUser = String(d.username || '').toLowerCase().trim();
+            return cloudUuids.has(dUuid) || (dUser && cloudUsernames.has(dUser));
+          });
+
           data.forEach(p => {
             const isDong = this.isDongDoctor(p);
+            const cleanCloudUser = String(p.username || '').toLowerCase().trim();
             const existingIdx = docs.findIndex(d =>
               d.id === p.id ||
               d.profile_uuid === p.id ||
-              (p.username && d.username === p.username) ||
-              (p.email && d.email === p.email) ||
+              (cleanCloudUser && String(d.username || '').toLowerCase().trim() === cleanCloudUser) ||
+              (p.email && d.email && String(d.email).toLowerCase().trim() === String(p.email).toLowerCase().trim()) ||
               (isDong && (d.id === 'doc_dongnh' || d.username === 'dongnh'))
             );
             const preservedId = existingIdx >= 0 && docs[existingIdx]?.id
               ? docs[existingIdx].id
-              : (isDong ? 'doc_dongnh' : (p.username ? `doc_${p.username}` : (p.id || `doc_${Date.now()}`)));
+              : (isDong ? 'doc_dongnh' : (cleanCloudUser ? `doc_${cleanCloudUser}` : (p.id || `doc_${Date.now()}`)));
             const docObj = {
               id: preservedId,
               profile_uuid: p.id || null,
-              username: p.username || (p.email ? p.email.split('@')[0] : 'bs'),
+              username: cleanCloudUser || (p.email ? p.email.split('@')[0].toLowerCase() : 'bs'),
               email: p.email || (existingIdx >= 0 ? docs[existingIdx].email : '') || '',
               full_name: p.full_name || 'Bác sĩ điều trị',
               title: p.title || 'Bác sĩ điều trị',
@@ -2961,11 +3007,13 @@ class SupabaseService {
   async setWorkDayStatus(dateStr, status = 'active', totalPatients = 0) {
     if (!this.isCloudEnabled || !this.client) return;
     const isoDate = this.formatDateToISO(dateStr);
+    const activeDoc = window.authController?.getActiveDoctor?.();
+    const dept = activeDoc?.department || 'Khoa Nhiễm';
     try {
       await this.ensureSession();
       await this.client.from('work_days').upsert({
         report_date: isoDate,
-        department: 'Khoa Nhiễm',
+        department: dept,
         status: status,
         total_patients: totalPatients,
         updated_at: new Date().toISOString()

@@ -1044,7 +1044,83 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 23: Chuyển ngày thủ công từ ngày cũ thay thế sạch dữ liệu bị trộn trên ngày hôm nay: PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 23 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
+  // TEST 24: Đa tài khoản — khớp doctor_id nhất quán (doc_<username> & legacy doc_<timestamp>), dọn tài khoản đã xóa trên Cloud, khóa sync khi lock, reset undo khi đổi workspace, backup xung đột Realtime
+  {
+    const docNewDevA = { id: 'doc_m9x7abc1', username: 'bsan', full_name: 'BS. Nguyễn Văn An', role: 'doctor' };
+    const docNewDevB = { id: 'doc_bsan', username: 'bsan', full_name: 'BS. Nguyễn Văn An', role: 'doctor' };
+    const db = [
+      { id: 'eeeeeeee-eeee-4eee-8eee-000000000001', report_date: todayIso, ten: 'BN CUA BS AN TU MAY A', doctor_id: 'doc_m9x7abc1', doctor_name: 'BS. Nguyễn Văn An', is_deleted: false, version: 1, updated_at: new Date().toISOString() },
+      { id: 'eeeeeeee-eeee-4eee-8eee-000000000002', report_date: todayIso, ten: 'BN CUA BS AN TU MAY B', doctor_id: 'doc_bsan', doctor_name: 'BS. Nguyễn Văn An', is_deleted: false, version: 1, updated_at: new Date().toISOString() },
+      { id: 'eeeeeeee-eeee-4eee-8eee-000000000003', report_date: todayIso, ten: 'BN CUA BS DONG', doctor_id: 'doc_dongnh', doctor_name: docA.full_name, is_deleted: false, version: 1, updated_at: new Date().toISOString() }
+    ];
+
+    const envDevA = await createSettledAppEnv(db, docNewDevA);
+    const envDevB = await createSettledAppEnv(db, docNewDevB);
+
+    await envDevA.sandbox.patientController.reloadFromSource(false);
+    await envDevB.sandbox.patientController.reloadFromSource(false);
+    assert.strictEqual(envDevA.sandbox.patientController.patientList.length, 2, 'Máy A (ID legacy) phải thấy cả 2 ca của BS An, không lẫn BS Đông');
+    assert.strictEqual(envDevB.sandbox.patientController.patientList.length, 2, 'Máy B (doc_<username>) phải thấy cả 2 ca của BS An, không lẫn BS Đông');
+
+    // Khóa màn hình -> syncWithCloudOnResume không được chạy
+    envDevB.sandbox.authController.isLoggedIn = false;
+    db.push({ id: 'eeeeeeee-eeee-4eee-8eee-000000000004', report_date: todayIso, ten: 'BN MOI KHI KHOA', doctor_id: 'doc_bsan', doctor_name: 'BS. Nguyễn Văn An', is_deleted: false, version: 1, updated_at: new Date().toISOString() });
+    await envDevB.sandbox.patientController.syncWithCloudOnResume(false);
+    assert.strictEqual(envDevB.sandbox.patientController.patientList.length, 2, 'Không được đồng bộ nền khi màn hình đang khóa');
+    envDevB.sandbox.authController.isLoggedIn = true;
+
+    // Xung đột Realtime trên bản ghi dirty phải sao lưu vào medward_sync_conflicts_v1
+    const dirtyId = 'eeeeeeee-eeee-4eee-8eee-000000000002';
+    envDevB.sandbox.supabaseService.markPendingSync(dirtyId);
+    envDevB.sandbox.patientController.applyRealtimePayload({
+      eventType: 'UPDATE',
+      new: {
+        id: dirtyId,
+        report_date: todayIso,
+        ten: 'BN CUA BS AN TU MAY B',
+        chan_doan: 'Cập nhật từ máy khác',
+        doctor_id: 'doc_bsan',
+        doctor_name: 'BS. Nguyễn Văn An',
+        is_deleted: false,
+        version: 5,
+        updated_at: new Date(Date.now() + 60000).toISOString()
+      }
+    });
+    const conflicts = JSON.parse(envDevB.localStorage.getItem('medward_sync_conflicts_v1') || '[]');
+    assert(conflicts.some(c => c.patient_id === dirtyId), 'Xung đột Realtime phải sao lưu bản local vào medward_sync_conflicts_v1');
+
+    // Đổi workspace phải xóa sạch undoStack & pendingRealtimePatches
+    envDevB.sandbox.patientController.undoStack.push({ id: 'u1', type: 'delete_patient' });
+    envDevB.sandbox.patientController.pendingRealtimePatches.push({ eventType: 'UPDATE', new: {} });
+    await envDevB.sandbox.patientController.switchWorkspaceDoctor('doc_bsan');
+    assert.strictEqual(envDevB.sandbox.patientController.undoStack.length, 0, 'switchWorkspaceDoctor phải xóa undoStack');
+    assert.strictEqual(envDevB.sandbox.patientController.pendingRealtimePatches.length, 0, 'switchWorkspaceDoctor phải xóa pendingRealtimePatches');
+
+    // fetchDepartmentDoctors phải gỡ bỏ bác sĩ từng có profile_uuid nhưng đã bị xóa trên Cloud
+    envDevB.localStorage.setItem('medward_doctor_workspaces_v2', JSON.stringify([
+      { id: 'doc_dongnh', username: 'dongnh', full_name: 'BS. Nguyễn Hữu Đông', role: 'admin', profile_uuid: 'uuid-dong' },
+      { id: 'doc_deleted', username: 'bsdeleted', full_name: 'BS. Đã Xóa', role: 'doctor', profile_uuid: 'uuid-deleted' },
+      { id: 'doc_localonly', username: 'bslocal', full_name: 'BS. Cục Bộ Chưa Sync', role: 'doctor' }
+    ]));
+    envDevB.sandbox.supabaseService.client.rpc = async (fnName) => {
+      if (fnName === 'get_department_doctors') {
+        return { data: [{ id: 'uuid-dong', username: 'dongnh', full_name: 'BS. Nguyễn Hữu Đông', role: 'admin' }], error: null };
+      }
+      return { data: null, error: null };
+    };
+    const syncedDocs = await envDevB.sandbox.supabaseService.fetchDepartmentDoctors();
+    assert.strictEqual(syncedDocs.some(d => d.username === 'bsdeleted'), false, 'Tài khoản đã bị xóa khỏi Cloud phải bị gỡ ở máy khác');
+    assert.strictEqual(syncedDocs.some(d => d.username === 'bslocal'), true, 'Tài khoản cục bộ chưa đồng bộ phải được giữ lại');
+
+    // Mốc ngày hoạt động riêng theo từng bác sĩ (getLastActiveDate / setLastActiveDate)
+    envDevA.sandbox.patientController.setLastActiveDate(yesterdayIso, 'doc_bsan');
+    envDevA.sandbox.patientController.setLastActiveDate(todayIso, 'doc_dongnh');
+    assert.strictEqual(envDevA.sandbox.patientController.getLastActiveDate('doc_bsan'), yesterdayIso, 'Mốc ngày của BS khác không bị ghi đè bởi BS Đông');
+
+    console.log('✓ Test 24: Đa tài khoản (đồng nhất ID, khóa sync khi lock, backup conflict Realtime, reset undo, dọn zombie doctor, mốc ngày riêng): PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 24 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

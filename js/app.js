@@ -87,7 +87,9 @@ class MedWardApp {
     // 1. Khi người dùng mở lại tab hoặc mở lại màn hình điện thoại (Wake-up / Resume)
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        if (window.authController && !window.authController.isLoggedIn) return;
         setTimeout(async () => {
+          if (window.authController && !window.authController.isLoggedIn) return;
           try {
             const rolled = await window.patientController?.checkMidnightRollover?.();
             if (rolled) return;
@@ -98,7 +100,9 @@ class MedWardApp {
     });
 
     window.addEventListener('pageshow', () => {
+      if (window.authController && !window.authController.isLoggedIn) return;
       setTimeout(async () => {
+        if (window.authController && !window.authController.isLoggedIn) return;
         try {
           const rolled = await window.patientController?.checkMidnightRollover?.();
           if (rolled) return;
@@ -108,6 +112,7 @@ class MedWardApp {
     });
 
     window.addEventListener('focus', () => {
+      if (window.authController && !window.authController.isLoggedIn) return;
       window.supabaseService?.checkRealtimeHealth?.();
     });
 
@@ -121,7 +126,9 @@ class MedWardApp {
           icon: '🟢'
         });
       }
+      if (window.authController && !window.authController.isLoggedIn) return;
       setTimeout(async () => {
+        if (window.authController && !window.authController.isLoggedIn) return;
         if (window.supabaseService && !window.supabaseService.client && window.supabase) {
           await window.supabaseService.init().catch(() => {});
         }
@@ -144,8 +151,9 @@ class MedWardApp {
       }
     });
 
-    // 3. Heartbeat kiểm tra sức khỏe kênh Realtime định kỳ mỗi 40s (khi tab đang mở)
+    // 3. Heartbeat kiểm tra sức khỏe kênh Realtime định kỳ mỗi 40s (khi tab đang mở & đã mở khóa)
     setInterval(() => {
+      if (window.authController && !window.authController.isLoggedIn) return;
       if (document.visibilityState === 'visible' && window.supabaseService?.isCloudEnabled) {
         window.supabaseService.checkRealtimeHealth();
       }
@@ -913,9 +921,16 @@ class MedWardApp {
     this.syncTopNavSubtitle();
   }
 
+  _getDoctorMetaStorageKey() {
+    const activeDoc = window.authController?.getActiveDoctor?.();
+    const docKey = activeDoc?.id || activeDoc?.username || 'default';
+    return `${CONFIG.STORAGE_KEYS.META_DATA}_${docKey}`;
+  }
+
   setupMetaHandlers() {
-    // Tải meta đã lưu từ localStorage
-    const savedMetaStr = localStorage.getItem(CONFIG.STORAGE_KEYS.META_DATA);
+    // Ưu tiên tải meta riêng của bác sĩ đang chọn (nếu có), sau đó mới fallback về meta chung
+    const perDocMetaStr = localStorage.getItem(this._getDoctorMetaStorageKey());
+    const savedMetaStr = perDocMetaStr || localStorage.getItem(CONFIG.STORAGE_KEYS.META_DATA);
     if (savedMetaStr) {
       try {
         const meta = JSON.parse(savedMetaStr);
@@ -924,24 +939,43 @@ class MedWardApp {
     }
 
     // Đăng ký hàm đồng bộ tiêu đề bệnh viện / khoa từ Cloud (department_settings)
+    // Tài khoản không phải Admin có tiêu đề/chuyên khoa riêng được bảo vệ không bị ghi đè chéo
     window.loadHospitalMetadata = async (cloudRow = null) => {
       try {
+        const activeDoc = window.authController?.getActiveDoctor?.();
+        const isAdmin = !!window.authController?.isDongAdmin?.(activeDoc);
+        const perDocStr = localStorage.getItem(this._getDoctorMetaStorageKey());
+        if (!isAdmin && perDocStr) {
+          try {
+            this.applyMetaToDom(JSON.parse(perDocStr));
+            return;
+          } catch (e) {}
+        }
+
         const row = cloudRow || await window.supabaseService?.fetchDepartmentSettings?.();
-        if (!row) return;
+        if (!row) {
+          if (!isAdmin && activeDoc?.department) {
+            this.applyMetaToDom({ dept: activeDoc.department.toUpperCase(), hospital: activeDoc.hospital || '' });
+          }
+          return;
+        }
         const normalized = {
           unit: row.unit || '',
           hospital: row.hospital || '',
-          dept: row.department || '',
+          dept: (!isAdmin && activeDoc?.department) ? activeDoc.department.toUpperCase() : (row.department || ''),
           title: row.main_title || '',
           subTitle: row.sub_title || ''
         };
         this.applyMetaToDom(normalized);
-        const curSaved = JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.META_DATA) || '{}');
-        localStorage.setItem(CONFIG.STORAGE_KEYS.META_DATA, JSON.stringify({ ...curSaved, ...normalized }));
+        if (isAdmin) {
+          const curSaved = JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEYS.META_DATA) || '{}');
+          localStorage.setItem(CONFIG.STORAGE_KEYS.META_DATA, JSON.stringify({ ...curSaved, ...normalized }));
+        }
       } catch (e) {}
     };
 
-    if (window.supabaseService?.isCloudEnabled) {
+    // Bảo mật PHI: chỉ gọi Cloud sau khi đã mở khóa phiên (unlockSession sẽ gọi loadHospitalMetadata)
+    if (window.supabaseService?.isCloudEnabled && (!window.authController || window.authController.isLoggedIn)) {
       setTimeout(() => window.loadHospitalMetadata(), 400);
     }
 
@@ -957,6 +991,7 @@ class MedWardApp {
     this.updatePrintDateNote();
     this.syncTopNavSubtitle();
     const activeDoc = window.authController?.getActiveDoctor?.();
+    const isAdmin = !!window.authController?.isDongAdmin?.(activeDoc);
     const meta = {
       date: document.getElementById('reportDate')?.value || '',
       doctor: activeDoc ? (activeDoc.full_name || '') : '',
@@ -966,13 +1001,17 @@ class MedWardApp {
       title: document.querySelector('.main-title')?.innerText || '',
       subTitle: document.querySelector('.sub-title')?.innerText || ''
     };
-    localStorage.setItem(CONFIG.STORAGE_KEYS.META_DATA, JSON.stringify(meta));
+    // Luôn lưu riêng theo tài khoản để các chuyên khoa/bệnh khác không ghi đè chéo nhau
+    localStorage.setItem(this._getDoctorMetaStorageKey(), JSON.stringify(meta));
 
-    if (window.supabaseService?.saveDepartmentSettings) {
-      clearTimeout(this._metaSyncTimer);
-      this._metaSyncTimer = setTimeout(() => {
-        window.supabaseService.saveDepartmentSettings(meta).catch(() => {});
-      }, 1000);
+    if (isAdmin) {
+      localStorage.setItem(CONFIG.STORAGE_KEYS.META_DATA, JSON.stringify(meta));
+      if (window.supabaseService?.saveDepartmentSettings) {
+        clearTimeout(this._metaSyncTimer);
+        this._metaSyncTimer = setTimeout(() => {
+          window.supabaseService.saveDepartmentSettings(meta).catch(() => {});
+        }, 1000);
+      }
     }
   }
 
@@ -1410,6 +1449,28 @@ class MedWardApp {
     return null;
   }
 
+  _assignImportedPatientDoctor(item, doctor, isAll) {
+    if (!item) return;
+    if (!isAll) {
+      // Nạp vào không gian cá nhân: luôn gán doctor_id của chủ không gian để Postgres không rơi về default 'doc_dongnh'
+      if (!item.doctor_id && doctor?.id) {
+        item.doctor_id = doctor.id;
+      }
+      if (!item.doctor_name && doctor?.full_name) {
+        item.doctor_name = doctor.full_name;
+      }
+      return;
+    }
+    // Chế độ Toàn Khoa: cố gắng khớp tên bác sĩ trong file với danh bạ khoa để gán đúng doctor_id
+    if (!item.doctor_id) {
+      const knownDocs = window.authController?.getKnownDoctors?.() || [];
+      const matchedDoc = (item.doctor_name && window.supabaseService?.matchesDoctorWorkspace)
+        ? knownDocs.find(d => window.supabaseService.matchesDoctorWorkspace({ doctor_name: item.doctor_name }, d))
+        : null;
+      item.doctor_id = matchedDoc?.id || doctor?.id || 'doc_dongnh';
+    }
+  }
+
   async executeSmartAppend(imported, options = {}) {
     const pCtrl = window.patientController;
     if (!pCtrl) {
@@ -1424,9 +1485,7 @@ class MedWardApp {
     let mergedCount = 0;
 
     for (const item of imported) {
-      if (!isAll && !item.doctor_id && (!item.doctor_name || window.supabaseService?.matchesDoctorWorkspace?.(item, doctor))) {
-        item.doctor_id = doctor.id;
-      }
+      this._assignImportedPatientDoctor(item, doctor, isAll);
       const existing = this.findMatchingPatient(item, curList);
       if (existing) {
         // Hợp nhất thông tin nếu ca hiện tại bị thiếu
@@ -1520,9 +1579,7 @@ class MedWardApp {
     const prevCount = Array.isArray(prevSnapshot) ? prevSnapshot.length : 0;
     const usedImportedUids = new Set();
     imported.forEach(item => {
-      if (!isAll && !item.doctor_id && (!item.doctor_name || window.supabaseService?.matchesDoctorWorkspace?.(item, doctor))) {
-        item.doctor_id = doctor.id;
-      }
+      this._assignImportedPatientDoctor(item, doctor, isAll);
       // Bảo toàn patient_uid nếu ca nạp lại khớp với bệnh nhân đang có trong ngày -> giữ định danh xuyên ngày
       if (Array.isArray(prevSnapshot) && prevSnapshot.length > 0) {
         const matchedPrev = this.findMatchingPatient(item, prevSnapshot);
