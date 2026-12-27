@@ -29,7 +29,10 @@ class ClinicalHub {
       news2: { rr: 'rr0', spo2Scale: 1, spo2: 's0', o2: 'o0', sbp: 'bp0', hr: 'hr0', avpu: 'a0', temp: 't0' },
       dengueFluidScenario: 'warning', // 'warning' | 'shock' | 'maint'
       hctTab: 'hct', // 'hct' | 'plt'
-      clsDictGroup: 'all'
+      clsDictGroup: 'all',
+      mcisaacAge: 0, // 1 (3-14t) | 0 (15-44t) | -1 (>=45t)
+      psiGender: 'male', // 'male' | 'female'
+      akiUrineStage: 0 // 0 | 1 | 2 | 3
     };
     this._prefilledStateKey = '';
   }
@@ -296,6 +299,9 @@ class ClinicalHub {
     this.state.gcsV = 5;
     this.state.gcsIntubated = false;
     this.state.gcsM = 6;
+    this.state.mcisaacAge = 0;
+    this.state.psiGender = 'male';
+    this.state.akiUrineStage = 0;
   }
 
   selectPatient(patientId) {
@@ -527,6 +533,86 @@ class ClinicalHub {
       const count = this.prefillSirsFromPatient();
       this.calcSirs();
       if (count > 0) filled.push(`SIRS (${count} tiêu chí)`);
+    } else if (this.activeToolId === 'tool_centor') {
+      const feverEl = document.getElementById('centor_fever');
+      if (feverEl && vitals.temp !== undefined) {
+        feverEl.checked = vitals.temp >= 38;
+        if (vitals.temp >= 38) filled.push(`Sốt ${vitals.temp}°C`);
+      }
+      this.calcCentor();
+    } else if (this.activeToolId === 'tool_mcisaac') {
+      const feverEl = document.getElementById('mcisaac_fever');
+      if (feverEl && vitals.temp !== undefined) {
+        feverEl.checked = vitals.temp >= 38;
+        if (vitals.temp >= 38) filled.push(`Sốt ${vitals.temp}°C`);
+      }
+      if (age !== null) {
+        const agePts = age <= 14 ? 1 : (age >= 45 ? -1 : 0);
+        this.state.mcisaacAge = agePts;
+        this.updateMcIsaacAgeButtons();
+        filled.push(`Tuổi ${age}`);
+      }
+      this.calcMcIsaac();
+    } else if (this.activeToolId === 'tool_psi_port') {
+      if (age !== null && setVal('psiAge', age)) filled.push(`Tuổi ${age}`);
+      const setChk = (id, cond, label) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.checked = !!cond;
+          if (cond) filled.push(label);
+        }
+      };
+      if (vitals.alteredMental !== undefined) setChk('psi_ams', vitals.alteredMental, 'Rối loạn tri giác');
+      if (vitals.rr !== undefined) setChk('psi_rr', vitals.rr >= 30, `NT ${vitals.rr}`);
+      if (vitals.sbp !== undefined) setChk('psi_sbp', vitals.sbp < 90, `HATT ${vitals.sbp}`);
+      if (vitals.temp !== undefined) setChk('psi_temp', vitals.temp < 35 || vitals.temp >= 40, `T° ${vitals.temp}°C`);
+      if (vitals.hr !== undefined) setChk('psi_hr', vitals.hr >= 125, `Mạch ${vitals.hr}`);
+      if (series.ure?.length) {
+        const ure = series.ure[series.ure.length - 1];
+        setChk('psi_bun', ure >= 11, `Ure ${ure}`);
+      }
+      if (series.na?.length) {
+        const na = series.na[series.na.length - 1];
+        setChk('psi_na', na < 130, `Na ${na}`);
+      }
+      if (series.glu?.length) {
+        const glu = series.glu[series.glu.length - 1];
+        setChk('psi_glu', glu >= 14, `Glu ${glu}`);
+      }
+      if (series.hct?.length) {
+        const hct = series.hct[series.hct.length - 1];
+        setChk('psi_hct', hct < 30, `Hct ${hct}%`);
+      }
+      const lowO2 = (series.pao2?.length && series.pao2[series.pao2.length - 1] < 60)
+        || (vitals.spo2 !== undefined && vitals.spo2 < 90);
+      if (series.pao2?.length || vitals.spo2 !== undefined) {
+        setChk('psi_o2', lowO2, lowO2 ? 'Giảm oxy máu' : '');
+      }
+      this.calcPsiPort();
+    } else if (this.activeToolId === 'tool_kdigo_aki') {
+      if (series.cre?.vals?.length) {
+        setVal('akiCreUnit', 'umol');
+        const vals = series.cre.vals;
+        const latest = vals[vals.length - 1];
+        if (setVal('akiCreCurrent', latest)) filled.push(`Cre hiện tại ${latest} µmol/L`);
+        if (vals.length >= 2) {
+          const baseline = Math.min(...vals.slice(0, -1));
+          if (setVal('akiCreBaseline', baseline)) filled.push(`Cre nền ${baseline} µmol/L`);
+        }
+      }
+      this.calcKdigoAki();
+    } else if (this.activeToolId === 'tool_nlr_car') {
+      if (series.neu?.length && setVal('nlrNeu', series.neu[series.neu.length - 1])) filled.push(`NEU ${series.neu[series.neu.length - 1]}`);
+      if (series.lym?.length && setVal('nlrLym', series.lym[series.lym.length - 1])) filled.push(`LYM ${series.lym[series.lym.length - 1]}`);
+      if (series.crp?.length) {
+        setVal('carCrpUnit', 'mgl');
+        if (setVal('carCrp', series.crp[series.crp.length - 1])) filled.push(`CRP ${series.crp[series.crp.length - 1]} mg/L`);
+      }
+      if (series.alb?.length) {
+        setVal('carAlbUnit', 'gl');
+        if (setVal('carAlb', series.alb[series.alb.length - 1])) filled.push(`Alb ${series.alb[series.alb.length - 1]} g/L`);
+      }
+      this.calcNlrCar();
     }
 
     if (showNotice && filled.length > 0 && window.showToast) {
@@ -921,6 +1007,61 @@ class ClinicalHub {
         defaultTargetField: 'chan_doan',
         keywords: 'gbs glasgow blatchford xhth xuat huyet tieu hoa non mau di cau phan den ure hb',
         desc: 'Phân tầng nguy cơ can thiệp nội soi khẩn ở BN xuất huyết tiêu hóa trên'
+      },
+      {
+        id: 'tool_centor',
+        name: 'Thang điểm Centor (1981) — Viêm họng Liên cầu nhóm A',
+        short: 'Centor (1981)',
+        icon: '🗣️',
+        category: 'scores',
+        badge: 'Viêm họng GAS',
+        defaultTargetField: 'chan_doan',
+        keywords: 'centor 1981 viem hong lien cau nhom a gas streptococcus amidan xuat tiet hach co sot khong ho khang sinh',
+        desc: 'Dự đoán viêm họng do Liên cầu nhóm A (GAS) theo 4 tiêu chí lâm sàng (0–4 điểm)'
+      },
+      {
+        id: 'tool_mcisaac',
+        name: 'Thang điểm McIsaac (1998) — Centor hiệu chỉnh tuổi',
+        short: 'McIsaac (1998)',
+        icon: '🌡️',
+        category: 'scores',
+        badge: 'Viêm họng GAS',
+        defaultTargetField: 'chan_doan',
+        keywords: 'mcisaac modified centor 1998 viem hong lien cau nhom a gas streptococcus amidan xuat tiet hach co sot tuoi khang sinh',
+        desc: 'Thang điểm Centor hiệu chỉnh theo tuổi (3–14t, 15–44t, ≥45t) dự đoán viêm họng Liên cầu nhóm A'
+      },
+      {
+        id: 'tool_psi_port',
+        name: 'Thang điểm PSI / PORT (Viêm phổi cộng đồng)',
+        short: 'PSI / PORT Score',
+        icon: '🫁',
+        category: 'scores',
+        badge: 'Viêm phổi',
+        defaultTargetField: 'chan_doan',
+        keywords: 'psi port pneumonia severity index fine viem phoi cong dong cap class i ii iii iv v nhap vien icu',
+        desc: 'Phân tầng nguy cơ Class I–V (20 biến số) tiên lượng tử vong 30 ngày & nơi điều trị Viêm phổi cộng đồng'
+      },
+      {
+        id: 'tool_kdigo_aki',
+        name: 'KDIGO — Phân độ Tổn thương Thận Cấp (AKI)',
+        short: 'KDIGO AKI (Độ 1–3)',
+        icon: '🫘',
+        category: 'scores',
+        badge: 'Thận cấp',
+        defaultTargetField: 'chan_doan',
+        keywords: 'kdigo aki ton thuong than cap suy than cap creatinine nuoc tieu thieu nieu vo nieu loc mau rrt',
+        desc: 'Chẩn đoán & phân độ AKI Stage 1–3 theo Creatinin máu (µmol/L hoặc mg/dL), nước tiểu & chỉ định RRT'
+      },
+      {
+        id: 'tool_nlr_car',
+        name: 'Tỷ số Neutrophil/Lymphocyte (NLR) & CRP/Albumin (CAR)',
+        short: 'NLR & CRP/Albumin',
+        icon: '🧬',
+        category: 'calculators',
+        badge: 'Viêm / Nhiễm',
+        defaultTargetField: 'cls_hien_co',
+        keywords: 'nlr neutrophil lymphocyte car crp albumin ty so viem nhiem khuan sepsis tien luong',
+        desc: 'Tính nhanh tỷ số NLR (NEU/LYM) & CAR (CRP/Albumin) đánh giá mức độ viêm, nhiễm khuẩn & tiên lượng nặng'
       }
     ];
   }
@@ -931,7 +1072,16 @@ class ClinicalHub {
     if (cat === 'scores') return item.category === 'scores';
     if (cat === 'calculators') return item.category === 'calculators';
     if (cat === 'infectious') {
-      return item.category === 'infectious' || item.id === 'tool_curb65' || item.id === 'tool_qsofa' || item.id === 'tool_sofa' || item.id === 'tool_sirs';
+      return item.category === 'infectious'
+        || item.id === 'tool_curb65'
+        || item.id === 'tool_psi_port'
+        || item.id === 'tool_qsofa'
+        || item.id === 'tool_sofa'
+        || item.id === 'tool_sirs'
+        || item.id === 'tool_centor'
+        || item.id === 'tool_mcisaac'
+        || item.id === 'tool_kdigo_aki'
+        || item.id === 'tool_nlr_car';
     }
     return true;
   }
@@ -1290,6 +1440,43 @@ class ClinicalHub {
         detailContainer.innerHTML = this.templateToolGbs();
         this.applyPatientContextToActiveTool(false);
         this.calcGbs();
+        break;
+      case 'tool_centor':
+        detailContainer.innerHTML = this.templateToolCentor();
+        this.applyPatientContextToActiveTool(false);
+        this.calcCentor();
+        break;
+      case 'tool_mcisaac': {
+        const key = `tool_mcisaac:${this.linkedPatientId || ''}`;
+        if (this._prefilledStateKey !== key) {
+          this._prefilledStateKey = key;
+          this.state.mcisaacAge = 0;
+        }
+        detailContainer.innerHTML = this.templateToolMcIsaac();
+        this.applyPatientContextToActiveTool(false);
+        this.calcMcIsaac();
+        break;
+      }
+      case 'tool_psi_port':
+        detailContainer.innerHTML = this.templateToolPsiPort();
+        this.applyPatientContextToActiveTool(false);
+        this.calcPsiPort();
+        break;
+      case 'tool_kdigo_aki': {
+        const key = `tool_kdigo_aki:${this.linkedPatientId || ''}`;
+        if (this._prefilledStateKey !== key) {
+          this._prefilledStateKey = key;
+          this.state.akiUrineStage = 0;
+        }
+        detailContainer.innerHTML = this.templateToolKdigoAki();
+        this.applyPatientContextToActiveTool(false);
+        this.calcKdigoAki();
+        break;
+      }
+      case 'tool_nlr_car':
+        detailContainer.innerHTML = this.templateToolNlrCar();
+        this.applyPatientContextToActiveTool(false);
+        this.calcNlrCar();
         break;
       default:
         detailContainer.innerHTML = `<div class="hub-empty-state">Vui lòng chọn một công cụ lâm sàng</div>`;
@@ -4655,6 +4842,874 @@ class ClinicalHub {
       if (el) el.checked = false;
     });
     this.calcGbs();
+  }
+
+  // ============================================================================
+  // 20. THANG ĐIỂM CENTOR (1981) — DỰ ĐOÁN VIÊM HỌNG DO LIÊN CẦU NHÓM A (GAS)
+  // ============================================================================
+  templateToolCentor() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🗣️ Thang Điểm Centor (1981) — Viêm Họng Do Liên Cầu Nhóm A</div>
+          <div class="calc-subtitle">Dự đoán xác suất viêm họng do Liên cầu tán huyết beta nhóm A (GAS) theo 4 tiêu chí lâm sàng (0–4 điểm)</div>
+        </div>
+
+        <div class="calc-checklist">
+          <label class="calc-check-item">
+            <input type="checkbox" id="centor_nocough" onchange="window.clinicalHub.calcCentor()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Triệu chứng virus</strong> — Không ho</span>
+              <span class="calc-check-desc">Không có triệu chứng ho kèm theo</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="centor_nodes" onchange="window.clinicalHub.calcCentor()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Hạch cổ</strong> — Hạch cổ trước sưng, đau</span>
+              <span class="calc-check-desc">Sờ thấy hạch cổ trước sưng và ấn đau</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="centor_fever" onchange="window.clinicalHub.calcCentor()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Sốt</strong> — ≥ 38°C / ≥ 100,4°F</span>
+              <span class="calc-check-desc">Tự động tích nếu người bệnh liên kết có nhiệt độ ≥ 38°C</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="centor_tonsils" onchange="window.clinicalHub.calcCentor()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Amidan</strong> — Xuất tiết hoặc sưng amidan</span>
+              <span class="calc-check-desc">Có xuất tiết/giả mạc mủ hoặc sưng to amidan</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+        </div>
+
+        <div class="calc-result-box" id="centorResultBox"></div>
+        ${this.renderToolActions('centor', 'resetCentor', 'Sao chép Centor')}
+      </div>
+    `;
+  }
+
+  calcCentor() {
+    const items = [
+      ['centor_nocough', 'Không ho'],
+      ['centor_nodes', 'Hạch cổ trước sưng đau'],
+      ['centor_fever', 'Sốt ≥38°C'],
+      ['centor_tonsils', 'Xuất tiết/sưng amidan']
+    ];
+    let score = 0;
+    const criteria = [];
+
+    items.forEach(([id, label]) => {
+      const el = document.getElementById(id);
+      const checked = !!el?.checked;
+      el?.closest('.calc-check-item')?.classList.toggle('active', checked);
+      if (checked) {
+        score += 1;
+        criteria.push(label);
+      }
+    });
+
+    const resBox = document.getElementById('centorResultBox');
+    if (!resBox) return;
+
+    let group = '', groupClass = '', prob = '', recommendation = '';
+    if (score <= 1) {
+      group = 'Nguy cơ Thấp';
+      groupClass = 'res-good';
+      prob = '7% – 12%';
+      recommendation = 'Không cần làm test nhanh kháng nguyên (RADT) hay cấy dịch họng, không chỉ định kháng sinh thường quy; điều trị triệu chứng.';
+    } else if (score <= 3) {
+      group = 'Nguy cơ Trung bình';
+      groupClass = 'res-moderate';
+      prob = '21% – 38%';
+      recommendation = 'Nên làm test nhanh tìm kháng nguyên liên cầu (RADT) hoặc cấy dịch họng; chỉ dùng kháng sinh khi kết quả dương tính.';
+    } else {
+      group = 'Nguy cơ Cao';
+      groupClass = 'res-critical';
+      prob = '57%';
+      recommendation = 'Xác suất viêm họng do Liên cầu nhóm A cao — làm test nhanh (RADT) xác định hoặc cân nhắc điều trị kháng sinh theo kinh nghiệm tùy bối cảnh lâm sàng.';
+    }
+
+    this.setResultSeverity(resBox, groupClass);
+    const critText = criteria.length > 0 ? ` (${criteria.join(', ')})` : '';
+    const copyText = `Centor (1981) = ${score}/4 điểm${critText} — ${group} (xác suất GAS: ${prob}).`;
+    this.lastResults.centor = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${groupClass}">
+        <span class="calc-result-val">${score}</span>
+        <span class="calc-result-unit">/ 4 điểm</span>
+      </div>
+      <div class="calc-result-details">
+        <span class="calc-badge-res">Xác suất GAS: ${prob}</span>
+        <span class="calc-badge-res">0–1: Thấp (7–12%)</span>
+        <span class="calc-badge-res">2–3: TB (21–38%)</span>
+        <span class="calc-badge-res">4đ: Cao (57%)</span>
+      </div>
+      <div class="calc-stage-title ${groupClass}">${group}</div>
+      <div class="calc-advice-box">💡 <strong>Hướng dẫn xử trí:</strong> ${recommendation}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetCentor() {
+    ['centor_nocough', 'centor_nodes', 'centor_fever', 'centor_tonsils'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.calcCentor();
+  }
+
+  // ============================================================================
+  // 21. THANG ĐIỂM MCISAAC (1998) — CENTOR HIỆU CHỈNH THEO TUỔI
+  // ============================================================================
+  templateToolMcIsaac() {
+    const ageVal = this.state.mcisaacAge ?? 0;
+    const ageOpts = [
+      { v: 1, label: '3–14 tuổi', pts: '+1 đ' },
+      { v: 0, label: '15–44 tuổi', pts: '0 đ' },
+      { v: -1, label: '≥ 45 tuổi', pts: '-1 đ' }
+    ];
+
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🌡️ Thang Điểm McIsaac (1998) — Centor Hiệu Chỉnh Theo Tuổi</div>
+          <div class="calc-subtitle">Dự đoán viêm họng do Liên cầu nhóm A (GAS) có hiệu chỉnh theo nhóm tuổi — tự điền Tuổi &amp; Sốt nếu liên kết NB</div>
+        </div>
+
+        <div class="calc-checklist">
+          <label class="calc-check-item">
+            <input type="checkbox" id="mcisaac_nocough" onchange="window.clinicalHub.calcMcIsaac()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Triệu chứng virus</strong> — Không ho</span>
+              <span class="calc-check-desc">Không có triệu chứng ho kèm theo</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="mcisaac_nodes" onchange="window.clinicalHub.calcMcIsaac()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Hạch cổ</strong> — Hạch cổ trước sưng, đau</span>
+              <span class="calc-check-desc">Sờ thấy hạch cổ trước sưng và ấn đau</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="mcisaac_fever" onchange="window.clinicalHub.calcMcIsaac()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Sốt</strong> — ≥ 38°C / ≥ 100,4°F</span>
+              <span class="calc-check-desc">Tự động tích nếu người bệnh liên kết có nhiệt độ ≥ 38°C</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+
+          <label class="calc-check-item">
+            <input type="checkbox" id="mcisaac_tonsils" onchange="window.clinicalHub.calcMcIsaac()">
+            <div class="calc-check-content">
+              <span class="calc-check-title"><strong>Amidan</strong> — Xuất tiết hoặc sưng amidan</span>
+              <span class="calc-check-desc">Có xuất tiết/giả mạc mủ hoặc sưng to amidan</span>
+            </div>
+            <span class="calc-check-points">+1 đ</span>
+          </label>
+        </div>
+
+        <div class="calc-seg-stack" style="margin-top: 10px;">
+          <div class="calc-seg-row">
+            <div class="calc-seg-label">Nhóm tuổi (hiệu chỉnh McIsaac)</div>
+            <div class="calc-seg-pills cols-3-equal" id="mcisaacAgeGroup">
+              ${ageOpts.map(o => `
+                <button type="button" class="calc-pill-btn ${ageVal === o.v ? 'active' : ''}" data-age-pts="${o.v}"
+                  onclick="window.clinicalHub.setMcIsaacAge(${o.v})">
+                  <span>${o.label}</span><small>${o.pts}</small>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-result-box" id="mcisaacResultBox"></div>
+        ${this.renderToolActions('mcisaac', 'resetMcIsaac', 'Sao chép McIsaac')}
+      </div>
+    `;
+  }
+
+  updateMcIsaacAgeButtons() {
+    const group = document.getElementById('mcisaacAgeGroup');
+    if (!group) return;
+    const current = this.state.mcisaacAge ?? 0;
+    group.querySelectorAll('.calc-pill-btn').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.agePts) === current);
+    });
+  }
+
+  setMcIsaacAge(pts) {
+    this.state.mcisaacAge = Number(pts);
+    this.updateMcIsaacAgeButtons();
+    this.calcMcIsaac();
+  }
+
+  calcMcIsaac() {
+    const items = [
+      ['mcisaac_nocough', 'Không ho'],
+      ['mcisaac_nodes', 'Hạch cổ trước sưng đau'],
+      ['mcisaac_fever', 'Sốt ≥38°C'],
+      ['mcisaac_tonsils', 'Xuất tiết/sưng amidan']
+    ];
+    let score = 0;
+    const criteria = [];
+
+    items.forEach(([id, label]) => {
+      const el = document.getElementById(id);
+      const checked = !!el?.checked;
+      el?.closest('.calc-check-item')?.classList.toggle('active', checked);
+      if (checked) {
+        score += 1;
+        criteria.push(label);
+      }
+    });
+
+    const agePts = Number(this.state.mcisaacAge ?? 0);
+    score += agePts;
+    const ageLabel = agePts === 1 ? 'Tuổi 3–14 (+1)' : (agePts === -1 ? 'Tuổi ≥45 (-1)' : 'Tuổi 15–44 (0)');
+    criteria.push(ageLabel);
+
+    const resBox = document.getElementById('mcisaacResultBox');
+    if (!resBox) return;
+
+    let group = '', groupClass = '', prob = '', recommendation = '';
+    if (score <= 1) {
+      group = 'Nguy cơ Thấp';
+      groupClass = 'res-good';
+      prob = '7,6% – 13,1%';
+      recommendation = 'Không cần làm test nhanh kháng nguyên (RADT) hay cấy dịch họng, không chỉ định kháng sinh thường quy; điều trị triệu chứng.';
+    } else if (score <= 3) {
+      group = 'Nguy cơ Trung bình';
+      groupClass = 'res-moderate';
+      prob = '20,8% – 33,6%';
+      recommendation = 'Thực hiện test nhanh kháng nguyên liên cầu (RADT) và/hoặc cấy dịch họng; chỉ điều trị kháng sinh khi dương tính.';
+    } else {
+      group = 'Nguy cơ Cao';
+      groupClass = 'res-critical';
+      prob = '50,7% – 69,3%';
+      recommendation = 'Xác suất nhiễm Liên cầu nhóm A cao — làm test nhanh (RADT) xác định hoặc cân nhắc điều trị kháng sinh theo kinh nghiệm.';
+    }
+
+    this.setResultSeverity(resBox, groupClass);
+    const critText = ` (${criteria.join(', ')})`;
+    const copyText = `McIsaac (1998) = ${score} điểm${critText} — ${group} (xác suất GAS: ${prob}).`;
+    this.lastResults.mcisaac = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${groupClass}">
+        <span class="calc-result-val">${score}</span>
+        <span class="calc-result-unit">điểm (thang -1 đến 5)</span>
+      </div>
+      <div class="calc-result-details">
+        <span class="calc-badge-res">Xác suất GAS: ${prob}</span>
+        <span class="calc-badge-res">0–1: Thấp (7,6–13,1%)</span>
+        <span class="calc-badge-res">2–3: TB (20,8–33,6%)</span>
+        <span class="calc-badge-res">4–5: Cao (50,7–69,3%)</span>
+      </div>
+      <div class="calc-stage-title ${groupClass}">${group}</div>
+      <div class="calc-advice-box">💡 <strong>Hướng dẫn xử trí:</strong> ${recommendation}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetMcIsaac() {
+    ['mcisaac_nocough', 'mcisaac_nodes', 'mcisaac_fever', 'mcisaac_tonsils'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.state.mcisaacAge = 0;
+    this.updateMcIsaacAgeButtons();
+    this.calcMcIsaac();
+  }
+
+  // ============================================================================
+  // 22. THANG ĐIỂM PSI / PORT SCORE (VIÊM PHỔI CỘNG ĐỒNG — FINE ET AL., 1997)
+  // ============================================================================
+  templateToolPsiPort() {
+    const gender = this.state.psiGender || 'male';
+    const comorbid = [
+      { id: 'psi_cancer', pts: 30, title: 'Bệnh ác tính / Ung thư', desc: 'Đang tiến triển hoặc điều trị trong vòng 1 năm' },
+      { id: 'psi_liver', pts: 20, title: 'Bệnh gan mạn / Xơ gan', desc: 'Chẩn đoán lâm sàng hoặc mô học' },
+      { id: 'psi_chf', pts: 10, title: 'Suy tim sung huyết (CHF)', desc: 'Rối loạn chức năng tâm thu hoặc tâm trương' },
+      { id: 'psi_cvd', pts: 10, title: 'Bệnh mạch máu não', desc: 'Tiền sử đột quỵ hoặc cơn thiếu máu não thoáng qua (TIA)' },
+      { id: 'psi_renal', pts: 10, title: 'Bệnh thận mạn', desc: 'Tiền sử suy thận mạn hoặc Creatinin tăng kéo dài' }
+    ];
+    const physical = [
+      { id: 'psi_ams', pts: 20, title: 'Rối loạn tri giác', desc: 'Lú lẫn, ngủ gà, kích thích mới xuất hiện' },
+      { id: 'psi_rr', pts: 20, title: 'Nhịp thở ≥ 30 lần/phút', desc: 'Thở nhanh rõ trên lâm sàng' },
+      { id: 'psi_sbp', pts: 20, title: 'Huyết áp tâm thu < 90 mmHg', desc: 'Tụt huyết áp cần đánh giá hồi sức' },
+      { id: 'psi_temp', pts: 15, title: 'Thân nhiệt < 35°C hoặc ≥ 40°C', desc: 'Hạ thân nhiệt hoặc sốt rất cao' },
+      { id: 'psi_hr', pts: 10, title: 'Mạch ≥ 125 lần/phút', desc: 'Nhịp tim nhanh' }
+    ];
+    const labs = [
+      { id: 'psi_ph', pts: 30, title: 'pH máu động mạch < 7,35', desc: 'Toan máu trên khí máu động mạch' },
+      { id: 'psi_bun', pts: 20, title: 'BUN ≥ 30 mg/dL (Ure ≥ 11 mmol/L)', desc: 'Tự động tích nếu Ure máu ≥ 11 mmol/L' },
+      { id: 'psi_na', pts: 20, title: 'Natri máu < 130 mmol/L', desc: 'Hạ natri máu' },
+      { id: 'psi_glu', pts: 10, title: 'Glucose ≥ 250 mg/dL (≥ 14 mmol/L)', desc: 'Tăng đường huyết rõ' },
+      { id: 'psi_hct', pts: 10, title: 'Hematocrit (Hct) < 30%', desc: 'Thiếu máu' },
+      { id: 'psi_o2', pts: 10, title: 'PaO₂ < 60 mmHg hoặc SpO₂ < 90%', desc: 'Suy hô hấp giảm oxy máu' },
+      { id: 'psi_effusion', pts: 10, title: 'Tràn dịch màng phổi', desc: 'Ghi nhận trên X-quang ngực hoặc CT ngực' }
+    ];
+
+    const renderGroup = (label, list) => `
+      <div class="calc-seg-label" style="margin: 12px 0 6px; font-weight: 600;">${label}</div>
+      <div class="calc-checklist">
+        ${list.map(it => `
+          <label class="calc-check-item">
+            <input type="checkbox" id="${it.id}" onchange="window.clinicalHub.calcPsiPort()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">${it.title}</span>
+              <span class="calc-check-desc">${it.desc}</span>
+            </div>
+            <span class="calc-check-points">+${it.pts} đ</span>
+          </label>
+        `).join('')}
+      </div>
+    `;
+
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🫁 Thang Điểm PSI / PORT Score (Viêm Phổi Cộng Đồng)</div>
+          <div class="calc-subtitle">Phân tầng Class I–V tiên lượng tử vong 30 ngày &amp; nơi điều trị — tự điền Tuổi, Sinh hiệu &amp; CLS khi gắn NB</div>
+        </div>
+
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="psiAge">Tuổi (năm)</label>
+            <input type="number" id="psiAge" class="calc-input" value="55" min="18" max="120" step="1" oninput="window.clinicalHub.calcPsiPort()">
+          </div>
+          <div class="calc-field">
+            <label>Giới tính (Nữ được trừ 10 điểm)</label>
+            <div class="calc-seg-pills cols-2-equal" id="psiGenderGroup">
+              <button type="button" class="calc-pill-btn ${gender === 'male' ? 'active' : ''}" data-gender="male"
+                onclick="window.clinicalHub.setPsiGender('male')">
+                <span>Nam</span><small>+Tuổi</small>
+              </button>
+              <button type="button" class="calc-pill-btn ${gender === 'female' ? 'active' : ''}" data-gender="female"
+                onclick="window.clinicalHub.setPsiGender('female')">
+                <span>Nữ</span><small>Tuổi - 10</small>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-checklist" style="margin-top: 8px;">
+          <label class="calc-check-item">
+            <input type="checkbox" id="psi_nursing" onchange="window.clinicalHub.calcPsiPort()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Sống tại viện dưỡng lão / cơ sở chăm sóc dài hạn</span>
+              <span class="calc-check-desc">Yếu tố nhân khẩu học nguy cơ</span>
+            </div>
+            <span class="calc-check-points">+10 đ</span>
+          </label>
+        </div>
+
+        ${renderGroup('1. Bệnh đồng mắc', comorbid)}
+        ${renderGroup('2. Khám lâm sàng & Sinh hiệu', physical)}
+        ${renderGroup('3. Cận lâm sàng & Hình ảnh học', labs)}
+
+        <div class="calc-result-box" id="psiResultBox"></div>
+        ${this.renderToolActions('psi_port', 'resetPsiPort', 'Sao chép PSI / PORT')}
+      </div>
+    `;
+  }
+
+  setPsiGender(gender) {
+    this.state.psiGender = gender === 'female' ? 'female' : 'male';
+    const grp = document.getElementById('psiGenderGroup');
+    grp?.querySelectorAll('.calc-pill-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.gender === this.state.psiGender);
+    });
+    this.calcPsiPort();
+  }
+
+  calcPsiPort() {
+    const age = parseFloat(document.getElementById('psiAge')?.value);
+    const resBox = document.getElementById('psiResultBox');
+    if (!resBox) return;
+
+    if (isNaN(age) || age < 1) {
+      resBox.innerHTML = `<div class="calc-advice-box">⚠️ Vui lòng nhập tuổi hợp lệ để tính PSI / PORT.</div>`;
+      this.lastResults.psi_port = '';
+      return;
+    }
+
+    const gender = this.state.psiGender || 'male';
+    const comorbidIds = [
+      ['psi_cancer', 30, 'Ung thư'],
+      ['psi_liver', 20, 'Bệnh gan'],
+      ['psi_chf', 10, 'Suy tim'],
+      ['psi_cvd', 10, 'Bệnh mạch não'],
+      ['psi_renal', 10, 'Bệnh thận']
+    ];
+    const physicalIds = [
+      ['psi_ams', 20, 'RL tri giác'],
+      ['psi_rr', 20, 'NT ≥30'],
+      ['psi_sbp', 20, 'HATT <90'],
+      ['psi_temp', 15, 'T° <35/≥40'],
+      ['psi_hr', 10, 'Mạch ≥125']
+    ];
+    const labIds = [
+      ['psi_ph', 30, 'pH <7.35'],
+      ['psi_bun', 20, 'Ure ≥11'],
+      ['psi_na', 20, 'Na <130'],
+      ['psi_glu', 10, 'Glu ≥14'],
+      ['psi_hct', 10, 'Hct <30%'],
+      ['psi_o2', 10, 'PaO₂ <60/SpO₂ <90%'],
+      ['psi_effusion', 10, 'TDMP']
+    ];
+
+    let hasComorbid = false;
+    let hasPhysical = false;
+    const picked = [];
+    let score = gender === 'female' ? Math.max(0, age - 10) : age;
+
+    const nursingEl = document.getElementById('psi_nursing');
+    const nursingChecked = !!nursingEl?.checked;
+    nursingEl?.closest('.calc-check-item')?.classList.toggle('active', nursingChecked);
+    if (nursingChecked) {
+      score += 10;
+      picked.push('Dưỡng lão (+10)');
+    }
+
+    comorbidIds.forEach(([id, pts, label]) => {
+      const el = document.getElementById(id);
+      const c = !!el?.checked;
+      el?.closest('.calc-check-item')?.classList.toggle('active', c);
+      if (c) { hasComorbid = true; score += pts; picked.push(`${label} (+${pts})`); }
+    });
+    physicalIds.forEach(([id, pts, label]) => {
+      const el = document.getElementById(id);
+      const c = !!el?.checked;
+      el?.closest('.calc-check-item')?.classList.toggle('active', c);
+      if (c) { hasPhysical = true; score += pts; picked.push(`${label} (+${pts})`); }
+    });
+    labIds.forEach(([id, pts, label]) => {
+      const el = document.getElementById(id);
+      const c = !!el?.checked;
+      el?.closest('.calc-check-item')?.classList.toggle('active', c);
+      if (c) { score += pts; picked.push(`${label} (+${pts})`); }
+    });
+
+    const isClassI = age <= 50 && !hasComorbid && !hasPhysical;
+    let riskClass = '', groupClass = '', mortality = '', recommendation = '';
+    if (isClassI) {
+      riskClass = 'Class I (Nguy cơ rất thấp)';
+      groupClass = 'res-good';
+      mortality = '0,1%';
+      recommendation = 'Tuổi ≤ 50, không bệnh đồng mắc & không bất thường khám lâm sàng: Điều trị ngoại trú.';
+    } else if (score <= 70) {
+      riskClass = 'Class II (Nguy cơ thấp)';
+      groupClass = 'res-good';
+      mortality = '0,6%';
+      recommendation = 'Nguy cơ tử vong rất thấp: Xem xét điều trị ngoại trú nếu không có yếu tố xã hội hay giảm oxy máu.';
+    } else if (score <= 90) {
+      riskClass = 'Class III (Nguy cơ thấp – trung bình)';
+      groupClass = 'res-moderate';
+      mortality = '0,9% – 2,8%';
+      recommendation = 'Điều trị ngoại trú theo dõi sát HOẶC nhập viện ngắn ngày quan sát.';
+    } else if (score <= 130) {
+      riskClass = 'Class IV (Nguy cơ trung bình – cao)';
+      groupClass = 'res-severe';
+      mortality = '8,2% – 9,3%';
+      recommendation = 'Chỉ định nhập viện điều trị nội trú tại khoa Hô hấp / Khoa Nhiễm.';
+    } else {
+      riskClass = 'Class V (Nguy cơ rất cao)';
+      groupClass = 'res-critical';
+      mortality = '27,0% – 31,1%';
+      recommendation = '🚨 Nguy cơ tử vong 30 ngày rất cao! Nhập viện khẩn cấp, đánh giá chỉ định Hồi sức tích cực (ICU).';
+    }
+
+    this.setResultSeverity(resBox, groupClass);
+    const detailText = picked.length ? ` [${picked.join(', ')}]` : '';
+    const scoreDisplay = isClassI ? 'Class I' : `${Math.round(score)}`;
+    const copyText = `PSI/PORT = ${isClassI ? 'Class I (≤50t, không yếu tố nguy cơ)' : `${Math.round(score)} điểm — ${riskClass}`} (tử vong 30 ngày ~${mortality})${detailText}.`;
+    this.lastResults.psi_port = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${groupClass}">
+        <span class="calc-result-val">${scoreDisplay}</span>
+        <span class="calc-result-unit">${isClassI ? '(bước 1 chuẩn Fine)' : 'điểm'}</span>
+      </div>
+      <div class="calc-result-details">
+        <span class="calc-badge-res">Tử vong 30 ngày: ${mortality}</span>
+        <span class="calc-badge-res">II: ≤70 · III: 71–90 · IV: 91–130 · V: &gt;130</span>
+      </div>
+      <div class="calc-stage-title ${groupClass}">${riskClass}</div>
+      <div class="calc-advice-box">💡 <strong>Hướng dẫn xử trí:</strong> ${recommendation}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetPsiPort() {
+    if (document.getElementById('psiAge')) document.getElementById('psiAge').value = '55';
+    this.state.psiGender = 'male';
+    this.setPsiGender('male');
+    [
+      'psi_nursing', 'psi_cancer', 'psi_liver', 'psi_chf', 'psi_cvd', 'psi_renal',
+      'psi_ams', 'psi_rr', 'psi_sbp', 'psi_temp', 'psi_hr',
+      'psi_ph', 'psi_bun', 'psi_na', 'psi_glu', 'psi_hct', 'psi_o2', 'psi_effusion'
+    ].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.calcPsiPort();
+  }
+
+  // ============================================================================
+  // 23. KDIGO — PHÂN ĐỘ TỔN THƯƠNG THẬN CẤP (AKI STAGE 1–3)
+  // ============================================================================
+  templateToolKdigoAki() {
+    const uStage = this.state.akiUrineStage ?? 0;
+    const urineOpts = [
+      { v: 0, label: 'Bình thường / Không rõ', sub: 'Độ 0' },
+      { v: 1, label: '< 0,5 mL/kg/h × 6–12h', sub: 'AKI 1' },
+      { v: 2, label: '< 0,5 mL/kg/h × ≥ 12h', sub: 'AKI 2' },
+      { v: 3, label: '< 0,3 mL/kg/h × ≥ 24h hoặc Vô niệu ≥ 12h', sub: 'AKI 3' }
+    ];
+
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🫘 KDIGO — Phân Độ Tổn Thương Thận Cấp (AKI)</div>
+          <div class="calc-subtitle">Chẩn đoán &amp; phân độ AKI Stage 1–3 theo Creatinin máu, lưu lượng nước tiểu &amp; chỉ định lọc máu — tự điền Creatinin từ CLS NB</div>
+        </div>
+
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="akiCreUnit">Đơn vị Creatinin</label>
+            <select id="akiCreUnit" class="calc-select" onchange="window.clinicalHub.calcKdigoAki()">
+              <option value="umol" selected>µmol/L (chuẩn SI)</option>
+              <option value="mgdl">mg/dL</option>
+            </select>
+          </div>
+          <div class="calc-field">
+            <label for="akiCreBaseline">Creatinin nền (Baseline, trong 7 ngày)</label>
+            <input type="number" id="akiCreBaseline" class="calc-input" value="80" min="1" step="0.1" oninput="window.clinicalHub.calcKdigoAki()">
+          </div>
+          <div class="calc-field">
+            <label for="akiCreCurrent">Creatinin hiện tại</label>
+            <input type="number" id="akiCreCurrent" class="calc-input" value="130" min="1" step="0.1" oninput="window.clinicalHub.calcKdigoAki()">
+          </div>
+        </div>
+
+        <div class="calc-checklist" style="margin-top: 8px;">
+          <label class="calc-check-item">
+            <input type="checkbox" id="akiWithin48h" checked onchange="window.clinicalHub.calcKdigoAki()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Mức tăng Creatinin xảy ra trong vòng 48 giờ</span>
+              <span class="calc-check-desc">Áp dụng tiêu chuẩn tăng ≥ 26,5 µmol/L (≥ 0,3 mg/dL) trong 48h cho AKI Stage 1</span>
+            </div>
+            <span class="calc-check-points">48h</span>
+          </label>
+          <label class="calc-check-item">
+            <input type="checkbox" id="akiRrt" onchange="window.clinicalHub.calcKdigoAki()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Đã khởi trị Lọc máu / Thay thế thận (RRT)</span>
+              <span class="calc-check-desc">Tự động phân độ AKI Stage 3 bất kể mức Creatinin</span>
+            </div>
+            <span class="calc-check-points">Stage 3</span>
+          </label>
+        </div>
+
+        <div class="calc-seg-stack" style="margin-top: 10px;">
+          <div class="calc-seg-row">
+            <div class="calc-seg-label">Tiêu chuẩn Lưu lượng nước tiểu (Urine Output)</div>
+            <div class="calc-seg-pills cols-2-equal" id="akiUrineGroup">
+              ${urineOpts.map(o => `
+                <button type="button" class="calc-pill-btn ${uStage === o.v ? 'active' : ''}" data-aki-u="${o.v}"
+                  onclick="window.clinicalHub.setAkiUrineStage(${o.v})">
+                  <span>${o.label}</span><small>${o.sub}</small>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-result-box" id="akiResultBox"></div>
+        ${this.renderToolActions('kdigo_aki', 'resetKdigoAki', 'Sao chép KDIGO AKI')}
+      </div>
+    `;
+  }
+
+  setAkiUrineStage(stage) {
+    this.state.akiUrineStage = Number(stage) || 0;
+    const grp = document.getElementById('akiUrineGroup');
+    grp?.querySelectorAll('.calc-pill-btn').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.akiU) === this.state.akiUrineStage);
+    });
+    this.calcKdigoAki();
+  }
+
+  calcKdigoAki() {
+    const unit = document.getElementById('akiCreUnit')?.value || 'umol';
+    const baseRaw = parseFloat(document.getElementById('akiCreBaseline')?.value);
+    const curRaw = parseFloat(document.getElementById('akiCreCurrent')?.value);
+    const within48h = !!document.getElementById('akiWithin48h')?.checked;
+    const rrt = !!document.getElementById('akiRrt')?.checked;
+    const urineStage = Number(this.state.akiUrineStage ?? 0);
+
+    ['akiWithin48h', 'akiRrt'].forEach(id => {
+      const el = document.getElementById(id);
+      el?.closest('.calc-check-item')?.classList.toggle('active', !!el?.checked);
+    });
+
+    const resBox = document.getElementById('akiResultBox');
+    if (!resBox) return;
+
+    const toUmol = (v) => (unit === 'mgdl' ? v * 88.4 : v);
+    const baseUmol = !isNaN(baseRaw) && baseRaw > 0 ? toUmol(baseRaw) : null;
+    const curUmol = !isNaN(curRaw) && curRaw > 0 ? toUmol(curRaw) : null;
+
+    let creStage = 0;
+    let ratio = null;
+    let deltaUmol = null;
+    const reasons = [];
+
+    if (curUmol !== null && baseUmol !== null) {
+      ratio = curUmol / baseUmol;
+      deltaUmol = curUmol - baseUmol;
+      if (ratio >= 3.0 || curUmol >= 353.6) {
+        creStage = 3;
+      } else if (ratio >= 2.0) {
+        creStage = 2;
+      } else if (ratio >= 1.5 || (within48h && deltaUmol >= 26.5)) {
+        creStage = 1;
+      }
+      if (creStage > 0) {
+        const unitLabel = unit === 'mgdl' ? 'mg/dL' : 'µmol/L';
+        const deltaRaw = curRaw - baseRaw;
+        reasons.push(`Cre ${baseRaw}→${curRaw} ${unitLabel} (×${ratio.toFixed(2)}, Δ${deltaRaw >= 0 ? '+' : ''}${deltaRaw.toFixed(1)})`);
+      }
+    } else if (curUmol !== null && curUmol >= 353.6) {
+      creStage = 3;
+      reasons.push(`Cre ≥ 353,6 µmol/L`);
+    }
+
+    if (urineStage > 0) {
+      const uLabels = ['', 'Nước tiểu <0,5 mL/kg/h (6–12h)', 'Nước tiểu <0,5 mL/kg/h (≥12h)', 'Thiểu niệu nặng/Vô niệu'];
+      reasons.push(uLabels[urineStage]);
+    }
+    if (rrt) reasons.push('Đang lọc máu (RRT)');
+
+    const finalStage = Math.max(creStage, urineStage, rrt ? 3 : 0);
+
+    let stageTitle = '', groupClass = '', advice = '';
+    if (finalStage === 0) {
+      stageTitle = 'Không đạt tiêu chuẩn AKI (Stage 0)';
+      groupClass = 'res-good';
+      advice = 'Chưa đủ tiêu chuẩn tổn thương thận cấp theo KDIGO. Tiếp tục theo dõi Creatinin & lượng nước tiểu ở BN nguy cơ cao.';
+    } else if (finalStage === 1) {
+      stageTitle = 'AKI Giai đoạn 1 (Stage 1 — Nhẹ)';
+      groupClass = 'res-moderate';
+      advice = 'Ngừng ngay thuốc độc thận (NSAID, Aminoglycosid, cản quang nếu có thể), tối ưu thể tích tuần hoàn & huyết áp, chỉnh liều kháng sinh theo CrCl, theo dõi Creatinin & nước tiểu sát.';
+    } else if (finalStage === 2) {
+      stageTitle = 'AKI Giai đoạn 2 (Stage 2 — Trung bình)';
+      groupClass = 'res-severe';
+      advice = 'Kiểm soát chặt cân bằng dịch, điện giải (K⁺), toan kiềm; rà soát chỉnh liều toàn bộ thuốc thải qua thận; cân nhắc hội chẩn chuyên khoa Thận học.';
+    } else {
+      stageTitle = '🚨 AKI Giai đoạn 3 (Stage 3 — Nặng)';
+      groupClass = 'res-critical';
+      advice = 'Nguy cơ cao biến chứng đe dọa tính mạng (tăng K⁺ máu, phù phổi cấp, toan chuyển hóa nặng, hội chứng ure máu cao). Hội chẩn Thận / Hồi sức tích cực đánh giá chỉ định lọc máu cấp cứu (AEIOU).';
+    }
+
+    this.setResultSeverity(resBox, groupClass);
+    const reasonStr = reasons.length ? ` (${reasons.join('; ')})` : '';
+    const copyText = `KDIGO AKI: ${finalStage === 0 ? 'Chưa đạt tiêu chuẩn AKI' : `Stage ${finalStage}`}${reasonStr}.`;
+    this.lastResults.kdigo_aki = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${groupClass}">
+        <span class="calc-result-val">${finalStage === 0 ? 'Stage 0' : `Stage ${finalStage}`}</span>
+        <span class="calc-result-unit">${finalStage === 0 ? '(Không AKI)' : 'KDIGO AKI'}</span>
+      </div>
+      <div class="calc-result-details">
+        ${ratio !== null ? `<span class="calc-badge-res">Tỷ lệ Cre: ×${ratio.toFixed(2)}</span>` : ''}
+        ${deltaUmol !== null ? `<span class="calc-badge-res">ΔCre: ${deltaUmol >= 0 ? '+' : ''}${deltaUmol.toFixed(1)} µmol/L</span>` : ''}
+        <span class="calc-badge-res">Theo Cre: Độ ${creStage}</span>
+        <span class="calc-badge-res">Theo nước tiểu: Độ ${urineStage}</span>
+      </div>
+      <div class="calc-stage-title ${groupClass}">${stageTitle}</div>
+      <div class="calc-advice-box">💡 <strong>Hướng dẫn xử trí (KDIGO):</strong> ${advice}</div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetKdigoAki() {
+    if (document.getElementById('akiCreUnit')) document.getElementById('akiCreUnit').value = 'umol';
+    if (document.getElementById('akiCreBaseline')) document.getElementById('akiCreBaseline').value = '80';
+    if (document.getElementById('akiCreCurrent')) document.getElementById('akiCreCurrent').value = '80';
+    if (document.getElementById('akiWithin48h')) document.getElementById('akiWithin48h').checked = true;
+    if (document.getElementById('akiRrt')) document.getElementById('akiRrt').checked = false;
+    this.setAkiUrineStage(0);
+  }
+
+  // ============================================================================
+  // 24. TỶ SỐ NEUTROPHIL/LYMPHOCYTE (NLR) & CRP/ALBUMIN (CAR)
+  // ============================================================================
+  templateToolNlrCar() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🧬 Tỷ Số Neutrophil/Lymphocyte (NLR) &amp; CRP/Albumin (CAR)</div>
+          <div class="calc-subtitle">Chỉ dấu đánh giá mức độ đáp ứng viêm, nhiễm khuẩn &amp; tiên lượng nặng — tự điền từ CLS (NEU, LYM, CRP, Albumin) khi gắn NB</div>
+        </div>
+
+        <div class="calc-seg-label" style="margin: 4px 0 6px; font-weight: 600;">1. Tỷ số NLR (NEU / LYM — nhập cùng đơn vị % hoặc G/L)</div>
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="nlrNeu">Bạch cầu đa nhân trung tính (NEU)</label>
+            <input type="number" id="nlrNeu" class="calc-input" value="78" min="0" step="0.1" placeholder="VD: 78 (%) hoặc 9.5 (G/L)" oninput="window.clinicalHub.calcNlrCar()">
+          </div>
+          <div class="calc-field">
+            <label for="nlrLym">Bạch cầu Lympho (LYM)</label>
+            <input type="number" id="nlrLym" class="calc-input" value="12" min="0" step="0.1" placeholder="VD: 12 (%) hoặc 1.2 (G/L)" oninput="window.clinicalHub.calcNlrCar()">
+          </div>
+        </div>
+
+        <div class="calc-seg-label" style="margin: 12px 0 6px; font-weight: 600;">2. Tỷ số CRP / Albumin (CAR = CRP [mg/L] / Albumin [g/L])</div>
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="carCrp">CRP huyết thanh</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="carCrp" class="calc-input" value="65" min="0" step="0.1" placeholder="VD: 65" oninput="window.clinicalHub.calcNlrCar()" style="flex: 1;">
+              <select id="carCrpUnit" class="calc-select" onchange="window.clinicalHub.calcNlrCar()" style="width: 96px;">
+                <option value="mgl" selected>mg/L</option>
+                <option value="mgdl">mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="carAlb">Albumin máu</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="carAlb" class="calc-input" value="34" min="0" step="0.1" placeholder="VD: 34" oninput="window.clinicalHub.calcNlrCar()" style="flex: 1;">
+              <select id="carAlbUnit" class="calc-select" onchange="window.clinicalHub.calcNlrCar()" style="width: 96px;">
+                <option value="gl" selected>g/L</option>
+                <option value="gdl">g/dL</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-result-box" id="nlrCarResultBox"></div>
+        ${this.renderToolActions('nlr_car', 'resetNlrCar', 'Sao chép NLR & CAR')}
+      </div>
+    `;
+  }
+
+  calcNlrCar() {
+    const neu = parseFloat(document.getElementById('nlrNeu')?.value);
+    const lym = parseFloat(document.getElementById('nlrLym')?.value);
+    const crpRaw = parseFloat(document.getElementById('carCrp')?.value);
+    const crpUnit = document.getElementById('carCrpUnit')?.value || 'mgl';
+    const albRaw = parseFloat(document.getElementById('carAlb')?.value);
+    const albUnit = document.getElementById('carAlbUnit')?.value || 'gl';
+
+    const resBox = document.getElementById('nlrCarResultBox');
+    if (!resBox) return;
+
+    const hasNlr = !isNaN(neu) && !isNaN(lym) && neu >= 0 && lym > 0;
+    const hasCar = !isNaN(crpRaw) && !isNaN(albRaw) && crpRaw >= 0 && albRaw > 0;
+
+    if (!hasNlr && !hasCar) {
+      resBox.innerHTML = `<div class="calc-advice-box">⚠️ Nhập ít nhất một cặp chỉ số (NEU &amp; LYM hoặc CRP &amp; Albumin) để tính.</div>`;
+      this.lastResults.nlr_car = '';
+      return;
+    }
+
+    const sevOrder = { 'res-good': 0, 'res-mild': 1, 'res-moderate': 2, 'res-severe': 3, 'res-critical': 4 };
+    let worstSev = 'res-good';
+    const pickWorst = (cls) => {
+      if ((sevOrder[cls] ?? 0) > (sevOrder[worstSev] ?? 0)) worstSev = cls;
+    };
+
+    const badges = [];
+    const notes = [];
+    const copyParts = [];
+    let mainVal = '';
+    let mainUnit = '';
+
+    if (hasNlr) {
+      const nlr = neu / lym;
+      let nlrLabel = '', nlrCls = 'res-good';
+      if (nlr < 3.0) { nlrLabel = 'Bình thường / Stress nhẹ'; nlrCls = 'res-good'; }
+      else if (nlr < 6.0) { nlrLabel = 'Vùng xám / Viêm nhẹ–vừa'; nlrCls = 'res-mild'; }
+      else if (nlr < 9.0) { nlrLabel = 'Viêm / Nhiễm khuẩn vừa'; nlrCls = 'res-moderate'; }
+      else if (nlr < 18.0) { nlrLabel = 'Nhiễm khuẩn nặng / Stress cao'; nlrCls = 'res-severe'; }
+      else { nlrLabel = 'Rất nặng (cảnh báo Sepsis)'; nlrCls = 'res-critical'; }
+      pickWorst(nlrCls);
+      badges.push(`<span class="calc-badge-res">NLR = ${nlr.toFixed(2)} (${nlrLabel})</span>`);
+      notes.push(`<strong>NLR = ${nlr.toFixed(2)}</strong> (NEU ${neu} / LYM ${lym}): ${nlrLabel}. Ngưỡng tham khảo Zahorec: &lt;3 bình thường · 3–6 vùng xám · 6–9 vừa · 9–18 nặng · &gt;18 rất nặng.`);
+      copyParts.push(`NLR = ${nlr.toFixed(2)} (${nlrLabel})`);
+      mainVal = `NLR ${nlr.toFixed(2)}`;
+    }
+
+    if (hasCar) {
+      const crpMgL = crpUnit === 'mgdl' ? crpRaw * 10 : crpRaw;
+      const albGL = albUnit === 'gdl' ? albRaw * 10 : albRaw;
+      const car = crpMgL / albGL;
+      let carLabel = '', carCls = 'res-good';
+      if (car < 0.5) { carLabel = 'Thấp / Viêm nhẹ'; carCls = 'res-good'; }
+      else if (car < 2.0) { carLabel = 'Trung bình (viêm hệ thống)'; carCls = 'res-moderate'; }
+      else if (car < 5.0) { carLabel = 'Cao (nguy cơ diễn tiến nặng)'; carCls = 'res-severe'; }
+      else { carLabel = 'Rất cao (tiên lượng nặng)'; carCls = 'res-critical'; }
+      pickWorst(carCls);
+      badges.push(`<span class="calc-badge-res">CAR = ${car.toFixed(2)} (${carLabel})</span>`);
+      notes.push(`<strong>CAR = ${car.toFixed(2)}</strong> (CRP ${crpMgL.toFixed(1)} mg/L / Alb ${albGL.toFixed(1)} g/L): ${carLabel}. Ngưỡng tham khảo: &lt;0,5 thấp · 0,5–2,0 TB · 2,0–5,0 cao · &gt;5,0 rất cao.`);
+      copyParts.push(`CRP/Albumin (CAR) = ${car.toFixed(2)} (${carLabel})`);
+      if (mainVal) {
+        mainVal += ` · CAR ${car.toFixed(2)}`;
+      } else {
+        mainVal = `CAR ${car.toFixed(2)}`;
+        mainUnit = 'mg/g';
+      }
+    }
+
+    this.setResultSeverity(resBox, worstSev);
+    const copyText = `${copyParts.join('; ')}.`;
+    this.lastResults.nlr_car = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${worstSev}">
+        <span class="calc-result-val" style="font-size: 1.55rem;">${mainVal}</span>
+        ${mainUnit ? `<span class="calc-result-unit">${mainUnit}</span>` : ''}
+      </div>
+      <div class="calc-result-details">
+        ${badges.join('')}
+      </div>
+      <div class="calc-advice-box">
+        ${notes.map(n => `<div>• ${n}</div>`).join('')}
+      </div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetNlrCar() {
+    ['nlrNeu', 'nlrLym', 'carCrp', 'carAlb'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    if (document.getElementById('carCrpUnit')) document.getElementById('carCrpUnit').value = 'mgl';
+    if (document.getElementById('carAlbUnit')) document.getElementById('carAlbUnit').value = 'gl';
+    this.calcNlrCar();
   }
 
   // ============================================================================

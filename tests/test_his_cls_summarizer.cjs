@@ -3,7 +3,20 @@
 // Mô phỏng chính xác dữ liệu popup [F4] BVĐK Khu vực Thủ Đức
 // ==============================================================================
 const assert = require('node:assert');
-const summarizer = require('../extensions/medward-his-cls/src/cls_summarizer.js');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// Load cls_summarizer.js trong cùng realm (tránh xung đột "type": "module" của package.json & prototype assert.deepStrictEqual)
+const summarizerSrc = fs.readFileSync(path.join(__dirname, '../extensions/medward-his-cls/src/cls_summarizer.js'), 'utf8');
+const summarizerModule = { exports: {} };
+const fakeWindow = {};
+new Function('window', 'globalThis', 'module', 'exports', summarizerSrc)(
+  fakeWindow,
+  fakeWindow,
+  summarizerModule,
+  summarizerModule.exports
+);
+const summarizer = summarizerModule.exports || fakeWindow.HisClsSummarizer;
 
 // 1. Test làm sạch tên dịch vụ BHYT ISOFH
 assert.strictEqual(

@@ -232,8 +232,8 @@ function createAppEnv(dbRows, doctor, clientOpts = {}) {
 
   const docObj = {
     activeElement: null,
-    body: { classList: { add() {}, remove() {}, contains: () => false } },
-    documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
+    body: { classList: { add() {}, remove() {}, toggle() {}, contains: () => false } },
+    documentElement: { classList: { add() {}, remove() {}, toggle() {}, contains: () => false } },
     getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -635,9 +635,9 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     // Reload từ nguồn vào ngày mới hôm nay
     await env.sandbox.patientController.reloadFromSource(false);
 
-    // Dữ liệu local không được phép bị xóa sạch
+    // Dữ liệu local không được phép bị xóa sạch (rollover ngày mới giữ nguyên patient_uid gốc)
     assert.strictEqual(env.sandbox.patientController.patientList.length, 2, 'Local không bị xóa sạch khi Cloud rỗng');
-    assert.strictEqual(env.sandbox.patientController.patientList[0].id, idA1);
+    assert.strictEqual(env.sandbox.patientController.patientList[0].patient_uid || env.sandbox.patientController.patientList[0].id, idA1);
     console.log('✓ Test 9: Bảo toàn dữ liệu Local khi Cloud ngày mới rỗng: PASS');
   }
 
@@ -918,7 +918,7 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
       { id: idA2, patient_uid: idA2, report_date: yesterdayIso, ten: 'BN DA RA VIEN', doctor_id: 'doc_dongnh', is_deleted: false, is_discharged: true }
     ];
     env.localStorage.setItem(env.sandbox.patientController.getDoctorSpaceKey('doc_dongnh'), JSON.stringify(env.sandbox.patientController.patientList));
-    env.localStorage.setItem('medward_last_active_date', yesterdayIso);
+    env.sandbox.patientController.setLastActiveDate(yesterdayIso);
 
     // Gọi song song 2 lần như visibilitychange + pageshow -> chỉ chạy 1 luồng duy nhất và chuyển ngày cục bộ an toàn
     const [r1, r2] = await Promise.all([
@@ -979,7 +979,7 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     const env = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
     await env.sandbox.patientController.reloadFromSource(false);
 
-    const namesToday = env.sandbox.patientController.patientList.map(p => p.ten);
+    const namesToday = Array.from(env.sandbox.patientController.patientList, p => p.ten);
     assert.deepStrictEqual(namesToday, ['BN CHIEU HOM QUA 1', 'BN CHIEU HOM QUA 2'], 'Hôm nay CHỈ được nhận đúng các ca đang điều trị chiều hôm qua, không trộn 2-3 ngày trước');
     assert.strictEqual(db.filter(r => r.report_date === todayIso && !r.is_deleted).length, 2);
     console.log('✓ Test 20: Chỉ chuyển đúng danh sách chiều hôm qua (sau 16h), tuyệt đối không trộn các ngày trước đó: PASS');
@@ -1015,7 +1015,7 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     const envAll = await createSettledAppEnv(db, docA, { enforceUniqueUidDate: true });
     envAll.sandbox.patientController.activeWorkspaceDoctorId = 'all';
     await envAll.sandbox.patientController.reloadFromSource(false);
-    const names = envAll.sandbox.patientController.patientList.map(p => p.ten).sort();
+    const names = Array.from(envAll.sandbox.patientController.patientList, p => p.ten).sort();
     assert.deepStrictEqual(names, ['BN A MOI HOM NAY', 'BN B HOM QUA'], 'Toàn Khoa chỉ bổ sung BS chưa sang ngày từ ngày gần nhất, không trộn 2 ngày trước và không kéo lại ca cũ của BS đã làm hôm nay');
     console.log('✓ Test 22: Chế độ Toàn Khoa tách ngày chặt chẽ và bảo toàn workspace BS đã khởi tạo hôm nay: PASS');
   }
@@ -1035,6 +1035,8 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
 
     const selected = new Set([env.sandbox.patientController.patientList[0].id]);
     await env.sandbox.patientController.performSmartDailyRollover(1, yesterdayDMY, todayIso, true, selected);
+    // Đợi hàng đợi pendingBatchQueue (nếu changeReportDate vừa kích hoạt đồng bộ nền chuẩn hóa) xả xong
+    await new Promise(r => setTimeout(r, 80));
 
     assert.strictEqual(env.sandbox.patientController.patientList.length, 1, 'Chuyển ngày thủ công phải thay thế sạch dữ liệu bị trộn hôm nay');
     assert.strictEqual(env.sandbox.patientController.patientList[0].ten, 'BN CHUAN CHIEU HOM QUA');

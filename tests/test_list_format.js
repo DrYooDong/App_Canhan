@@ -24,12 +24,17 @@ function extractMethod(name, signatureRegex) {
   return code.slice(braceStart + 1, i);
 }
 
+globalThis.window = globalThis.window || {};
+
 const helpers = {
   escape(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   },
   sanitizeClinicalHtml(s) {
     return String(s);
+  },
+  formatClsValuePart(_rawLabel, escapedRest) {
+    return escapedRest;
   }
 };
 
@@ -38,6 +43,7 @@ helpers.toggleNumbering = new Function('text', extractMethod('toggleNumbering', 
 helpers.toggleBullets = new Function('text', extractMethod('toggleBullets', /toggleBullets\(text\)\s*\{/));
 helpers.formatListPrefixes = new Function('html', 'includeNumbers = true', extractMethod('formatListPrefixes', /formatListPrefixes\(html,\s*includeNumbers\s*=\s*true\)\s*\{/));
 helpers.formatClinicalDisplay = new Function('text', extractMethod('formatClinicalDisplay', /formatClinicalDisplay\(text\)\s*\{/));
+helpers.formatClsDisplayLine = new Function('htmlLine', extractMethod('formatClsDisplayLine', /formatClsDisplayLine\(htmlLine\)\s*\{/));
 helpers.formatClsDisplay = new Function('text', extractMethod('formatClsDisplay', /formatClsDisplay\(text\)\s*\{/));
 
 console.log('🧪 Bắt đầu kiểm thử tính năng Đánh số & Gạch đầu dòng...');
@@ -68,7 +74,8 @@ assert(renderedClinical.includes('<b class="med-bullet-prefix" style="font-weigh
 assert(renderedClinical.includes('\n<b class="med-bullet-prefix" style="font-weight: 700;">- </b>Ho đàm'));
 
 const renderedCls = helpers.formatClsDisplay('- BC: 6.2\n- TC: 120');
-assert(renderedCls.includes('<b class="med-bullet-prefix" style="font-weight: 700;">- </b>BC: 6.2'));
+assert(renderedCls.includes('<b class="med-bullet-prefix" style="font-weight: 700;">- </b><span class="cls-key">BC:</span> 6.2'));
+assert(renderedCls.includes('\n<b class="med-bullet-prefix" style="font-weight: 700;">- </b><span class="cls-key">TC:</span> 120'));
 console.log('  ✅ 4. Định dạng hiển thị tiền tố gạch đầu dòng (Clinical & CLS): PASS');
 
 console.log('\n🎉 Toàn bộ bài test Đánh số & Gạch đầu dòng đều PASS!');

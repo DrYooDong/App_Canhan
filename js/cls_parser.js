@@ -1807,7 +1807,7 @@
         if (ratio >= 3 || latest >= 353.6) {
           metrics.push({
             key: 'aki_kdigo',
-            toolId: 'tool_crcl',
+            toolId: 'tool_kdigo_aki',
             short: `AKI 3 (Cre ${latest})`,
             note: `AKI độ 3 (Cre ${minVal}→${latest} µmol/L, ×${ratio.toFixed(1)})`,
             level: 'danger',
@@ -1816,7 +1816,7 @@
         } else if (ratio >= 2) {
           metrics.push({
             key: 'aki_kdigo',
-            toolId: 'tool_crcl',
+            toolId: 'tool_kdigo_aki',
             short: `AKI 2 (×${ratio.toFixed(1)})`,
             note: `AKI độ 2 (Cre ${minVal}→${latest} µmol/L)`,
             level: 'danger',
@@ -1825,7 +1825,7 @@
         } else if (ratio >= 1.5 || deltaAbs >= 26.5) {
           metrics.push({
             key: 'aki_kdigo',
-            toolId: 'tool_crcl',
+            toolId: 'tool_kdigo_aki',
             short: `AKI 1 (+${Math.round(deltaAbs)})`,
             note: `AKI độ 1 (Cre ${minVal}→${latest} µmol/L)`,
             level: 'warn',
@@ -1837,7 +1837,7 @@
         if (dropPct <= -20) {
           metrics.push({
             key: 'aki_kdigo',
-            toolId: 'tool_crcl',
+            toolId: 'tool_kdigo_aki',
             short: `ΔCre ${dropPct.toFixed(0)}%`,
             note: `Cre giảm ${dropPct.toFixed(0)}% (${maxVal}→${latest} µmol/L)`,
             level: 'ok',
@@ -2151,6 +2151,80 @@
         level,
         tooltip: `Modified Shock Index = HR(${vitals.hr}) / MAP(${vitals.map}) = ${vitals.msi} (BT 0.7–1.3; ≥1.3 nhạy hơn SI trong cảnh báo sốc sớm ở người cao tuổi)`
       });
+    }
+
+    // 29. Tỷ số Neutrophil / Lymphocyte (NLR)
+    if (series.neu?.length && series.lym?.length) {
+      const neu = series.neu[series.neu.length - 1];
+      const lym = series.lym[series.lym.length - 1];
+      // Chặn trường hợp vô lý khi tổng % vượt 105% (lệch đơn vị hoặc bóc tách nhiễu)
+      const unitConsistent = !(neu + lym > 105 && ((neu > 50 && lym < 10) || (lym > 50 && neu < 10)));
+      if (neu > 0 && lym > 0 && unitConsistent) {
+        const nlr = Math.round((neu / lym) * 100) / 100;
+        if (nlr >= 6.0) {
+          const level = nlr >= 9.0 ? 'danger' : 'warn';
+          const stage = nlr >= 18 ? 'Rất nặng (cảnh báo Sepsis)' : (nlr >= 9 ? 'Nhiễm khuẩn nặng' : 'Viêm/nhiễm khuẩn vừa');
+          metrics.push({
+            key: 'nlr',
+            toolId: 'tool_nlr_car',
+            short: `NLR ${nlr.toFixed(1)}`,
+            note: `NLR ${nlr.toFixed(2)} (${stage})`,
+            level,
+            tooltip: `Tỷ số Neutrophil/Lymphocyte = ${neu}/${lym} = ${nlr.toFixed(2)} (${stage}) — Nhấn mở công cụ NLR & CAR`
+          });
+        }
+      }
+    }
+
+    // 30. Tỷ số CRP / Albumin (CAR = CRP [mg/L] / Albumin [g/L])
+    if (series.crp?.length && series.alb?.length) {
+      const crp = series.crp[series.crp.length - 1];
+      const alb = series.alb[series.alb.length - 1];
+      if (crp >= 0 && alb > 0) {
+        const car = Math.round((crp / alb) * 100) / 100;
+        if (car >= 0.5) {
+          const level = car >= 2.0 ? 'danger' : 'warn';
+          const stage = car >= 5.0 ? 'Rất cao (tiên lượng nặng)' : (car >= 2.0 ? 'Cao (nguy cơ diễn tiến nặng)' : 'Trung bình (viêm hệ thống)');
+          metrics.push({
+            key: 'car',
+            toolId: 'tool_nlr_car',
+            short: `CAR ${car.toFixed(2)}`,
+            note: `CRP/Albumin ${car.toFixed(2)} (${stage})`,
+            level,
+            tooltip: `Tỷ số CRP/Albumin = ${crp} mg/L / ${alb} g/L = ${car.toFixed(2)} (${stage}) — Nhấn mở công cụ NLR & CAR`
+          });
+        }
+      }
+    }
+
+    // 31. PSI / PORT ước tính nhanh cho NB Viêm phổi cộng đồng (từ tuổi, sinh hiệu & CLS sẵn có)
+    if (age !== null && age >= 18 && /viem phoi|pneumonia|\bcap\b/.test(diagFolded)) {
+      let psiEst = age;
+      const psiParts = [`Tuổi ${age}`];
+      if (vitals.alteredMental) { psiEst += 20; psiParts.push('RL tri giác +20'); }
+      if (vitals.rr !== undefined && vitals.rr >= 30) { psiEst += 20; psiParts.push('NT≥30 +20'); }
+      if (vitals.sbp !== undefined && vitals.sbp < 90) { psiEst += 20; psiParts.push('HATT<90 +20'); }
+      if (vitals.temp !== undefined && (vitals.temp < 35 || vitals.temp >= 40)) { psiEst += 15; psiParts.push('T° +15'); }
+      if (vitals.hr !== undefined && vitals.hr >= 125) { psiEst += 10; psiParts.push('M≥125 +10'); }
+      if (series.ure?.length && series.ure[series.ure.length - 1] >= 11) { psiEst += 20; psiParts.push('Ure≥11 +20'); }
+      if (series.na?.length && series.na[series.na.length - 1] < 130) { psiEst += 20; psiParts.push('Na<130 +20'); }
+      if (series.glu?.length && series.glu[series.glu.length - 1] >= 14) { psiEst += 10; psiParts.push('Glu≥14 +10'); }
+      if (series.hct?.length && series.hct[series.hct.length - 1] < 30) { psiEst += 10; psiParts.push('Hct<30% +10'); }
+      if ((series.pao2?.length && series.pao2[series.pao2.length - 1] < 60) || (vitals.spo2 !== undefined && vitals.spo2 < 90)) {
+        psiEst += 10; psiParts.push('Giảm O₂ +10');
+      }
+      if (psiEst > 70) {
+        const cls = psiEst > 130 ? 'V' : (psiEst > 90 ? 'IV' : 'III');
+        const level = psiEst > 90 ? 'danger' : 'warn';
+        metrics.push({
+          key: 'psi_port',
+          toolId: 'tool_psi_port',
+          short: `PSI ≥${psiEst} (${cls})`,
+          note: `PSI/PORT ước tính ≥${psiEst}đ (Class ${cls})`,
+          level,
+          tooltip: `Ước tính PSI/PORT từ sinh hiệu & CLS (${psiParts.join(', ')}) — Nhấn mở PSI/PORT để bổ sung giới tính, bệnh nền & X-quang`
+        });
+      }
     }
 
     return metrics;

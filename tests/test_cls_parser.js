@@ -124,4 +124,24 @@ assert.deepStrictEqual(s5.plt, [72]);
 P.removeCustomAlias('TC-M');
 console.log('  ✅ 7. Thêm & xóa ký hiệu CLS tùy chỉnh: PASS');
 
-console.log('\n🎉 Toàn bộ 7/7 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');
+// 8. Tự động tính 3 chỉ số mới: KDIGO AKI, NLR, CAR & PSI/PORT ước tính
+const pneumoniaAkiPatient = {
+  nam_sinh_tuoi: '1950 (76)',
+  chan_doan: 'Viêm phổi cộng đồng biến chứng tổn thương thận cấp',
+  kham_lam_sang: 'Lú lẫn. M: 128 l/p, HA: 86/55 mmHg, NT: 32 l/p, T°: 39.0°C, SpO2: 88%.',
+  cls_hien_co:
+    'NEU: 88%, LYM: 7%\n' +
+    'CRP: 120 mg/L, Albumin: 30 g/L\n' +
+    'Ure: 12.5 mmol/L, Creatinin: 80 -> 175 µmol/L\n' +
+    'Na: 127 mmol/L, Glucose: 15.2 mmol/L, Hct: 28%'
+};
+const m8 = P.computeMetrics(pneumoniaAkiPatient);
+const byKey8 = Object.fromEntries(m8.map(m => [m.key, m]));
+
+assert.ok(byKey8.aki_kdigo && byKey8.aki_kdigo.toolId === 'tool_kdigo_aki' && byKey8.aki_kdigo.short.startsWith('AKI 2') && byKey8.aki_kdigo.level === 'danger');
+assert.ok(byKey8.nlr && byKey8.nlr.toolId === 'tool_nlr_car' && byKey8.nlr.short === 'NLR 12.6' && byKey8.nlr.level === 'danger');
+assert.ok(byKey8.car && byKey8.car.toolId === 'tool_nlr_car' && byKey8.car.short === 'CAR 4.00' && byKey8.car.level === 'danger');
+assert.ok(byKey8.psi_port && byKey8.psi_port.toolId === 'tool_psi_port' && byKey8.psi_port.short.includes('(V)') && byKey8.psi_port.level === 'danger');
+console.log('  ✅ 8. Tự tính KDIGO AKI, NLR, CAR & PSI/PORT ước tính: PASS');
+
+console.log('\n🎉 Toàn bộ 8/8 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');
