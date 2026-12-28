@@ -144,4 +144,35 @@ assert.ok(byKey8.car && byKey8.car.toolId === 'tool_nlr_car' && byKey8.car.short
 assert.ok(byKey8.psi_port && byKey8.psi_port.toolId === 'tool_psi_port' && byKey8.psi_port.short.includes('(V)') && byKey8.psi_port.level === 'danger');
 console.log('  ✅ 8. Tự tính KDIGO AKI, NLR, CAR & PSI/PORT ước tính: PASS');
 
-console.log('\n🎉 Toàn bộ 8/8 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');
+// 9. Kiểm tra liên kết Posm (tool_posm), BUN/Cr (tool_aki_urine) & không trùng lặp key chỉ số
+const hhsDehydratedPatient = {
+  nam_sinh_tuoi: '1962 (64)',
+  cls_hien_co: 'Na: 146 mmol/L, Glucose: 32 mmol/L, Ure: 18 mmol/L, Creatinin: 140 µmol/L, NEU: 88%, LYM: 6%'
+};
+const m9 = P.computeMetrics(hhsDehydratedPatient);
+const keys9 = m9.map(m => m.key);
+assert.strictEqual(new Set(keys9).size, keys9.length, `Không được trùng lặp key chỉ số: ${keys9.join(', ')}`);
+const byKey9 = Object.fromEntries(m9.map(m => [m.key, m]));
+assert.ok(byKey9.osmolality && byKey9.osmolality.toolId === 'tool_posm' && byKey9.osmolality.level === 'danger', 'Posm trỏ tool_posm');
+assert.ok(byKey9.bun_cr && byKey9.bun_cr.toolId === 'tool_aki_urine' && byKey9.bun_cr.short.startsWith('BUN/Cr '), 'BUN/Cr trỏ tool_aki_urine');
+assert.ok(byKey9.nlr && byKey9.nlr.toolId === 'tool_nlr_car', 'NLR duy nhất và trỏ tool_nlr_car');
+for (const m of m9) {
+  assert.ok(['ok', 'warn', 'danger', 'info'].includes(m.level), `Level hợp lệ cho ${m.key}: ${m.level}`);
+}
+console.log('  ✅ 9. Không trùng lặp pill (NLR, BUN/Cr) & liên kết Posm/BUN-Cr: PASS');
+
+// 10. Chống nhận nhầm xét nghiệm nước tiểu & dòng kết quả FENa/TTKG/UAG thành chỉ số máu
+const sUrine = P.extractClsSeries(
+  'Na: 138 mmol/L, K: 3.2 mmol/L, Cl: 102 mmol/L, Ure: 6.5 mmol/L, Creatinin: 90 µmol/L\n' +
+  'Na niệu: 105 mmol/L, K niệu: 8.5 mmol/L, Cl niệu: 90 mmol/L, Creatinin niệu: 12 mmol/L, Ure niệu: 110 mmol/L\n' +
+  '- Urine Anion Gap (UAG) = +25 mmol/L (U_Na 105 + U_K 8.5 − U_Cl 88.5)\n' +
+  '- FENa = 3.37% (Gợi ý ATN (>2%)); FEUre = 61.9%'
+);
+assert.deepStrictEqual(sUrine.na, [138], 'Không nhận nhầm Na niệu / U_Na thành Na máu');
+assert.deepStrictEqual(sUrine.k, [3.2], 'Không nhận nhầm K niệu / U_K thành K máu');
+assert.deepStrictEqual(sUrine.cl, [102], 'Không nhận nhầm Cl niệu / U_Cl thành Cl máu');
+assert.deepStrictEqual(sUrine.ure, [6.5], 'Không nhận nhầm Ure niệu thành Ure máu');
+assert.deepStrictEqual(sUrine.cre.vals, [90], 'Không nhận nhầm Cre niệu thành Cre máu');
+console.log('  ✅ 10. Chống nhận nhầm XN nước tiểu (Na/K/Cl/Cre/Ure niệu, U_Na/U_K/U_Cl) thành XN máu: PASS');
+
+console.log('\n🎉 Toàn bộ 10/10 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');

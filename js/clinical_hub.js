@@ -32,7 +32,9 @@ class ClinicalHub {
       clsDictGroup: 'all',
       mcisaacAge: 0, // 1 (3-14t) | 0 (15-44t) | -1 (>=45t)
       psiGender: 'male', // 'male' | 'female'
-      akiUrineStage: 0 // 0 | 1 | 2 | 3
+      akiUrineStage: 0, // 0 | 1 | 2 | 3
+      urineKTab: 'k', // 'k' | 'uag'
+      urineKContext: 'hypo' // 'hypo' | 'hyper'
     };
     this._prefilledStateKey = '';
   }
@@ -119,7 +121,7 @@ class ClinicalHub {
         this.currentCategory = 'all';
         const searchEl = document.getElementById('hubSearchInput');
         if (searchEl) searchEl.value = '';
-        document.querySelectorAll('#clinicalHubModal .hub-cat-tab').forEach(btn => {
+        document.querySelectorAll('#clinicalHubModal .hub-filter-chip').forEach(btn => {
           btn.classList.toggle('active', btn.dataset.cat === 'all');
         });
       }
@@ -302,6 +304,7 @@ class ClinicalHub {
     this.state.mcisaacAge = 0;
     this.state.psiGender = 'male';
     this.state.akiUrineStage = 0;
+    this.state.urineKContext = 'hypo';
   }
 
   selectPatient(patientId) {
@@ -319,7 +322,20 @@ class ClinicalHub {
   }
 
   getLinkedPatientContext() {
-    const p = this.getLinkedPatient();
+    const detailModal = document.getElementById('patientDetailModal');
+    const isDetailOpen = !!detailModal?.classList?.contains?.('active');
+    const detailId = isDetailOpen ? (document.getElementById('editPatientId')?.value || '') : '';
+
+    let p = this.getLinkedPatient();
+    // Nếu đang mở Modal Chi tiết đúng NB đang gắn (hoặc NB mới chưa lưu), dùng dữ liệu nháp mới nhất vừa nhập
+    if (isDetailOpen && window.patientController?.getModalDraftPatient && detailId === (this.linkedPatientId || '')) {
+      window.patientController.syncAllTextareasFromModalRichEditors?.();
+      const draft = window.patientController.getModalDraftPatient();
+      if (draft && (p || draft.cls_hien_co || draft.kham_lam_sang || draft.nam_sinh_tuoi)) {
+        const draftName = document.getElementById('editFullName')?.value?.trim();
+        p = { ...(p || {}), ...draft, ten: draftName || p?.ten || 'NB đang nhập' };
+      }
+    }
     if (!p) return null;
     const age = this.extractPatientAge(p);
     const series = window.CLSParser?.extractClsSeries
@@ -434,6 +450,7 @@ class ClinicalHub {
       if (series.cl?.length && setVal('agCl', series.cl[series.cl.length - 1])) filled.push(`Cl ${series.cl[series.cl.length - 1]}`);
       if (series.hco3?.length && setVal('agHco3', series.hco3[series.hco3.length - 1])) filled.push(`HCO3 ${series.hco3[series.hco3.length - 1]}`);
       if (series.alb?.length && setVal('agAlb', series.alb[series.alb.length - 1])) filled.push(`Alb ${series.alb[series.alb.length - 1]}`);
+      if (series.paco2?.length && setVal('agPaco2', series.paco2[series.paco2.length - 1])) filled.push(`PaCO2 ${series.paco2[series.paco2.length - 1]}`);
       if (filled.length) this.calcAnionGap();
     } else if (this.activeToolId === 'tool_map_pf') {
       if (vitals.sbp !== undefined && setVal('mpSbp', vitals.sbp)) filled.push(`SBP ${vitals.sbp}`);
@@ -613,6 +630,49 @@ class ClinicalHub {
         if (setVal('carAlb', series.alb[series.alb.length - 1])) filled.push(`Alb ${series.alb[series.alb.length - 1]} g/L`);
       }
       this.calcNlrCar();
+    } else if (this.activeToolId === 'tool_posm') {
+      if (series.na?.length && setVal('posmNa', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+      if (series.glu?.length) {
+        setVal('posmGluUnit', 'mmol');
+        if (setVal('posmGlu', series.glu[series.glu.length - 1])) filled.push(`Glu ${series.glu[series.glu.length - 1]} mmol/L`);
+      }
+      if (series.ure?.length) {
+        setVal('posmUreUnit', 'ure_mmol');
+        if (setVal('posmUre', series.ure[series.ure.length - 1])) filled.push(`Ure ${series.ure[series.ure.length - 1]} mmol/L`);
+      }
+      if (filled.length) this.calcPosm();
+    } else if (this.activeToolId === 'tool_aki_urine') {
+      if (series.cre?.vals?.length) {
+        setVal('akiU_pCrUnit', 'umol');
+        if (setVal('akiU_pCr', series.cre.vals[series.cre.vals.length - 1])) filled.push(`P_Cr ${series.cre.vals[series.cre.vals.length - 1]} µmol/L`);
+      }
+      if (series.na?.length && setVal('akiU_pNa', series.na[series.na.length - 1])) filled.push(`P_Na ${series.na[series.na.length - 1]}`);
+      if (series.ure?.length) {
+        setVal('akiU_pUreUnit', 'ure_mmol');
+        if (setVal('akiU_pUre', series.ure[series.ure.length - 1])) filled.push(`P_Ure ${series.ure[series.ure.length - 1]} mmol/L`);
+      }
+      if (filled.length) this.calcAkiUrine();
+    } else if (this.activeToolId === 'tool_urine_k_uag') {
+      if (this.state.urineKTab === 'k') {
+        if (series.k?.length) {
+          const pK = series.k[series.k.length - 1];
+          if (setVal('uk_pK', pK)) filled.push(`K+ máu ${pK}`);
+          if (pK > 5.0) {
+            this.state.urineKContext = 'hyper';
+          } else if (pK < 3.5) {
+            this.state.urineKContext = 'hypo';
+          }
+          const grp = document.getElementById('ukContextGroup');
+          grp?.querySelectorAll('.calc-pill-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.ukCtx === this.state.urineKContext);
+          });
+        }
+        if (series.na?.length && series.glu?.length && series.ure?.length) {
+          const estPosm = Math.round((2 * series.na[series.na.length - 1] + series.glu[series.glu.length - 1] + series.ure[series.ure.length - 1]) * 10) / 10;
+          if (setVal('uk_pOsm', estPosm)) filled.push(`Posm ước tính ${estPosm}`);
+        }
+      }
+      if (filled.length) this.calcUrineKUag();
     }
 
     if (showNotice && filled.length > 0 && window.showToast) {
@@ -819,14 +879,14 @@ class ClinicalHub {
       },
       {
         id: 'tool_anion_gap',
-        name: 'Khoảng trống Anion (AG & AG hiệu chỉnh Albumin)',
-        short: 'Anion Gap (AG)',
+        name: 'Khoảng trống Anion (AG), Winter & Delta-Delta',
+        short: 'Anion Gap, Winter & Δ/Δ',
         icon: '⚡',
         category: 'calculators',
         badge: 'Toan kiềm',
         defaultTargetField: 'cls_hien_co',
-        keywords: 'anion gap ag toan chuyen hoa khi mau albumin dka lactic goldmark',
-        desc: 'Tính AG và AG hiệu chỉnh theo Albumin đánh giá toan chuyển hóa'
+        keywords: 'anion gap ag winter delta delta-delta paco2 toan chuyen hoa khi mau albumin dka lactic goldmark hon hop',
+        desc: 'Tính AG, AG hiệu chỉnh Albumin, Công thức Winter (PaCO₂ bù trừ) & Delta-Delta (toan kiềm hỗn hợp)'
       },
       {
         id: 'tool_map_pf',
@@ -1062,6 +1122,39 @@ class ClinicalHub {
         defaultTargetField: 'cls_hien_co',
         keywords: 'nlr neutrophil lymphocyte car crp albumin ty so viem nhiem khuan sepsis tien luong',
         desc: 'Tính nhanh tỷ số NLR (NEU/LYM) & CAR (CRP/Albumin) đánh giá mức độ viêm, nhiễm khuẩn & tiên lượng nặng'
+      },
+      {
+        id: 'tool_posm',
+        name: 'Áp lực thẩm thấu máu (Posm, Tonicity & Osmolar Gap)',
+        short: 'ALTT máu (Posm & Gap)',
+        icon: '🫧',
+        category: 'calculators',
+        badge: 'Thẩm thấu',
+        defaultTargetField: 'cls_hien_co',
+        keywords: 'posm altt ap luc tham thau osmolality osmolarity tonicity hieu dung osmolar gap khoang trong tham thau hhs ngo doc methanol ethanol ruou',
+        desc: 'Tính Posm toàn phần, Posm hiệu dụng (Tonicity) & Khoảng trống thẩm thấu (Osmolar Gap) — đổi mmol/L ↔ mg/dL'
+      },
+      {
+        id: 'tool_aki_urine',
+        name: 'Phân biệt AKI: FENa (%), FEUre (%) & Tỷ số BUN/Cre',
+        short: 'FENa, FEUre & BUN/Cre',
+        icon: '🫘',
+        category: 'calculators',
+        badge: 'Thận cấp',
+        defaultTargetField: 'cls_hien_co',
+        keywords: 'fena feure feurea phan suat thai natri ure nuoc tieu aki truoc than atn hoai tu ong than cap bun creatinin loi tieu',
+        desc: 'Phân biệt AKI trước thận vs Hoại tử ống thận cấp (ATN) qua FENa, FEUre (khi dùng lợi tiểu) & BUN/Cre máu'
+      },
+      {
+        id: 'tool_urine_k_uag',
+        name: 'Kali Nước Tiểu (Urine K⁺/Cr, TTKG) & Urine Anion Gap',
+        short: 'K⁺/Cr niệu, TTKG & UAG',
+        icon: '🧫',
+        category: 'calculators',
+        badge: 'Điện giải niệu',
+        defaultTargetField: 'cls_hien_co',
+        keywords: 'ttkg kali nuoc tieu urine potassium creatinine ratio ukcr k/cr ha kali tang kali aldosterone uag urine anion gap rta toan hoa ong than nagma',
+        desc: 'Đánh giá nguyên nhân rối loạn Kali qua nước tiểu (UKCR, TTKG kèm kiểm tra điều kiện hợp lệ) & Urine Anion Gap (UAG)'
       }
     ];
   }
@@ -1477,6 +1570,21 @@ class ClinicalHub {
         detailContainer.innerHTML = this.templateToolNlrCar();
         this.applyPatientContextToActiveTool(false);
         this.calcNlrCar();
+        break;
+      case 'tool_posm':
+        detailContainer.innerHTML = this.templateToolPosm();
+        this.applyPatientContextToActiveTool(false);
+        this.calcPosm();
+        break;
+      case 'tool_aki_urine':
+        detailContainer.innerHTML = this.templateToolAkiUrine();
+        this.applyPatientContextToActiveTool(false);
+        this.calcAkiUrine();
+        break;
+      case 'tool_urine_k_uag':
+        detailContainer.innerHTML = this.templateToolUrineKUag();
+        this.applyPatientContextToActiveTool(false);
+        this.calcUrineKUag();
         break;
       default:
         detailContainer.innerHTML = `<div class="hub-empty-state">Vui lòng chọn một công cụ lâm sàng</div>`;
@@ -2101,11 +2209,14 @@ class ClinicalHub {
       }
 
       const gluMgDl = unit === 'mmol' ? glu * 18.018 : glu;
+      const gluMmol = unit === 'mmol' ? glu : glu / 18.018;
       const excess100 = Math.max(0, (gluMgDl - 100) / 100);
       const naKatz = Math.round((na + 1.6 * excess100) * 10) / 10;
       const naHillier = Math.round((na + 2.4 * excess100) * 10) / 10;
       const primary = gluMgDl > 400 ? naHillier : naKatz;
       const methodLabel = gluMgDl > 400 ? 'Hillier (+2.4 — Glucose > 22.2 mmol/L)' : 'Katz (+1.6)';
+      const tonicity = Math.round((2 * na + gluMmol) * 10) / 10;
+      const tonicTag = tonicity >= 320 ? '⚠️ Rất cao (HHS)' : (tonicity > 295 ? 'Ưu trương' : (tonicity < 275 ? 'Nhược trương' : 'Đẳng trương'));
 
       let evalText = '', cls = '', advice = '';
       if (primary < 135) {
@@ -2123,7 +2234,7 @@ class ClinicalHub {
       }
 
       this.setResultSeverity(resBox, cls);
-      const copyText = `Na⁺ hiệu chỉnh = ${primary} mmol/L (${methodLabel}; Na⁺ đo ${na}, Glucose ${glu} ${unit === 'mmol' ? 'mmol/L' : 'mg/dL'}) — ${this.stripLeadingEmoji(evalText)}.`;
+      const copyText = `Na⁺ hiệu chỉnh = ${primary} mmol/L (${methodLabel}; Na⁺ đo ${na}, Glucose ${glu} ${unit === 'mmol' ? 'mmol/L' : 'mg/dL'}; Tonicity ${tonicity} mOsm/kg) — ${this.stripLeadingEmoji(evalText)}.`;
       this.lastResults.electrolytes = copyText;
 
       resBox.innerHTML = `
@@ -2134,6 +2245,7 @@ class ClinicalHub {
         <div class="calc-result-details">
           <span class="calc-badge-res">Katz (+1.6): ${naKatz} mmol/L</span>
           <span class="calc-badge-res">Hillier (+2.4): ${naHillier} mmol/L</span>
+          <span class="calc-badge-res">Tonicity (2Na+Glu): ${tonicity} mOsm/kg (${tonicTag})</span>
         </div>
         <div class="calc-stage-title ${cls}">${evalText}</div>
         <div class="calc-advice-box">💡 <strong>Biện luận:</strong> ${advice}</div>
@@ -2302,37 +2414,41 @@ class ClinicalHub {
   }
 
   // ============================================================================
-  // 6. KHOẢNG TRỐNG ANION (AG + AG HIỆU CHỈNH ALBUMIN)
+  // 6. KHOẢNG TRỐNG ANION (AG + AG HIỆU CHỈNH ALBUMIN + WINTER + DELTA-DELTA)
   // ============================================================================
   templateToolAnionGap() {
     return `
       <div class="calc-panel">
         <div class="calc-panel-header">
-          <div class="calc-title">⚡ Khoảng Trống Anion (AG &amp; AG Hiệu Chỉnh Albumin)</div>
-          <div class="calc-subtitle">Phân biệt toan chuyển hóa tăng AG (GOLDMARK) hay bình thường — tự hiệu chỉnh khi hạ Albumin</div>
+          <div class="calc-title">⚡ Khoảng Trống Anion (AG), Công Thức Winter &amp; Delta–Delta</div>
+          <div class="calc-subtitle">Phân biệt toan chuyển hóa tăng AG (GOLDMARK) hay AG bình thường, đánh giá bù trừ hô hấp (Winter) &amp; rối loạn hỗn hợp (Δ/Δ)</div>
         </div>
 
         <div class="calc-grid">
           <div class="calc-form-group">
             <label class="calc-label">Na⁺ (mmol/L):</label>
-            <input type="number" id="agNa" class="calc-input" value="138" min="80" max="200" oninput="window.clinicalHub.calcAnionGap()">
+            <input type="number" id="agNa" class="calc-input" value="138" min="80" max="200" step="0.5" oninput="window.clinicalHub.calcAnionGap()">
           </div>
           <div class="calc-form-group">
             <label class="calc-label">Cl⁻ (mmol/L):</label>
-            <input type="number" id="agCl" class="calc-input" value="102" min="50" max="150" oninput="window.clinicalHub.calcAnionGap()">
+            <input type="number" id="agCl" class="calc-input" value="102" min="50" max="150" step="0.5" oninput="window.clinicalHub.calcAnionGap()">
           </div>
           <div class="calc-form-group">
             <label class="calc-label">HCO₃⁻ (mmol/L):</label>
-            <input type="number" id="agHco3" class="calc-input" value="22" min="2" max="60" oninput="window.clinicalHub.calcAnionGap()">
+            <input type="number" id="agHco3" class="calc-input" value="22" min="2" max="60" step="0.5" oninput="window.clinicalHub.calcAnionGap()">
           </div>
           <div class="calc-form-group">
             <label class="calc-label">Albumin huyết thanh (g/L — tùy chọn):</label>
             <input type="number" id="agAlb" class="calc-input" value="" placeholder="Mặc định 40 g/L" min="5" max="65" step="0.5" oninput="window.clinicalHub.calcAnionGap()">
           </div>
+          <div class="calc-form-group">
+            <label class="calc-label">PaCO₂ khí máu (mmHg — tùy chọn tính Winter):</label>
+            <input type="number" id="agPaco2" class="calc-input" value="" placeholder="VD: 30 (nhập khi HCO₃⁻ < 22)" min="5" max="150" step="0.5" oninput="window.clinicalHub.calcAnionGap()">
+          </div>
         </div>
 
         <div class="calc-result-box" id="agResultBox"></div>
-        ${this.renderToolActions('anion_gap', 'resetAnionGap', 'Sao chép AG')}
+        ${this.renderToolActions('anion_gap', 'resetAnionGap', 'Sao chép AG / Winter')}
       </div>
     `;
   }
@@ -2343,6 +2459,8 @@ class ClinicalHub {
     const hco3 = parseFloat(document.getElementById('agHco3')?.value) || 0;
     const albRaw = document.getElementById('agAlb')?.value?.trim();
     const alb = albRaw ? parseFloat(albRaw) : null;
+    const paco2Raw = document.getElementById('agPaco2')?.value?.trim();
+    const paco2 = paco2Raw ? parseFloat(paco2Raw) : null;
     const resBox = document.getElementById('agResultBox');
     if (!resBox) return;
 
@@ -2366,16 +2484,81 @@ class ClinicalHub {
     } else if (evalVal >= 8) {
       evalText = '🟢 KHOẢNG TRỐNG ANION BÌNH THƯỜNG (8 – 12 mmol/L)';
       evalClass = 'res-good';
-      cause = 'Nếu có toan chuyển hóa: Toan chuyển hóa tăng Cl⁻ máu (mất HCO₃⁻ qua tiêu hóa do tiêu chảy nặng, truyền nhiều NaCl 0.9%, hoặc toan hóa ống thận RTA).';
+      cause = 'Nếu có toan chuyển hóa (HCO₃⁻ < 22): Toan chuyển hóa AG bình thường (NAGMA — tiêu chảy mất HCO₃⁻, truyền nhiều NaCl 0.9%, hoặc RTA). Gợi ý tính thêm Urine Anion Gap (UAG).';
     } else {
       evalText = '📉 KHOẢNG TRỐNG ANION THẤP (< 8 mmol/L)';
       evalClass = 'res-mild';
       cause = 'Thường gặp do hạ Albumin máu (nhập Albumin để hiệu chỉnh!), đa u tủy xương hoặc tăng Lithium/Calci.';
     }
 
+    const extraBadges = [];
+    const extraNotes = [];
+    const extraCopy = [];
+
+    if (agCorr !== null) {
+      extraBadges.push(`<span class="calc-badge-res">AG thô: ${ag} mmol/L</span>`);
+      extraBadges.push(`<span class="calc-badge-res">Albumin ${alb} g/L → ${(0.25 * (40 - alb)) >= 0 ? '+' : ''}${Math.round(0.25 * (40 - alb) * 10) / 10} mmol/L</span>`);
+    }
+
+    // 1. Công thức Winter: Expected PaCO2 = 1.5 * HCO3 + 8 (± 2) khi toan chuyển hóa (HCO3 < 22)
+    if (hco3 < 22) {
+      const winMid = Math.round((1.5 * hco3 + 8) * 10) / 10;
+      const winLow = Math.round((winMid - 2) * 10) / 10;
+      const winHigh = Math.round((winMid + 2) * 10) / 10;
+      if (paco2 !== null && !isNaN(paco2) && paco2 > 0) {
+        let winStatus = '';
+        if (paco2 > winHigh) {
+          winStatus = 'Toan hô hấp phối hợp (PaCO₂ cao hơn dự đoán — chú ý suy hô hấp / mệt cơ)';
+          if (evalClass === 'res-good' || evalClass === 'res-mild') evalClass = 'res-moderate';
+        } else if (paco2 < winLow) {
+          winStatus = 'Kiềm hô hấp phối hợp (PaCO₂ thấp hơn dự đoán — VD: sepsis, đau, ngộ độc salicylate)';
+          if (evalClass === 'res-good') evalClass = 'res-mild';
+        } else {
+          winStatus = 'Bù trừ hô hấp thích hợp';
+        }
+        extraBadges.push(`<span class="calc-badge-res">Winter PaCO₂: ${winLow}–${winHigh} mmHg (Đo: ${paco2})</span>`);
+        extraNotes.push(`<strong>Công thức Winter:</strong> PaCO₂ dự đoán = 1,5 × ${hco3} + 8 = <strong>${winMid} ± 2 mmHg</strong> (${winLow}–${winHigh}); thực đo ${paco2} mmHg → <strong>${winStatus}</strong>.`);
+        extraCopy.push(`Winter PaCO2 dự đoán ${winMid}±2 vs đo ${paco2} (${winStatus})`);
+      } else {
+        extraBadges.push(`<span class="calc-badge-res">Winter PaCO₂ dự đoán: ${winLow}–${winHigh} mmHg</span>`);
+        extraNotes.push(`<strong>Công thức Winter:</strong> PaCO₂ bù trừ dự đoán = <strong>${winMid} ± 2 mmHg</strong> (${winLow}–${winHigh} mmHg). Nhập PaCO₂ thực đo để kiểm tra rối loạn hô hấp phối hợp.`);
+      }
+    } else if (paco2 !== null && !isNaN(paco2) && paco2 > 0) {
+      extraNotes.push(`<strong>Công thức Winter:</strong> Chỉ áp dụng khi có toan chuyển hóa (HCO₃⁻ &lt; 22 mmol/L).`);
+    }
+
+    // 2. Delta-Delta (Delta Ratio = (AG - 12) / (24 - HCO3)) khi tăng AG (> 12)
+    if (evalVal > 12) {
+      const deltaAg = Math.round((evalVal - 12) * 10) / 10;
+      const corrHco3 = Math.round((hco3 + deltaAg) * 10) / 10;
+      if (hco3 < 24) {
+        const deltaRatio = Math.round((deltaAg / (24 - hco3)) * 100) / 100;
+        let ddStatus = '';
+        if (deltaRatio < 0.4) {
+          ddStatus = 'Toan chuyển hóa AG bình thường (NAGMA) ưu thế kèm tăng AG nhẹ';
+        } else if (deltaRatio < 0.8) {
+          ddStatus = 'Toan chuyển hóa hỗn hợp (HAGMA + NAGMA, VD: tiêu chảy kèm sốc/lactic hoặc suy thận)';
+        } else if (deltaRatio <= 2.0) {
+          ddStatus = 'Toan chuyển hóa tăng AG đơn thuần (HAGMA thuần; DKA ~1.0, toan lactic ~1.0–1.6)';
+        } else {
+          ddStatus = 'HAGMA kèm Kiềm chuyển hóa phối hợp (VD: nôn ói, lợi tiểu) hoặc toan hô hấp mạn bù trừ';
+        }
+        extraBadges.push(`<span class="calc-badge-res">Delta–Delta (Δ/Δ): ${deltaRatio.toFixed(2)}</span>`);
+        extraBadges.push(`<span class="calc-badge-res">HCO₃⁻ ước tính nền: ${corrHco3} mmol/L</span>`);
+        extraNotes.push(`<strong>Delta–Delta (ΔAG/ΔHCO₃⁻):</strong> ${deltaAg} / ${(24 - hco3).toFixed(1)} = <strong>${deltaRatio.toFixed(2)}</strong> (HCO₃⁻ cộng bù = ${corrHco3} mmol/L) → <strong>${ddStatus}</strong>.`);
+        extraCopy.push(`Delta-Delta = ${deltaRatio.toFixed(2)} (${ddStatus})`);
+      } else {
+        const ddStatus = 'Toan chuyển hóa tăng AG ẩn kèm Kiềm chuyển hóa phối hợp (hoặc toan hô hấp mạn bù trừ)';
+        extraBadges.push(`<span class="calc-badge-res">ΔAG = +${deltaAg} · HCO₃⁻ nền ~${corrHco3}</span>`);
+        extraNotes.push(`<strong>Delta–Delta:</strong> AG tăng (+${deltaAg}) nhưng HCO₃⁻ không giảm (${hco3} ≥ 24) → <strong>${ddStatus}</strong>.`);
+        extraCopy.push(`ΔAG +${deltaAg} với HCO3 ${hco3} (${ddStatus})`);
+      }
+    }
+
     this.setResultSeverity(resBox, evalClass);
     const corrStr = agCorr !== null ? ` | AG hiệu chỉnh (Alb ${alb} g/L) = ${agCorr} mmol/L` : '';
-    const copyText = `Anion Gap = ${ag} mmol/L${corrStr} (Na ${na}, Cl ${cl}, HCO3 ${hco3}) — ${this.stripLeadingEmoji(evalText)}.`;
+    const extraCopyStr = extraCopy.length ? ` | ${extraCopy.join(' | ')}` : '';
+    const copyText = `Anion Gap = ${ag} mmol/L${corrStr} (Na ${na}, Cl ${cl}, HCO3 ${hco3}) — ${this.stripLeadingEmoji(evalText)}${extraCopyStr}.`;
     this.lastResults.anion_gap = copyText;
 
     resBox.innerHTML = `
@@ -2383,14 +2566,12 @@ class ClinicalHub {
         <span class="calc-result-val">${evalVal}</span>
         <span class="calc-result-unit">mmol/L ${agCorr !== null ? '(AG hiệu chỉnh)' : '(AG đo)'}</span>
       </div>
-      ${agCorr !== null ? `
-        <div class="calc-result-details">
-          <span class="calc-badge-res">AG thô: ${ag} mmol/L</span>
-          <span class="calc-badge-res">Albumin: ${alb} g/L → ${(0.25 * (40 - alb)) >= 0 ? '+' : ''}${Math.round(0.25 * (40 - alb) * 10) / 10} mmol/L</span>
-        </div>
-      ` : ''}
+      ${extraBadges.length ? `<div class="calc-result-details">${extraBadges.join('')}</div>` : ''}
       <div class="calc-stage-title ${evalClass}">${evalText}</div>
-      <div class="calc-advice-box">💡 <strong>Biện luận lâm sàng:</strong> ${cause}</div>
+      <div class="calc-advice-box">
+        <div>💡 <strong>Biện luận AG:</strong> ${cause}</div>
+        ${extraNotes.map(n => `<div style="margin-top:4px;">• ${n}</div>`).join('')}
+      </div>
       ${this.renderCopyPreview(copyText)}
     `;
   }
@@ -5710,6 +5891,701 @@ class ClinicalHub {
     if (document.getElementById('carCrpUnit')) document.getElementById('carCrpUnit').value = 'mgl';
     if (document.getElementById('carAlbUnit')) document.getElementById('carAlbUnit').value = 'gl';
     this.calcNlrCar();
+  }
+
+  // ============================================================================
+  // 25. ÁP LỰC THẨM THẤU MÁU (POSM, TONICITY & OSMOLAR GAP)
+  // ============================================================================
+  templateToolPosm() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🫧 Áp Lực Thẩm Thấu Máu (Posm, Tonicity &amp; Osmolar Gap)</div>
+          <div class="calc-subtitle">Tính Posm toàn phần, Posm hiệu dụng (Tonicity — loại trừ Ure) &amp; Khoảng trống thẩm thấu (tầm soát HHS, hạ Na⁺, ngộ độc rượu độc)</div>
+        </div>
+
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="posmNa">Natri máu — Na⁺ (mmol/L)</label>
+            <input type="number" id="posmNa" class="calc-input" value="138" min="80" max="200" step="0.5" oninput="window.clinicalHub.calcPosm()">
+          </div>
+          <div class="calc-field">
+            <label for="posmGlu">Đường huyết (Glucose)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="posmGlu" class="calc-input" value="5.5" min="0" max="1500" step="0.1" oninput="window.clinicalHub.calcPosm()" style="flex: 1;">
+              <select id="posmGluUnit" class="calc-select" onchange="window.clinicalHub.calcPosm()" style="width: 102px;">
+                <option value="mmol" selected>mmol/L</option>
+                <option value="mgdl">mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="posmUre">Ure máu / BUN</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="posmUre" class="calc-input" value="5.0" min="0" max="400" step="0.1" oninput="window.clinicalHub.calcPosm()" style="flex: 1;">
+              <select id="posmUreUnit" class="calc-select" onchange="window.clinicalHub.calcPosm()" style="width: 122px;">
+                <option value="ure_mmol" selected>Ure mmol/L</option>
+                <option value="bun_mgdl">BUN mg/dL</option>
+                <option value="ure_mgdl">Ure mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="posmEthanol">Ethanol máu (tùy chọn — ngộ độc rượu)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="posmEthanol" class="calc-input" value="" min="0" max="1000" step="0.1" placeholder="Để trống nếu không đo" oninput="window.clinicalHub.calcPosm()" style="flex: 1;">
+              <select id="posmEthanolUnit" class="calc-select" onchange="window.clinicalHub.calcPosm()" style="width: 102px;">
+                <option value="mmol" selected>mmol/L</option>
+                <option value="mgdl">mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="posmMeasured">Posm đo trực tiếp bằng máy (mOsm/kg — tùy chọn tính Gap)</label>
+            <input type="number" id="posmMeasured" class="calc-input" value="" min="150" max="500" step="0.5" placeholder="VD: 315 (để tính Osmolar Gap)" oninput="window.clinicalHub.calcPosm()">
+          </div>
+        </div>
+
+        <div class="calc-result-box" id="posmResultBox"></div>
+        ${this.renderToolActions('posm', 'resetPosm', 'Sao chép Posm')}
+      </div>
+    `;
+  }
+
+  calcPosm() {
+    const na = parseFloat(document.getElementById('posmNa')?.value);
+    const gluRaw = parseFloat(document.getElementById('posmGlu')?.value);
+    const gluUnit = document.getElementById('posmGluUnit')?.value || 'mmol';
+    const ureRaw = parseFloat(document.getElementById('posmUre')?.value);
+    const ureUnit = document.getElementById('posmUreUnit')?.value || 'ure_mmol';
+    const etohVal = document.getElementById('posmEthanol')?.value?.trim();
+    const etohRaw = etohVal ? parseFloat(etohVal) : 0;
+    const etohUnit = document.getElementById('posmEthanolUnit')?.value || 'mmol';
+    const measVal = document.getElementById('posmMeasured')?.value?.trim();
+    const measured = measVal ? parseFloat(measVal) : null;
+
+    const resBox = document.getElementById('posmResultBox');
+    if (!resBox) return;
+
+    if (isNaN(na) || na <= 0 || isNaN(gluRaw) || gluRaw < 0 || isNaN(ureRaw) || ureRaw < 0) {
+      resBox.innerHTML = `<div class="calc-advice-box">⚠️ Vui lòng nhập đầy đủ Na⁺, Glucose và Ure/BUN hợp lệ.</div>`;
+      this.lastResults.posm = '';
+      return;
+    }
+
+    const gluMmol = gluUnit === 'mgdl' ? gluRaw / 18 : gluRaw;
+    const ureMmol = ureUnit === 'bun_mgdl' ? ureRaw / 2.8 : (ureUnit === 'ure_mgdl' ? ureRaw / 6.0 : ureRaw);
+    const etohMmol = (!isNaN(etohRaw) && etohRaw > 0) ? (etohUnit === 'mgdl' ? etohRaw / 4.6 : etohRaw) : 0;
+
+    const tonicity = Math.round((2 * na + gluMmol) * 10) / 10;
+    const posmCalc = Math.round((2 * na + gluMmol + ureMmol + etohMmol) * 10) / 10;
+    const hasMeas = measured !== null && !isNaN(measured) && measured > 0;
+    const osmGap = hasMeas ? Math.round((measured - posmCalc) * 10) / 10 : null;
+
+    let cls = 'res-good';
+    let stageTitle = '🟢 ÁP LỰC THẨM THẤU MÁU BÌNH THƯỜNG (275 – 295 mOsm/kg)';
+    const notes = [];
+
+    if (tonicity >= 320 || posmCalc >= 320) {
+      cls = 'res-critical';
+      stageTitle = '🚨 TĂNG ÁP LỰC THẨM THẤU RẤT CAO (≥ 320 mOsm/kg — CẢNH BÁO HHS)';
+    } else if (tonicity > 300) {
+      cls = 'res-severe';
+      stageTitle = '⚠️ TĂNG TRƯƠNG LỰC MẠNH (Tonicity > 300 mOsm/kg)';
+    } else if (posmCalc > 295) {
+      cls = tonicity <= 295 ? 'res-mild' : 'res-moderate';
+      stageTitle = tonicity <= 295
+        ? '🟡 POSM TOÀN PHẦN CAO DO URE — TONICITY BÌNH THƯỜNG'
+        : '⚠️ TĂNG ÁP LỰC THẨM THẤU MÁU (> 295 mOsm/kg)';
+    } else if (posmCalc < 275 || tonicity < 275) {
+      cls = (posmCalc < 260 || tonicity < 260) ? 'res-critical' : 'res-moderate';
+      stageTitle = (posmCalc < 260 || tonicity < 260)
+        ? '🚨 NHƯỢC TRƯƠNG NẶNG (< 260 mOsm/kg — NGUY CƠ PHÙ NÃO)'
+        : '⚠️ NHƯỢC TRƯƠNG (< 275 mOsm/kg)';
+    }
+
+    if (tonicity >= 300) {
+      notes.push(`<strong>ALTT hiệu dụng (Tonicity = 2Na⁺ + Glu) = ${tonicity} mOsm/kg:</strong> Tăng rõ (ADA 2024: &gt;300 mOsm/kg; ngưỡng cổ điển HHS ≥320 mOsm/kg) → Đánh giá mất nước tự do nặng, đường huyết &amp; tri giác.`);
+    } else if (posmCalc > 295 && tonicity <= 295) {
+      notes.push(`<strong>Phân biệt quan trọng:</strong> Posm toàn phần (${posmCalc}) tăng chủ yếu do Ure máu cao (${ureMmol.toFixed(1)} mmol/L), trong khi <strong>Tonicity (${tonicity} mOsm/kg) vẫn bình thường</strong> vì Ure thấm tự do qua màng tế bào (không gây kéo nước nội bào).`);
+    } else if (tonicity < 275) {
+      notes.push(`<strong>ALTT hiệu dụng (Tonicity) = ${tonicity} mOsm/kg (&lt;275):</strong> Xác nhận hạ Natri máu nhược trương thật sự → Đánh giá thể tích dịch ngoại bào, Uosm &amp; UNa.`);
+    } else {
+      notes.push(`<strong>ALTT hiệu dụng (Tonicity) = ${tonicity} mOsm/kg:</strong> Đẳng trương bình thường (275–295 mOsm/kg).`);
+    }
+
+    if (etohMmol > 0) {
+      notes.push(`Đã cộng đóng góp Ethanol = <strong>+${etohMmol.toFixed(1)} mOsm/kg</strong> vào Posm tính toán.`);
+    }
+
+    const badges = [
+      `<span class="calc-badge-res">Posm ước tính: ${posmCalc} mOsm/kg</span>`,
+      `<span class="calc-badge-res">Tonicity (hiệu dụng): ${tonicity} mOsm/kg</span>`
+    ];
+    let gapCopy = '';
+    if (osmGap !== null) {
+      const gapHigh = osmGap > 10;
+      if (gapHigh && (cls === 'res-good' || cls === 'res-mild')) cls = osmGap > 20 ? 'res-critical' : 'res-severe';
+      badges.push(`<span class="calc-badge-res">Osmolar Gap: ${osmGap > 0 ? '+' : ''}${osmGap} mOsm/kg (${gapHigh ? 'Tăng >10' : 'BT ≤10'})</span>`);
+      if (gapHigh) {
+        notes.push(`🚨 <strong>Tăng Khoảng trống thẩm thấu (Osmolar Gap = ${osmGap} mOsm/kg &gt; 10):</strong> Gợi ý có chất thẩm thấu không đo được — cảnh giác <strong>ngộ độc Methanol, Ethylene glycol, Isopropanol</strong>, truyền Mannitol, Propylene glycol hoặc tăng Lipid/Protein máu nặng.`);
+      } else {
+        notes.push(`<strong>Osmolar Gap = ${osmGap} mOsm/kg (≤ 10):</strong> Trong giới hạn bình thường (không gợi ý chất thẩm thấu lạ tích tụ lớn).`);
+      }
+      gapCopy = `; Osmolar Gap = ${osmGap} mOsm/kg (${gapHigh ? 'Tăng >10' : 'Bình thường'})`;
+    }
+
+    this.setResultSeverity(resBox, cls);
+    const copyText = `Posm ước tính = ${posmCalc} mOsm/kg (Tonicity = ${tonicity} mOsm/kg; Na ${na}, Glu ${gluMmol.toFixed(1)}, Ure ${ureMmol.toFixed(1)} mmol/L${etohMmol > 0 ? `, EtOH ${etohMmol.toFixed(1)}` : ''})${gapCopy} — ${this.stripLeadingEmoji(stageTitle)}.`;
+    this.lastResults.posm = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${cls}">
+        <span class="calc-result-val">${posmCalc}</span>
+        <span class="calc-result-unit">mOsm/kg (Posm) · Tonicity ${tonicity}</span>
+      </div>
+      <div class="calc-result-details">${badges.join('')}</div>
+      <div class="calc-stage-title ${cls}">${stageTitle}</div>
+      <div class="calc-advice-box">
+        ${notes.map(n => `<div>• ${n}</div>`).join('')}
+      </div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetPosm() {
+    if (document.getElementById('posmNa')) document.getElementById('posmNa').value = '138';
+    if (document.getElementById('posmGlu')) document.getElementById('posmGlu').value = '5.5';
+    if (document.getElementById('posmGluUnit')) document.getElementById('posmGluUnit').value = 'mmol';
+    if (document.getElementById('posmUre')) document.getElementById('posmUre').value = '5.0';
+    if (document.getElementById('posmUreUnit')) document.getElementById('posmUreUnit').value = 'ure_mmol';
+    if (document.getElementById('posmEthanol')) document.getElementById('posmEthanol').value = '';
+    if (document.getElementById('posmMeasured')) document.getElementById('posmMeasured').value = '';
+    this.calcPosm();
+  }
+
+  // ============================================================================
+  // 26. PHÂN BIỆT AKI QUA NƯỚC TIỂU: FENa (%), FEUre (%) & TỶ SỐ BUN/CRE
+  // ============================================================================
+  templateToolAkiUrine() {
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🫘 Phân Biệt AKI: FENa (%), FEUre (%) &amp; Tỷ Số BUN/Cre</div>
+          <div class="calc-subtitle">Phân biệt tổn thương thận cấp trước thận vs Hoại tử ống thận cấp (ATN) — hỗ trợ đổi đơn vị riêng cho Cre máu (µmol/L) &amp; Cre niệu (mmol/L)</div>
+        </div>
+
+        <div class="calc-seg-label" style="margin: 4px 0 6px; font-weight: 600;">1. Xét nghiệm Máu (tự điền từ CLS khi gắn người bệnh)</div>
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="akiU_pCr">Creatinin máu (P_Cr)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="akiU_pCr" class="calc-input" value="180" min="0" step="0.1" oninput="window.clinicalHub.calcAkiUrine()" style="flex: 1;">
+              <select id="akiU_pCrUnit" class="calc-select" onchange="window.clinicalHub.calcAkiUrine()" style="width: 102px;">
+                <option value="umol" selected>µmol/L</option>
+                <option value="mgdl">mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="akiU_pNa">Natri máu — P_Na (mmol/L)</label>
+            <input type="number" id="akiU_pNa" class="calc-input" value="138" min="80" max="200" step="0.5" oninput="window.clinicalHub.calcAkiUrine()">
+          </div>
+          <div class="calc-field">
+            <label for="akiU_pUre">Ure / BUN máu (P_Ure)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="akiU_pUre" class="calc-input" value="16" min="0" step="0.1" oninput="window.clinicalHub.calcAkiUrine()" style="flex: 1;">
+              <select id="akiU_pUreUnit" class="calc-select" onchange="window.clinicalHub.calcAkiUrine()" style="width: 118px;">
+                <option value="ure_mmol" selected>Ure mmol/L</option>
+                <option value="bun_mgdl">BUN mg/dL</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-seg-label" style="margin: 12px 0 6px; font-weight: 600;">2. Xét nghiệm Nước tiểu bất kỳ — Spot Urine (nhập tùy chỉ số hiện có)</div>
+        <div class="calc-form-grid">
+          <div class="calc-field">
+            <label for="akiU_uCr">Creatinin niệu (U_Cr — chú ý đơn vị!)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="akiU_uCr" class="calc-input" value="10" min="0" step="0.1" placeholder="VD: 10 mmol/L" oninput="window.clinicalHub.calcAkiUrine()" style="flex: 1;">
+              <select id="akiU_uCrUnit" class="calc-select" onchange="window.clinicalHub.calcAkiUrine()" style="width: 102px;">
+                <option value="mmol" selected>mmol/L</option>
+                <option value="umol">µmol/L</option>
+                <option value="mgdl">mg/dL</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-field">
+            <label for="akiU_uNa">Natri niệu — U_Na (mmol/L · tính FENa)</label>
+            <input type="number" id="akiU_uNa" class="calc-input" value="20" min="0" max="500" step="0.5" placeholder="VD: 20" oninput="window.clinicalHub.calcAkiUrine()">
+          </div>
+          <div class="calc-field">
+            <label for="akiU_uUre">Ure / BUN niệu (U_Ure · tính FEUre)</label>
+            <div style="display: flex; gap: 6px;">
+              <input type="number" id="akiU_uUre" class="calc-input" value="250" min="0" step="1" placeholder="VD: 250" oninput="window.clinicalHub.calcAkiUrine()" style="flex: 1;">
+              <select id="akiU_uUreUnit" class="calc-select" onchange="window.clinicalHub.calcAkiUrine()" style="width: 118px;">
+                <option value="ure_mmol" selected>Ure mmol/L</option>
+                <option value="bun_mgdl">BUN mg/dL</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-checklist" style="margin-top: 8px;">
+          <label class="calc-check-item">
+            <input type="checkbox" id="akiU_diuretic" onchange="window.clinicalHub.calcAkiUrine()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Bệnh nhân đang dùng thuốc lợi tiểu (Furosemide, Thiazide...)</span>
+              <span class="calc-check-desc">FENa dễ tăng giả khi dùng lợi tiểu → ưu tiên đánh giá theo FEUre (&lt;35% trước thận; &gt;50% ATN)</span>
+            </div>
+            <span class="calc-check-points">Ưu tiên FEUre</span>
+          </label>
+        </div>
+
+        <div class="calc-result-box" id="akiUrineResultBox"></div>
+        ${this.renderToolActions('aki_urine', 'resetAkiUrine', 'Sao chép FENa / FEUre')}
+      </div>
+    `;
+  }
+
+  calcAkiUrine() {
+    const pCrRaw = parseFloat(document.getElementById('akiU_pCr')?.value);
+    const pCrUnit = document.getElementById('akiU_pCrUnit')?.value || 'umol';
+    const pNa = parseFloat(document.getElementById('akiU_pNa')?.value);
+    const pUreRaw = parseFloat(document.getElementById('akiU_pUre')?.value);
+    const pUreUnit = document.getElementById('akiU_pUreUnit')?.value || 'ure_mmol';
+
+    const uCrRaw = parseFloat(document.getElementById('akiU_uCr')?.value);
+    const uCrUnit = document.getElementById('akiU_uCrUnit')?.value || 'mmol';
+    const uNa = parseFloat(document.getElementById('akiU_uNa')?.value);
+    const uUreRaw = parseFloat(document.getElementById('akiU_uUre')?.value);
+    const uUreUnit = document.getElementById('akiU_uUreUnit')?.value || 'ure_mmol';
+    const onDiuretic = !!document.getElementById('akiU_diuretic')?.checked;
+
+    const resBox = document.getElementById('akiUrineResultBox');
+    if (!resBox) return;
+
+    const toCrUmol = (val, unit) => {
+      if (isNaN(val) || val <= 0) return null;
+      if (unit === 'mmol') return val * 1000;
+      if (unit === 'mgdl') return val * 88.42;
+      return val; // umol
+    };
+    const toUreMmol = (val, unit) => {
+      if (isNaN(val) || val < 0) return null;
+      if (unit === 'bun_mgdl') return val / 2.801;
+      return val; // ure_mmol
+    };
+
+    const pCrUmol = toCrUmol(pCrRaw, pCrUnit);
+    const uCrUmol = toCrUmol(uCrRaw, uCrUnit);
+    const pUreMmol = toUreMmol(pUreRaw, pUreUnit);
+    const uUreMmol = toUreMmol(uUreRaw, uUreUnit);
+
+    const hasFena = pCrUmol !== null && uCrUmol !== null && !isNaN(pNa) && pNa > 0 && !isNaN(uNa) && uNa >= 0;
+    const hasFeure = pCrUmol !== null && uCrUmol !== null && pUreMmol !== null && pUreMmol > 0 && uUreMmol !== null;
+    const hasBunCr = pCrUmol !== null && pUreMmol !== null && pUreMmol > 0;
+
+    if (!hasFena && !hasFeure && !hasBunCr) {
+      resBox.innerHTML = `<div class="calc-advice-box">⚠️ Nhập ít nhất (P_Ure + P_Cr) để tính BUN/Cre, hoặc thêm (U_Cr + U_Na / U_Ure) để tính FENa / FEUre.</div>`;
+      this.lastResults.aki_urine = '';
+      return;
+    }
+
+    const sevOrder = { 'res-good': 0, 'res-mild': 1, 'res-moderate': 2, 'res-severe': 3, 'res-critical': 4 };
+    let worstSev = 'res-good';
+    const pickWorst = (c) => {
+      if ((sevOrder[c] ?? 0) > (sevOrder[worstSev] ?? 0)) worstSev = c;
+    };
+
+    const mainParts = [];
+    const badges = [];
+    const notes = [];
+    const copyParts = [];
+
+    if (hasFena) {
+      const fena = (uNa * pCrUmol) / (pNa * uCrUmol) * 100;
+      const fenaStr = fena < 10 ? fena.toFixed(2) : fena.toFixed(1);
+      let label = '', cls = 'res-moderate';
+      if (fena < 1) { label = 'Gợi ý AKI Trước thận (<1%)'; cls = 'res-mild'; }
+      else if (fena <= 2) { label = 'Vùng xám / không đặc hiệu (1–2%)'; cls = 'res-moderate'; }
+      else { label = 'Gợi ý ATN / Tổn thương tại thận (>2%)'; cls = onDiuretic ? 'res-moderate' : 'res-severe'; }
+      if (!onDiuretic) pickWorst(cls);
+      mainParts.push(`FENa ${fenaStr}%`);
+      badges.push(`<span class="calc-badge-res">FENa: ${fenaStr}% (${label}${onDiuretic ? ' · Nhiễu lợi tiểu' : ''})</span>`);
+      notes.push(`<strong>FENa = ${fenaStr}%</strong> (${label}): &lt;1% trước thận · 1–2% vùng xám · &gt;2% ATN.${onDiuretic ? ' ⚠️ <strong>Đang dùng lợi tiểu: FENa có thể tăng giả — hãy dựa vào FEUre!</strong>' : ' Lưu ý: trước thận giả thấp (&lt;1%) cũng có thể gặp trong sốc nhiễm khuẩn sớm, thuốc cản quang, tiêu cơ vân, viêm cầu thận cấp.'}`);
+      copyParts.push(`FENa = ${fenaStr}% (${label}${onDiuretic ? ', lưu ý đang dùng lợi tiểu' : ''})`);
+    }
+
+    if (hasFeure) {
+      const feure = (uUreMmol * pCrUmol) / (pUreMmol * uCrUmol) * 100;
+      const feureStr = feure.toFixed(1);
+      let label = '', cls = 'res-moderate';
+      if (feure < 35) { label = 'Gợi ý AKI Trước thận (<35%)'; cls = 'res-mild'; }
+      else if (feure <= 50) { label = 'Vùng xám (35–50%)'; cls = 'res-moderate'; }
+      else { label = 'Gợi ý ATN / Tổn thương tại thận (>50%)'; cls = 'res-severe'; }
+      pickWorst(cls);
+      mainParts.push(`FEUre ${feureStr}%`);
+      badges.push(`<span class="calc-badge-res">FEUre: ${feureStr}% (${label})</span>`);
+      notes.push(`<strong>FEUre = ${feureStr}%</strong> (${label}): &lt;35% trước thận · 35–50% vùng xám · &gt;50% ATN. Tin cậy ngay cả khi bệnh nhân đang dùng thuốc lợi tiểu.`);
+      copyParts.push(`FEUre = ${feureStr}% (${label})`);
+    }
+
+    if (hasBunCr) {
+      const bunMgDl = pUreMmol * 2.801;
+      const pCrMgDl = pCrUmol / 88.42;
+      const bunCr = bunMgDl / pCrMgDl;
+      const ureCrMolar = pUreMmol / (pCrUmol / 1000);
+      let label = '', cls = 'res-good';
+      if (bunCr > 20) { label = 'Tăng (>20) — Gợi ý Trước thận / Mất nước / XHTH trên'; cls = 'res-moderate'; }
+      else if (bunCr >= 10) { label = 'Bình thường hoặc AKI tại thận (10–20)'; cls = 'res-good'; }
+      else { label = 'Thấp (<10) — Gợi ý suy gan / suy dinh dưỡng / tiêu cơ vân'; cls = 'res-mild'; }
+      if (!hasFena && !hasFeure) pickWorst(cls);
+      if (!mainParts.length) mainParts.push(`BUN/Cre ${bunCr.toFixed(1)}`);
+      badges.push(`<span class="calc-badge-res">BUN/Cre: ${bunCr.toFixed(1)} (Ure/Cre mol: ${ureCrMolar.toFixed(0)})</span>`);
+      notes.push(`<strong>Tỷ số BUN/Creatinine = ${bunCr.toFixed(1)}</strong> (tương đương Ure/Cre SI = ${ureCrMolar.toFixed(0)}): ${label}.`);
+      copyParts.push(`BUN/Cre = ${bunCr.toFixed(1)} (${label})`);
+    }
+
+    this.setResultSeverity(resBox, worstSev);
+    const copyText = `${copyParts.join('; ')}.`;
+    this.lastResults.aki_urine = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${worstSev}">
+        <span class="calc-result-val" style="font-size: 1.5rem;">${mainParts.join(' · ')}</span>
+      </div>
+      <div class="calc-result-details">${badges.join('')}</div>
+      <div class="calc-advice-box">
+        ${notes.map(n => `<div>• ${n}</div>`).join('')}
+      </div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetAkiUrine() {
+    ['akiU_pCr', 'akiU_pNa', 'akiU_pUre', 'akiU_uCr', 'akiU_uNa', 'akiU_uUre'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    if (document.getElementById('akiU_diuretic')) document.getElementById('akiU_diuretic').checked = false;
+    this.calcAkiUrine();
+  }
+
+  // ============================================================================
+  // 27. KALI NƯỚC TIỂU (URINE K+/Cr, TTKG) & URINE ANION GAP (UAG)
+  // ============================================================================
+  templateToolUrineKUag() {
+    const tab = this.state.urineKTab || 'k';
+    const ctx = this.state.urineKContext || 'hypo';
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🧫 Kali Nước Tiểu (Urine K⁺/Cr, TTKG) &amp; Urine Anion Gap (UAG)</div>
+          <div class="calc-subtitle">Phân biệt mất Kali qua thận vs ngoài thận (UKCR &amp; TTKG kèm kiểm tra điều kiện hợp lệ) và nguyên nhân toan chuyển hóa AG bình thường (UAG)</div>
+        </div>
+
+        <div class="calc-segmented-tabs">
+          <button type="button" class="calc-seg-tab ${tab === 'k' ? 'active' : ''}"
+            onclick="window.clinicalHub.setUrineKTab('k')">⚡ Kali niệu (K⁺/Cr &amp; TTKG)</button>
+          <button type="button" class="calc-seg-tab ${tab === 'uag' ? 'active' : ''}"
+            onclick="window.clinicalHub.setUrineKTab('uag')">🧪 Urine Anion Gap (UAG)</button>
+        </div>
+
+        ${tab === 'k' ? `
+          <div class="calc-seg-stack" style="margin: 8px 0 10px;">
+            <div class="calc-seg-row">
+              <div class="calc-seg-label">Bối cảnh rối loạn Kali máu hiện tại</div>
+              <div class="calc-seg-pills cols-2-equal" id="ukContextGroup">
+                <button type="button" class="calc-pill-btn ${ctx === 'hypo' ? 'active' : ''}" data-uk-ctx="hypo"
+                  onclick="window.clinicalHub.setUrineKContext('hypo')">
+                  <span>📉 Hạ Kali máu</span><small>K⁺ máu &lt; 3,5 mmol/L</small>
+                </button>
+                <button type="button" class="calc-pill-btn ${ctx === 'hyper' ? 'active' : ''}" data-uk-ctx="hyper"
+                  onclick="window.clinicalHub.setUrineKContext('hyper')">
+                  <span>📈 Tăng Kali máu</span><small>K⁺ máu &gt; 5,0 mmol/L</small>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-seg-label" style="margin: 4px 0 6px; font-weight: 600;">1. Tỷ lệ Kali / Creatinin nước tiểu (Urine K⁺/Cr Ratio — ưu tiên thực hành)</div>
+          <div class="calc-form-grid">
+            <div class="calc-field">
+              <label for="uk_uK">Kali nước tiểu — U_K (mmol/L)</label>
+              <input type="number" id="uk_uK" class="calc-input" value="25" min="0" max="400" step="0.5" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uk_uCr">Creatinin nước tiểu (U_Cr)</label>
+              <div style="display: flex; gap: 6px;">
+                <input type="number" id="uk_uCr" class="calc-input" value="8" min="0" step="0.1" oninput="window.clinicalHub.calcUrineKUag()" style="flex: 1;">
+                <select id="uk_uCrUnit" class="calc-select" onchange="window.clinicalHub.calcUrineKUag()" style="width: 102px;">
+                  <option value="mmol" selected>mmol/L</option>
+                  <option value="umol">µmol/L</option>
+                  <option value="mgdl">mg/dL</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-seg-label" style="margin: 12px 0 6px; font-weight: 600;">2. Độ chênh Kali qua ống thận (TTKG — tùy chọn, cần thêm U_Osm &amp; P_Osm)</div>
+          <div class="calc-form-grid">
+            <div class="calc-field">
+              <label for="uk_pK">Kali máu — P_K (mmol/L)</label>
+              <input type="number" id="uk_pK" class="calc-input" value="2.8" min="1" max="10" step="0.1" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uk_pOsm">ALTT máu — P_Osm (mOsm/kg)</label>
+              <input type="number" id="uk_pOsm" class="calc-input" value="285" min="180" max="450" step="1" placeholder="VD: 285" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uk_uOsm">ALTT nước tiểu — U_Osm (mOsm/kg)</label>
+              <input type="number" id="uk_uOsm" class="calc-input" value="520" min="30" max="1400" step="1" placeholder="Phải > P_Osm" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uk_uNa">Natri niệu — U_Na (mmol/L · kiểm tra &gt; 25)</label>
+              <input type="number" id="uk_uNa" class="calc-input" value="" min="0" max="500" step="1" placeholder="Tùy chọn (hợp lệ khi > 25)" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+          </div>
+        ` : `
+          <div class="calc-seg-label" style="margin: 8px 0 6px; font-weight: 600;">Khoảng trống Anion nước tiểu: UAG = U_Na + U_K − U_Cl (đánh giá NAGMA)</div>
+          <div class="calc-form-grid">
+            <div class="calc-field">
+              <label for="uagUNa">Natri nước tiểu — U_Na (mmol/L)</label>
+              <input type="number" id="uagUNa" class="calc-input" value="45" min="0" max="500" step="1" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uagUK">Kali nước tiểu — U_K (mmol/L)</label>
+              <input type="number" id="uagUK" class="calc-input" value="25" min="0" max="400" step="1" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+            <div class="calc-field">
+              <label for="uagUCl">Clo nước tiểu — U_Cl (mmol/L)</label>
+              <input type="number" id="uagUCl" class="calc-input" value="90" min="0" max="500" step="1" oninput="window.clinicalHub.calcUrineKUag()">
+            </div>
+          </div>
+        `}
+
+        <div class="calc-result-box" id="urineKUagResultBox"></div>
+        ${this.renderToolActions('urine_k_uag', 'resetUrineKUag', tab === 'k' ? 'Sao chép K⁺/Cr & TTKG' : 'Sao chép UAG')}
+      </div>
+    `;
+  }
+
+  setUrineKTab(tab) {
+    this.state.urineKTab = tab === 'uag' ? 'uag' : 'k';
+    this.renderActiveTool();
+  }
+
+  setUrineKContext(ctx) {
+    this.state.urineKContext = ctx === 'hyper' ? 'hyper' : 'hypo';
+    const grp = document.getElementById('ukContextGroup');
+    grp?.querySelectorAll('.calc-pill-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.ukCtx === this.state.urineKContext);
+    });
+    this.calcUrineKUag();
+  }
+
+  calcUrineKUag() {
+    const resBox = document.getElementById('urineKUagResultBox');
+    if (!resBox) return;
+
+    const tab = this.state.urineKTab || 'k';
+    if (tab === 'uag') {
+      const uNa = parseFloat(document.getElementById('uagUNa')?.value);
+      const uK = parseFloat(document.getElementById('uagUK')?.value);
+      const uCl = parseFloat(document.getElementById('uagUCl')?.value);
+      if (isNaN(uNa) || isNaN(uK) || isNaN(uCl) || uNa < 0 || uK < 0 || uCl < 0) {
+        resBox.innerHTML = `<div class="calc-advice-box">⚠️ Vui lòng nhập đủ U_Na, U_K và U_Cl (mmol/L).</div>`;
+        this.lastResults.urine_k_uag = '';
+        return;
+      }
+
+      const uag = Math.round((uNa + uK - uCl) * 10) / 10;
+      const sign = uag > 0 ? '+' : '';
+      let cls = 'res-good', stageTitle = '', advice = '';
+      if (uag < 0) {
+        cls = 'res-good';
+        stageTitle = '🟢 UAG ÂM (< 0 mmol/L) — THẬN TĂNG BÀI TIẾT NH₄⁺ TỐT';
+        advice = 'Trong bối cảnh toan chuyển hóa AG bình thường (NAGMA): gợi ý <strong>mất HCO₃⁻ ngoài thận</strong> (tiêu chảy nặng, rò mật/tụy/ruột, dẫn lưu niệu quản-ruột) hoặc nhiễm toan ống lượn gần (RTA type 2 ở giai đoạn đã đạt ngưỡng tái hấp thu).';
+      } else if (uag === 0) {
+        cls = 'res-mild';
+        stageTitle = '🟡 UAG = 0 mmol/L (RANH GIỚI)';
+        advice = 'Giá trị ranh giới, cần đối chiếu lâm sàng và cân nhắc tính thêm Khoảng trống thẩm thấu nước tiểu (Urine Osmolar Gap) để ước lượng NH₄⁺ chính xác hơn.';
+      } else {
+        cls = 'res-severe';
+        stageTitle = '🚨 UAG DƯƠNG (> 0 mmol/L) — GIẢM BÀI TIẾT NH₄⁺ TẠI THẬN';
+        advice = 'Trong bối cảnh NAGMA: gợi ý <strong>Toan hóa ống thận (RTA type 1 hoặc type 4)</strong> hoặc suy thận giảm sản xuất NH₄⁺.';
+      }
+
+      const extraWarn = uNa < 25
+        ? `<div style="margin-top:4px;">⚠️ <strong>Cảnh báo:</strong> U_Na (${uNa} mmol/L) &lt; 25 mmol/L làm giảm lưu lượng Na⁺ tới ống góp, có thể gây <strong>UAG dương giả</strong>.</div>`
+        : '';
+      const caveat = `<div style="margin-top:4px;">• <strong>Lưu ý cạm bẫy:</strong> UAG kém chính xác nếu nước tiểu có nhiều anion không đo được (ketone niệu/DKA, D-lactate, lithium, kháng sinh nhóm penicillin/carbenicillin liều cao).</div>`;
+
+      this.setResultSeverity(resBox, cls);
+      const copyText = `Urine Anion Gap (UAG) = ${sign}${uag} mmol/L (U_Na ${uNa} + U_K ${uK} − U_Cl ${uCl}) — ${this.stripLeadingEmoji(stageTitle)}${uNa < 25 ? ' (lưu ý U_Na <25)' : ''}.`;
+      this.lastResults.urine_k_uag = copyText;
+
+      resBox.innerHTML = `
+        <div class="calc-result-main ${cls}">
+          <span class="calc-result-val">${sign}${uag}</span>
+          <span class="calc-result-unit">mmol/L (UAG)</span>
+        </div>
+        <div class="calc-result-details">
+          <span class="calc-badge-res">U_Na + U_K = ${Math.round((uNa + uK) * 10) / 10} mmol/L</span>
+          <span class="calc-badge-res">U_Cl = ${uCl} mmol/L</span>
+        </div>
+        <div class="calc-stage-title ${cls}">${stageTitle}</div>
+        <div class="calc-advice-box">
+          <div>💡 <strong>Biện luận NAGMA:</strong> ${advice}</div>
+          ${extraWarn}
+          ${caveat}
+        </div>
+        ${this.renderCopyPreview(copyText)}
+      `;
+      return;
+    }
+
+    // Tab Kali niệu: Urine K+/Cr Ratio & TTKG
+    const ctx = this.state.urineKContext || 'hypo';
+    const uK = parseFloat(document.getElementById('uk_uK')?.value);
+    const uCrRaw = parseFloat(document.getElementById('uk_uCr')?.value);
+    const uCrUnit = document.getElementById('uk_uCrUnit')?.value || 'mmol';
+    const pK = parseFloat(document.getElementById('uk_pK')?.value);
+    const pOsm = parseFloat(document.getElementById('uk_pOsm')?.value);
+    const uOsm = parseFloat(document.getElementById('uk_uOsm')?.value);
+    const uNaVal = document.getElementById('uk_uNa')?.value?.trim();
+    const uNa = uNaVal ? parseFloat(uNaVal) : null;
+
+    const uCrMmol = (!isNaN(uCrRaw) && uCrRaw > 0)
+      ? (uCrUnit === 'umol' ? uCrRaw / 1000 : (uCrUnit === 'mgdl' ? uCrRaw * 0.08842 : uCrRaw))
+      : null;
+
+    const hasUkcr = !isNaN(uK) && uK >= 0 && uCrMmol !== null;
+    const hasTtkg = !isNaN(uK) && uK >= 0 && !isNaN(pK) && pK > 0 && !isNaN(uOsm) && uOsm > 0 && !isNaN(pOsm) && pOsm > 0;
+
+    if (!hasUkcr && !hasTtkg) {
+      resBox.innerHTML = `<div class="calc-advice-box">⚠️ Nhập (U_K + U_Cr) để tính tỷ lệ Urine K⁺/Cr, hoặc thêm (P_K + P_Osm + U_Osm) để tính TTKG.</div>`;
+      this.lastResults.urine_k_uag = '';
+      return;
+    }
+
+    const sevOrder = { 'res-good': 0, 'res-mild': 1, 'res-moderate': 2, 'res-severe': 3, 'res-critical': 4 };
+    let worstSev = 'res-good';
+    const pickWorst = (c) => {
+      if ((sevOrder[c] ?? 0) > (sevOrder[worstSev] ?? 0)) worstSev = c;
+    };
+
+    const mainParts = [];
+    const badges = [];
+    const notes = [];
+    const copyParts = [];
+
+    if (hasUkcr) {
+      const ukcrMmol = uK / uCrMmol;
+      const ukcrMeqG = ukcrMmol * 8.842;
+      let label = '', cls = 'res-good', detail = '';
+      if (ctx === 'hypo') {
+        if (ukcrMmol > 1.5) {
+          label = 'Mất Kali qua thận (>1,5 mmol/mmol)';
+          cls = 'res-severe';
+          detail = 'Thận thải K⁺ không thích hợp dù đang hạ K⁺ máu → tìm nguyên nhân: lợi tiểu, cường Aldosterone, hạ Mg²⁺ máu, RTA, nôn ói kèm kiềm chuyển hóa, hội chứng Bartter/Gitelman.';
+        } else {
+          label = 'Mất Kali ngoài thận / chuyển dịch (≤1,5 mmol/mmol)';
+          cls = 'res-good';
+          detail = 'Thận bảo tồn K⁺ tốt → gợi ý mất K⁺ qua tiêu hóa (tiêu chảy, nhuận tràng) hoặc chuyển dịch nội bào (Insulin, cường giáp/liệt chu kỳ, chủ vận beta-2).';
+        }
+      } else {
+        if (ukcrMmol < 2.0) {
+          label = 'Bài tiết Kali nước tiểu thấp (<2,0 mmol/mmol)';
+          cls = 'res-severe';
+          detail = 'Dù đang tăng K⁺ máu nhưng thận bài tiết K⁺ kém → gợi ý giảm/kháng Aldosterone, thuốc (ACEi/ARB, spironolactone, trimethoprim, NSAID) hoặc suy thận.';
+        } else {
+          label = 'Thận đang tăng bài tiết K⁺ (≥2,0 mmol/mmol)';
+          cls = 'res-mild';
+          detail = 'Thận còn đáp ứng thải K⁺ → xem xét quá tải nguồn K⁺ nhập vào, tiêu cơ vân, ly giải u hoặc chuyển dịch K⁺ từ nội bào ra ngoài.';
+        }
+      }
+      pickWorst(cls);
+      mainParts.push(`K⁺/Cr ${ukcrMmol.toFixed(2)}`);
+      badges.push(`<span class="calc-badge-res">Urine K⁺/Cr: ${ukcrMmol.toFixed(2)} mmol/mmol (${ukcrMeqG.toFixed(1)} mEq/g Cr)</span>`);
+      notes.push(`<strong>Urine K⁺/Cr = ${ukcrMmol.toFixed(2)} mmol/mmol (${ukcrMeqG.toFixed(1)} mEq/g Cr)</strong> — <strong>${label}:</strong> ${detail}`);
+      copyParts.push(`Urine K+/Cr = ${ukcrMmol.toFixed(2)} mmol/mmol (${ukcrMeqG.toFixed(1)} mEq/g Cr; ${label})`);
+    }
+
+    if (hasTtkg) {
+      const ttkg = (uK / pK) / (uOsm / pOsm);
+      const invalidOsm = uOsm <= pOsm;
+      const lowOsmWarn = !invalidOsm && uOsm < 300;
+      const lowUNaWarn = uNa !== null && !isNaN(uNa) && uNa <= 25;
+      const isInvalid = invalidOsm || lowUNaWarn;
+
+      let ttkgLabel = '', cls = 'res-moderate';
+      if (ctx === 'hypo') {
+        if (ttkg < 3) { ttkgLabel = 'Bảo tồn K⁺ tốt (<3: mất ngoài thận)'; cls = 'res-good'; }
+        else if (ttkg <= 4) { ttkgLabel = 'Vùng ranh giới (3–4)'; cls = 'res-mild'; }
+        else { ttkgLabel = 'Mất K⁺ qua thận (>4)'; cls = 'res-severe'; }
+      } else {
+        if (ttkg < 5) { ttkgLabel = 'Giảm tiết/kháng Aldosterone rõ (<5)'; cls = 'res-severe'; }
+        else if (ttkg < 8) { ttkgLabel = 'Giảm đáp ứng Aldosterone vừa/ranh giới (5–7)'; cls = 'res-moderate'; }
+        else { ttkgLabel = 'Đáp ứng Aldosterone bình thường (≥8)'; cls = 'res-mild'; }
+      }
+
+      if (isInvalid) {
+        pickWorst('res-moderate');
+      } else {
+        pickWorst(cls);
+      }
+
+      const validityReasons = [];
+      if (invalidOsm) validityReasons.push(`U_Osm (${uOsm}) ≤ P_Osm (${pOsm})`);
+      if (lowOsmWarn) validityReasons.push(`U_Osm (${uOsm}) < 300 mOsm/kg`);
+      if (lowUNaWarn) validityReasons.push(`U_Na (${uNa}) ≤ 25 mmol/L`);
+
+      mainParts.push(`TTKG ${ttkg.toFixed(2)}${isInvalid ? ' ⚠️' : ''}`);
+      badges.push(`<span class="calc-badge-res">TTKG: ${ttkg.toFixed(2)} (${isInvalid ? '⚠️ Không hợp lệ' : ttkgLabel})</span>`);
+
+      if (isInvalid) {
+        notes.push(`🚨 <strong>CẢNH BÁO TTKG = ${ttkg.toFixed(2)} KHÔNG HỢP LỆ / KHÔNG ĐÁNG TIN CẬY:</strong> Vi phạm điều kiện áp dụng (${validityReasons.join('; ')}). Cần đánh giá bằng <strong>Urine K⁺/Cr Ratio</strong>.`);
+      } else {
+        notes.push(`<strong>TTKG = ${ttkg.toFixed(2)}</strong> (${ctx === 'hypo' ? 'Hạ K⁺ máu' : 'Tăng K⁺ máu'} — <strong>${ttkgLabel}</strong>).${lowOsmWarn ? ` ⚠️ Lưu ý: U_Osm (${uOsm}) &lt; 300 mOsm/kg có thể giảm độ tin cậy.` : ''}`);
+      }
+      notes.push(`<em>Lưu ý cập nhật (Kamel &amp; Halperin):</em> Do Ure được tái hấp thu tại ống góp tủy, TTKG hiện chỉ nên dùng tham khảo phối hợp — <strong>ưu tiên đối chiếu với Urine K⁺/Cr Ratio</strong>.`);
+      copyParts.push(`TTKG = ${ttkg.toFixed(2)}${isInvalid ? ` [KHÔNG HỢP LỆ: ${validityReasons.join(', ')}]` : ` (${ttkgLabel})`}`);
+    }
+
+    this.setResultSeverity(resBox, worstSev);
+    const ctxTag = ctx === 'hypo' ? 'Hạ K+ máu' : 'Tăng K+ máu';
+    const copyText = `Đánh giá Kali niệu (${ctxTag}): ${copyParts.join('; ')}.`;
+    this.lastResults.urine_k_uag = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${worstSev}">
+        <span class="calc-result-val" style="font-size: 1.5rem;">${mainParts.join(' · ')}</span>
+      </div>
+      <div class="calc-result-details">${badges.join('')}</div>
+      <div class="calc-advice-box">
+        ${notes.map(n => `<div>• ${n}</div>`).join('')}
+      </div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetUrineKUag() {
+    const tab = this.state.urineKTab || 'k';
+    if (tab === 'uag') {
+      ['uagUNa', 'uagUK', 'uagUCl'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+    } else {
+      ['uk_uK', 'uk_uCr', 'uk_pK', 'uk_pOsm', 'uk_uOsm', 'uk_uNa'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+    }
+    this.calcUrineKUag();
   }
 
   // ============================================================================

@@ -887,9 +887,9 @@
         const line = rawLine.trim();
         if (!line || /^[-–—]{3,}$/.test(line)) continue;
 
-        // Bỏ qua dòng xét nghiệm nước tiểu / dịch não tủy để không ghi đè chỉ số máu (WBC, Glu, pH...)
+        // Bỏ qua dòng xét nghiệm nước tiểu / dịch não tủy / kết quả tính toán niệu để không ghi đè chỉ số máu
         const foldedLine = foldVietnamese(line);
-        if (/^(?:[-•*+]\s*)?(?:tptnt|nuoc tieu|tong phan tich nuoc tieu|dich nao tuy|dnt)\b/i.test(foldedLine)) {
+        if (/^(?:[-•*+]\s*)?(?:tptnt|nuoc tieu|tong phan tich nuoc tieu|dich nao tuy|dnt|fena\b|feure\b|feurea\b|ttkg\b|urine\s+k|urine\s+anion|uag\b|danh gia kali nieu)/i.test(foldedLine)) {
           continue;
         }
 
@@ -907,9 +907,19 @@
           // Không quét đè lên vùng giá trị vừa tiêu thụ
           if (aliasStart < lastConsumedEnd) continue;
 
+          // Chống nhận nhầm chỉ số nước tiểu dạng U_Na, U_K, U_Cl, U_Cr, U_Ure, U-Na...
+          const beforeAliasFolded = foldedLine.slice(Math.max(0, aliasStart - 6), aliasStart);
+          if (/(?:^|[^a-z0-9])u[_-]$/.test(beforeAliasFolded)) continue;
+
           // Chống nhận nhầm từ tiếng Việt có dấu bị bỏ dấu trùng mã XN ("bùn"->bun, "nếu"->neu, "lắc"->lac)
           const origAliasSlice = line.slice(aliasStart, aliasEnd).toLowerCase();
           if (['bùn', 'nếu', 'lắc', 'lạc'].includes(origAliasSlice)) continue;
+
+          // Chống nhận nhầm chỉ số nước tiểu / dịch màng bụng / dịch não tủy kiểu "Na niệu: 105", "K nước tiểu: 8.5", "Cre niệu: 12"
+          const afterAliasFolded = foldedLine.slice(aliasEnd);
+          if (/^\s+(?:nieu|nuoc\s+tieu|urine|dich\s+nao\s+tuy|dnt|dich\s+mang\s+(?:bung|phoi)|dmb|dmp)\b/.test(afterAliasFolded)) {
+            continue;
+          }
 
           // Kiểm tra ký tự trước alias (không phải chữ/số) và sau alias
           const afterAliasOrig = line.slice(aliasEnd);
@@ -1934,16 +1944,16 @@
       const ure = series.ure[series.ure.length - 1];
       const creUmol = series.cre.vals[series.cre.vals.length - 1];
       if (creUmol > 15 && (ure > 7 || creUmol > 110)) {
-        const bunCr = Math.round(((ure * 2.801) / (creUmol / 88.4)) * 10) / 10;
+        const bunCr = Math.round(((ure * 2.801) / (creUmol / 88.42)) * 10) / 10;
         if (bunCr >= 20) {
           const level = bunCr >= 30 ? 'warn' : 'ok';
           metrics.push({
             key: 'bun_cr',
-            toolId: 'tool_gbs',
+            toolId: 'tool_aki_urine',
             short: `BUN/Cr ${bunCr}`,
             note: `BUN/Cr ${bunCr} (trước thận / XHTH)`,
             level,
-            tooltip: `Tỷ số BUN/Creatinin = ${bunCr} (Ure ${ure} mmol/L, Cre ${creUmol} µmol/L) — >20 gợi ý thiếu dịch/suy thận trước thận hoặc xuất huyết tiêu hóa trên`
+            tooltip: `Tỷ số BUN/Creatinin = ${bunCr} (Ure ${ure} mmol/L, Cre ${creUmol} µmol/L) — >20 gợi ý thiếu dịch/AKI trước thận hoặc XHTH trên. Nhấn để tính FENa/FEUre.`
           });
         }
       }
@@ -1968,41 +1978,22 @@
       }
     }
 
-    // 22. NLR (Neutrophil / Lymphocyte Ratio)
-    if (series.neu?.length && series.lym?.length) {
-      const neu = series.neu[series.neu.length - 1];
-      const lym = series.lym[series.lym.length - 1];
-      if (lym > 0.5) {
-        const nlr = Math.round((neu / lym) * 10) / 10;
-        if (nlr >= 6) {
-          const level = nlr >= 10 ? 'danger' : 'warn';
-          metrics.push({
-            key: 'nlr',
-            toolId: 'tool_sirs',
-            short: `NLR ${nlr}`,
-            note: `NLR ${nlr} (Neu ${neu}% / Lym ${lym}%)`,
-            level,
-            tooltip: `Tỷ số Neutrophil/Lymphocyte = ${nlr} (Neu ${neu}% / Lym ${lym}%) — ≥10 gợi ý nhiễm khuẩn nặng/đáp ứng viêm mạnh`
-          });
-        }
-      }
-    }
-
-    // 23. Áp lực thẩm thấu máu ước tính (Serum Osmolality = 2*Na + Glu + Ure)
+    // 22. Áp lực thẩm thấu máu ước tính (Posm = 2*Na + Glu + Ure & Tonicity = 2*Na + Glu)
     if (series.na?.length && series.glu?.length && series.ure?.length) {
       const na = series.na[series.na.length - 1];
       const glu = series.glu[series.glu.length - 1];
       const ure = series.ure[series.ure.length - 1];
       const osm = Math.round(2 * na + glu + ure);
-      if (osm >= 295 || osm < 275) {
-        const level = (osm >= 320 || osm < 260) ? 'danger' : 'warn';
+      const tonicity = Math.round(2 * na + glu);
+      if (osm >= 295 || osm < 275 || tonicity >= 300) {
+        const level = (tonicity >= 320 || osm >= 320 || osm < 260) ? 'danger' : 'warn';
         metrics.push({
           key: 'osmolality',
-          toolId: 'tool_sodium_correct',
-          short: `Osm ${osm}`,
-          note: `ALTT máu ${osm} mOsm/kg`,
+          toolId: 'tool_posm',
+          short: `Posm ${osm}`,
+          note: `Posm ${osm} (Tonicity ${tonicity}) mOsm/kg`,
           level,
-          tooltip: `Áp lực thẩm thấu máu ước tính = 2×Na(${na}) + Glu(${glu}) + Ure(${ure}) = ${osm} mOsm/kg (BT 275–295${osm >= 320 ? ' · ≥320: cảnh báo HHS' : ''})`
+          tooltip: `Posm ước tính = 2×Na(${na}) + Glu(${glu}) + Ure(${ure}) = ${osm} mOsm/kg · Tonicity (2Na+Glu) = ${tonicity} mOsm/kg (BT 275–295${(tonicity >= 320 || osm >= 320) ? ' · ≥320: cảnh báo HHS' : ''})`
         });
       }
     }

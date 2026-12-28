@@ -4427,8 +4427,23 @@ class PatientController {
   formatClsValuePart(rawLabel, escapedRest) {
     if (!escapedRest) return '';
     const arrowRegex = /\s*(?:=&gt;|-&gt;|&gt;|→)\s*/g;
-    const hasTrendArrow = arrowRegex.test(escapedRest);
-    arrowRegex.lastIndex = 0;
+    // Chỉ coi dấu > là mũi tên diễn tiến khi nằm ngoài ngoặc đơn và đứng ngay sau giá trị số/đơn vị (tránh nhận nhầm "(>2%)" hay "Ure: >15")
+    const arrowMatches = [];
+    {
+      let m;
+      while ((m = arrowRegex.exec(escapedRest)) !== null) {
+        const before = escapedRest.slice(0, m.index);
+        const openParens = (before.match(/\(/g) || []).length - (before.match(/\)/g) || []).length;
+        if (openParens > 0) continue;
+        const token = m[0].trim();
+        if (token === '&gt;') {
+          const trimmedBefore = before.trimEnd();
+          if (!/[0-9%µμ)\]]$/.test(trimmedBefore)) continue;
+        }
+        arrowMatches.push({ index: m.index, text: m[0], end: arrowRegex.lastIndex });
+      }
+    }
+    const hasTrendArrow = arrowMatches.length > 0;
     const labelKey = this.canonicalClsKey(rawLabel);
 
     const normalizeForEval = (num, rawSeg) => {
@@ -4444,14 +4459,13 @@ class PatientController {
     };
 
     if (hasTrendArrow) {
-      // Tách các mốc số theo >, ->, =>, →
+      // Tách các mốc số theo >, ->, =>, → hợp lệ
       const parts = [];
       let lastIdx = 0;
-      let m;
-      while ((m = arrowRegex.exec(escapedRest)) !== null) {
-        parts.push({ type: 'seg', text: escapedRest.slice(lastIdx, m.index) });
-        parts.push({ type: 'arrow', text: m[0] });
-        lastIdx = arrowRegex.lastIndex;
+      for (const am of arrowMatches) {
+        parts.push({ type: 'seg', text: escapedRest.slice(lastIdx, am.index) });
+        parts.push({ type: 'arrow', text: am.text });
+        lastIdx = am.end;
       }
       parts.push({ type: 'seg', text: escapedRest.slice(lastIdx) });
 
@@ -4648,6 +4662,38 @@ class PatientController {
       case 'lactate':
         if (val >= 4) return 'danger';
         if (val >= 2) return 'warn';
+        return 'normal';
+      case 'cl':
+        if (val < 90 || val > 115) return 'danger';
+        if (val < 96 || val > 108) return 'warn';
+        return 'normal';
+      case 'ph':
+        if (val < 7.25 || val > 7.55) return 'danger';
+        if (val < 7.35 || val > 7.45) return 'warn';
+        return 'normal';
+      case 'pao2':
+        if (val < 60) return 'danger';
+        if (val < 80) return 'warn';
+        return 'normal';
+      case 'paco2':
+        if (val >= 55 || val < 25) return 'danger';
+        if (val > 45 || val < 35) return 'warn';
+        return 'normal';
+      case 'pt':
+        if (val < 50) return 'danger';
+        if (val < 70) return 'warn';
+        return 'normal';
+      case 'aptt':
+        if (val >= 60) return 'danger';
+        if (val >= 40) return 'warn';
+        return 'normal';
+      case 'ddimer':
+        if (val >= 2000) return 'danger';
+        if (val >= 500) return 'warn';
+        return 'normal';
+      case 'ferritin':
+        if (val >= 1000) return 'danger';
+        if (val >= 400) return 'warn';
         return 'normal';
       default:
         return 'normal';
@@ -5681,6 +5727,13 @@ class PatientController {
     `;
   }
 
+  scheduleModalMetricsPreview(delayMs = 180) {
+    clearTimeout(this._modalMetricsPreviewTimer);
+    this._modalMetricsPreviewTimer = setTimeout(() => {
+      this.updateModalDiagnosisMetricsPreview();
+    }, delayMs);
+  }
+
   updateModalDiagnosisMetricsPreview() {
     const draft = this.getModalDraftPatient();
     const slot = document.getElementById('modalDiagnosisMetricsBar');
@@ -5799,8 +5852,12 @@ class PatientController {
 
       richEl.addEventListener('input', () => {
         this.syncTextareaFromRichEditor(richEl);
-        if (richEl.dataset.field === 'chan_doan') {
+        const field = richEl.dataset.field;
+        if (field === 'chan_doan') {
           this.renderModalClsTemplatesBar();
+        }
+        if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh') {
+          this.scheduleModalMetricsPreview(180);
         }
       });
 
@@ -5819,7 +5876,7 @@ class PatientController {
         richEl.innerHTML = cleanVal
           ? (isCls ? this.formatClsDisplay(cleanVal) : this.formatClinicalDisplay(cleanVal))
           : '';
-        if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'y_lenh') {
+        if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh') {
           this.updateModalDiagnosisMetricsPreview();
         }
       });
@@ -5831,6 +5888,10 @@ class PatientController {
           document.execCommand('insertText', false, plain);
         }
         this.syncTextareaFromRichEditor(richEl);
+        const field = richEl.dataset.field;
+        if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh') {
+          this.updateModalDiagnosisMetricsPreview();
+        }
       });
 
       richEl.addEventListener('keydown', (e) => {
@@ -7519,7 +7580,7 @@ class PatientController {
     document.getElementById('editHandoverIssues').value = '';
     document.getElementById('editHandoverActions').value = '';
     this.syncModalRichEditorsFromTextareas();
-    this.renderModalClsTemplatesBar();
+    this.updateModalDiagnosisMetricsPreview();
 
     modal.classList.add('active');
     setTimeout(() => {
@@ -9303,6 +9364,7 @@ class PatientController {
     if (!val) {
       badge.textContent = '';
       badge.className = 'calc-age-badge';
+      this.scheduleModalMetricsPreview?.(180);
       return;
     }
 
@@ -9316,6 +9378,7 @@ class PatientController {
         const age = curYear - y;
         badge.textContent = `⚡ Tuổi: ${age}`;
         badge.className = 'calc-age-badge has-age';
+        this.scheduleModalMetricsPreview?.(180);
         return;
       }
     }
@@ -9328,12 +9391,14 @@ class PatientController {
         const estYear = curYear - age;
         badge.textContent = `⚡ Năm sinh: ${estYear}`;
         badge.className = 'calc-age-badge has-age';
+        this.scheduleModalMetricsPreview?.(180);
         return;
       }
     }
 
     badge.textContent = '';
     badge.className = 'calc-age-badge';
+    this.scheduleModalMetricsPreview?.(180);
   }
 
   handleAgeYearBlur(inputEl) {
@@ -9939,6 +10004,7 @@ class PatientController {
     presentEl.value = present ? `${present}\n${pending}` : pending;
     pendingEl.value = '';
     this.syncModalRichEditorsFromTextareas();
+    this.updateModalDiagnosisMetricsPreview();
 
     // Kiểm tra trạng thái nếu không còn thêm thuốc thì chuyển select về Ổn định
     const extraRx = document.getElementById('editThemThuoc')?.value.trim();

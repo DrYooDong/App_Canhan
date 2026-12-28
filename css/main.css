@@ -11812,6 +11812,12 @@ body.dark-theme .empty-banner-icon.empty-banner-svg {
   border-color: #a7f3d0;
 }
 
+.a-metric-info {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
 .btn-a-pin-metrics {
   display: inline-flex;
   align-items: center;
@@ -11897,6 +11903,12 @@ body.dark-theme .a-metric-ok {
   background: rgba(16, 185, 129, 0.18);
   color: #6ee7b7;
   border-color: rgba(52, 211, 153, 0.35);
+}
+
+body.dark-theme .a-metric-info {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.35);
 }
 
 body.dark-theme .btn-a-pin-metrics {
