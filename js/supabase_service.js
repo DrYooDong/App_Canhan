@@ -473,8 +473,9 @@ class SupabaseService {
       this._cachedUser = null;
       this._cachedUserAt = 0;
       const hadAuth = this.hasAuthSession;
-      this.hasAuthSession = !!session;
-      if (session?.access_token) {
+      const isRealAuth = !!(session && !session.user?.is_anonymous);
+      this.hasAuthSession = isRealAuth;
+      if (isRealAuth && session?.access_token) {
         this.lastSyncError = null;
         if (this.client?.realtime?.setAuth) {
           try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
@@ -482,7 +483,7 @@ class SupabaseService {
         if (!hadAuth || !this._realtimeSubscribedWithAuth || event === 'SIGNED_IN') {
           setTimeout(() => this.setupRealtimeSubscription(), 0);
         }
-      } else if (event === 'SIGNED_OUT') {
+      } else if (event === 'SIGNED_OUT' || !isRealAuth) {
         if (this.client?.realtime?.setAuth) {
           try { this.client.realtime.setAuth(''); } catch (e) { }
         }
@@ -563,13 +564,17 @@ class SupabaseService {
     }
     try {
       const { data: { session } } = await this.client.auth.getSession();
-      if (session) {
+      if (session && !session.user?.is_anonymous) {
         this.hasAuthSession = true;
         this.lastSyncError = null;
         if (session.access_token && this.client.realtime?.setAuth) {
           try { this.client.realtime.setAuth(session.access_token); } catch (e) { }
         }
         return session;
+      }
+      // Nếu tồn tại phiên anonymous cũ (bị RLS/RPC chặn theo chính sách bảo mật 2026) -> đăng xuất để nâng cấp sang phiên email/PIN thật
+      if (session?.user?.is_anonymous) {
+        try { await this.client.auth.signOut(); } catch (e) { }
       }
 
       const targetDoc = doctor || window.authController?.getActiveDoctor?.() || CONFIG.DEFAULT_DEMO_DOCTOR;
@@ -635,23 +640,7 @@ class SupabaseService {
         }
       }
 
-      // Dự phòng nếu dự án bật Anonymous Sign-in (vẫn nhận JWT role authenticated)
-      if (typeof this.client.auth.signInAnonymously === 'function') {
-        const { data: anonData, error: anonErr } = await this.client.auth.signInAnonymously();
-        if (!anonErr && anonData?.session) {
-          this._cachedUser = null;
-          this.hasAuthSession = true;
-          this.lastSyncError = null;
-          if (anonData.session.access_token && this.client.realtime?.setAuth) {
-            try { this.client.realtime.setAuth(anonData.session.access_token); } catch (e) { }
-          }
-          this.setupRealtimeSubscription();
-          this.notifyStateChange();
-          return anonData.session;
-        }
-        if (anonErr) authFailHint = anonErr;
-      }
-
+      // Không dùng signInAnonymously() vì RLS và các RPC bảo mật đều chặn phiên anonymous (is_anonymous = false).
       this.hasAuthSession = false;
       if (authFailHint) {
         this.lastSyncError = this._formatSyncError(authFailHint);
@@ -670,7 +659,7 @@ class SupabaseService {
     if (!this.client) return null;
     try {
       const { data: { session } } = await this.client.auth.getSession();
-      if (session) {
+      if (session && !session.user?.is_anonymous) {
         this.hasAuthSession = true;
         return session;
       }
@@ -1559,13 +1548,18 @@ class SupabaseService {
 
   _clearIntentionalEmptyFlag(isoDate, targetDoctor = null) {
     try {
-      const todayIso = this.formatDateToISO(isoDate || this.getCurrentWorkDate());
-      localStorage.removeItem('medward_cleared_date_all');
-      if (targetDoctor?.id) localStorage.removeItem(`medward_cleared_date_${targetDoctor.id}`);
-      if (targetDoctor?.username) localStorage.removeItem(`medward_cleared_date_${targetDoctor.username}`);
+      const targetIso = this.formatDateToISO(isoDate || this.getCurrentWorkDate());
+      const removeIfSameDate = (key) => {
+        if (!key) return;
+        if (localStorage.getItem(key) === targetIso) {
+          localStorage.removeItem(key);
+        }
+      };
+      removeIfSameDate('medward_cleared_date_all');
+      if (targetDoctor?.id) removeIfSameDate(`medward_cleared_date_${targetDoctor.id}`);
+      if (targetDoctor?.username) removeIfSameDate(`medward_cleared_date_${targetDoctor.username}`);
       const activeDoc = window.authController?.getActiveDoctor?.();
-      if (activeDoc?.id) localStorage.removeItem(`medward_cleared_date_${activeDoc.id}`);
-      void todayIso;
+      if (activeDoc?.id) removeIfSameDate(`medward_cleared_date_${activeDoc.id}`);
     } catch (e) { }
   }
 

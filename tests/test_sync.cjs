@@ -1122,7 +1122,75 @@ async function createSettledAppEnv(dbRows, doctor, clientOpts = {}) {
     console.log('✓ Test 24: Đa tài khoản (đồng nhất ID, khóa sync khi lock, backup conflict Realtime, reset undo, dọn zombie doctor, mốc ngày riêng): PASS');
   }
 
-  console.log('\n🎉 TẤT CẢ 24 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
+  // ============================================================================
+  // TEST 25: Chặn phiên anonymous Auth, bảo toàn cờ cleared_date theo ngày,
+  //          flushPendingRealtimePatches khi đóng Modal & flush autosave khi đổi ngày
+  // ============================================================================
+  {
+    const env25 = await createSettledAppEnv([], docA);
+    const svc = env25.sandbox.supabaseService;
+    const pc = env25.sandbox.patientController;
+    const todayIso = svc.formatDateToISO(new Date());
+    const yest = new Date();
+    yest.setDate(yest.getDate() - 1);
+    const yesterdayIso = svc.formatDateToISO(yest);
+
+    // 25a. Không chấp nhận phiên anonymous (is_anonymous = true) và không fallback sang signInAnonymously
+    let anonSignOutCalled = false;
+    let anonSignInCalled = false;
+    svc.client.auth = {
+      getSession: async () => ({ data: { session: { access_token: 'anon-tok', user: { id: 'anon-1', is_anonymous: true } } } }),
+      signOut: async () => { anonSignOutCalled = true; return { error: null }; },
+      signInWithPassword: async () => ({ data: null, error: new Error('Invalid login credentials') }),
+      signUp: async () => ({ data: { user: { id: 'u1' }, session: null }, error: null }),
+      signInAnonymously: async () => { anonSignInCalled = true; return { data: { session: { access_token: 'anon-2', user: { id: 'anon-2', is_anonymous: true } } }, error: null }; }
+    };
+    const sess = await svc.ensureAuthenticatedSession({ username: 'dongnh', email: 'nguyenhuudongy18@gmail.com', pin: '123456' }, '123456');
+    assert.strictEqual(sess, null, 'Không được trả về phiên anonymous');
+    assert.strictEqual(anonSignOutCalled, true, 'Phải đăng xuất phiên anonymous cũ để thử đăng nhập thật');
+    assert.strictEqual(anonSignInCalled, false, 'Tuyệt đối không được gọi signInAnonymously()');
+    assert.strictEqual(svc.hasAuthSession, false, 'hasAuthSession phải là false khi không có phiên xác thực thật');
+
+    // 25b. _clearIntentionalEmptyFlag chỉ xóa cờ đúng ngày được lưu, không xóa cờ ngày hôm nay khi sửa ngày cũ
+    env25.localStorage.setItem('medward_cleared_date_all', todayIso);
+    env25.localStorage.setItem('medward_cleared_date_doc_dongnh', todayIso);
+    svc._clearIntentionalEmptyFlag(yesterdayIso, { id: 'doc_dongnh', username: 'dongnh' });
+    assert.strictEqual(env25.localStorage.getItem('medward_cleared_date_all'), todayIso, 'Sửa ngày cũ không được xóa cờ cleared_date_all của hôm nay');
+    assert.strictEqual(env25.localStorage.getItem('medward_cleared_date_doc_dongnh'), todayIso, 'Sửa ngày cũ không được xóa cờ cleared_date của bác sĩ cho hôm nay');
+    svc._clearIntentionalEmptyFlag(todayIso, { id: 'doc_dongnh', username: 'dongnh' });
+    assert.strictEqual(env25.localStorage.getItem('medward_cleared_date_doc_dongnh'), null, 'Lưu vào đúng ngày hôm nay phải gỡ cờ cleared_date hôm nay');
+
+    // 25c. flushPendingRealtimePatches tồn tại và được gọi khi đóng Modal chi tiết
+    assert.strictEqual(typeof pc.flushPendingRealtimePatches, 'function', 'PatientController phải có flushPendingRealtimePatches()');
+    const rtId = 'ffffffff-ffff-4fff-8fff-000000000025';
+    pc.patientList = [{ id: rtId, report_date: todayIso, ten: 'BN TEST RT', doctor_id: 'doc_dongnh', version: 1 }];
+    pc.pendingRealtimePatches = [{
+      eventType: 'UPDATE',
+      new: { id: rtId, report_date: todayIso, ten: 'BN TEST RT DA CAP NHAT', doctor_id: 'doc_dongnh', is_deleted: false, version: 2, updated_at: new Date().toISOString() }
+    }];
+    pc.closePatientDetailModal();
+    assert.strictEqual(pc.pendingRealtimePatches.length, 0, 'closePatientDetailModal phải flush hết pendingRealtimePatches');
+    assert.strictEqual(pc.patientList[0].ten, 'BN TEST RT DA CAP NHAT', 'Dữ liệu Realtime trong hàng đợi phải được áp dụng ngay khi đóng Modal');
+
+    // 25d. changeReportDate phải gọi flushPendingAutoSaves trước khi đổi currentDate
+    let flushedBeforeDate = null;
+    const origFlush = pc.flushPendingAutoSaves.bind(pc);
+    const origReload = pc.reloadFromSource.bind(pc);
+    pc.currentDate = pc.getTodayDMY();
+    pc.flushPendingAutoSaves = async () => {
+      flushedBeforeDate = pc.currentDate;
+      return origFlush();
+    };
+    pc.reloadFromSource = async () => ({ fromCloud: false });
+    await pc.changeReportDate(yesterdayIso);
+    assert.strictEqual(flushedBeforeDate, pc.getTodayDMY(), 'changeReportDate phải flush autosave với ngày cũ trước khi đổi currentDate');
+    pc.flushPendingAutoSaves = origFlush;
+    pc.reloadFromSource = origReload;
+
+    console.log('✓ Test 25: Chặn phiên anonymous Auth, bảo toàn cờ cleared_date, flush Realtime khi đóng Modal & flush autosave khi đổi ngày: PASS');
+  }
+
+  console.log('\n🎉 TẤT CẢ 25 BỘ KIỂM THỬ ĐỒNG BỘ & CHUYỂN NGÀY MỚI ĐỀU ĐẠT 100%!');
 })().catch((err) => {
   console.error('❌ Test sync thất bại:', err);
   process.exit(1);

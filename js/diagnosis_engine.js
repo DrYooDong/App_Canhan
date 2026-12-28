@@ -80,6 +80,80 @@
     'hô hấp'
   ];
 
+  // Danh mục gợi ý nhanh 1 chạm cho 7 bệnh lý trọng tâm Khoa Nhiễm & Nội khoa
+  const CORE_DISEASE_OPTIONS = {
+    pneumonia_type: {
+      title: '🫁 Chọn phân loại Viêm phổi',
+      placeholder: 'Hoặc gõ phân loại khác...',
+      options: ['cộng đồng', 'bệnh viện', 'thở máy', 'hít']
+    },
+    pneumonia_severity: {
+      title: '🫁 Chọn mức độ nặng Viêm phổi',
+      placeholder: 'VD: mức độ nặng (CURB-65 = 3)...',
+      options: ['mức độ nhẹ', 'mức độ trung bình', 'mức độ nặng']
+    },
+    hepatitis_etiology: {
+      title: '🧬 Chọn căn nguyên Viêm gan cấp / Tổn thương gan cấp',
+      placeholder: 'Hoặc gõ căn nguyên khác (VD: do Paracetamol)...',
+      options: ['do siêu vi A', 'do siêu vi B', 'do siêu vi C', 'do siêu vi E', 'do thuốc (DILI)', 'do rượu', 'thiếu máu cục bộ', 'tự miễn', 'chưa rõ nguyên nhân']
+    },
+    cirrhosis_stage: {
+      title: '🫀 Chọn giai đoạn / Child-Pugh Xơ gan',
+      placeholder: 'VD: mất bù Child-Pugh B (8đ)...',
+      options: ['còn bù (Child-Pugh A)', 'mất bù Child-Pugh B', 'mất bù Child-Pugh C', 'còn bù', 'mất bù']
+    },
+    cirrhosis_etiology: {
+      title: '🫀 Chọn nguyên nhân Xơ gan',
+      placeholder: 'Hoặc gõ nguyên nhân khác...',
+      options: ['do VGB', 'do VGC', 'do rượu', 'do MASLD (gan nhiễm mỡ)', 'chưa rõ nguyên nhân']
+    },
+    meningitis_etiology: {
+      title: '🧠 Chọn căn nguyên nghĩ do — Viêm màng não',
+      placeholder: 'Hoặc gõ căn nguyên cụ thể...',
+      options: ['nghĩ do vi khuẩn (mủ)', 'nghĩ do siêu vi', 'nghĩ do lao', 'nghĩ do nấm (Cryptococcus)', 'nghĩ do ký sinh trùng', 'chưa rõ căn nguyên']
+    },
+    cellulitis_site: {
+      title: '🩹 Chọn vị trí giải phẫu — Viêm mô tế bào',
+      placeholder: 'Hoặc gõ vị trí khác (VD: vùng mặt, đùi (P))...',
+      options: ['cẳng chân (P)', 'cẳng chân (T)', 'bàn chân (P)', 'bàn chân (T)', 'cẳng tay (P)', 'cẳng tay (T)', 'bàn tay (P)', 'bàn tay (T)', 'vùng mặt', 'đùi (P)', 'đùi (T)']
+    },
+    copd_severity: {
+      title: '🌬️ Chọn mức độ Đợt cấp COPD',
+      placeholder: 'VD: mức độ nặng, có suy hô hấp...',
+      options: ['mức độ nhẹ', 'mức độ trung bình', 'mức độ nặng', 'mức độ nguy kịch']
+    },
+    asthma_severity: {
+      title: '🌬️ Chọn mức độ Cơn hen phế quản',
+      placeholder: 'Hoặc gõ mức độ cụ thể...',
+      options: ['mức độ nhẹ - trung bình', 'mức độ nặng', 'mức độ nguy kịch']
+    },
+    ckd_stage: {
+      title: '🫘 Chọn giai đoạn Bệnh thận mạn (CKD)',
+      placeholder: 'VD: G3b (eGFR 38 ml/phút)...',
+      options: ['G2', 'G3a', 'G3b', 'G4', 'G5 (chưa lọc máu)', 'G5 (lọc máu chu kỳ)']
+    },
+    hf_class: {
+      title: '❤️ Chọn phân độ NYHA / EF — Suy tim',
+      placeholder: 'VD: NYHA III, EF 35%...',
+      options: ['NYHA II', 'NYHA III', 'NYHA IV', 'EF giảm (HFrEF)', 'EF bảo tồn (HFpEF)', 'EF giảm nhẹ (HFmrEF)']
+    },
+    hbv_treatment: {
+      title: '🧬 Tình trạng điều trị Viêm gan B mạn',
+      placeholder: 'VD: đang điều trị TDF 2 năm...',
+      options: ['đang điều trị TDF', 'đang điều trị TAF', 'đang điều trị ETV', 'chưa điều trị kháng virus', 'ngưng thuốc / không tuân thủ']
+    },
+    htn_crisis: {
+      title: '🚨 Phân loại Cơn Tăng huyết áp',
+      placeholder: 'VD: cấp cứu (xuất huyết não)...',
+      options: ['khẩn cấp', 'cấp cứu (tổn thương não)', 'cấp cứu (phù phổi cấp / tim)', 'cấp cứu (tổn thương thận)', 'cấp cứu (bóc tách ĐMC)']
+    },
+    dm_acute_severity: {
+      title: '🚨 Chọn mức độ Biến chứng cấp Đái tháo đường',
+      placeholder: 'Hoặc gõ mức độ / diễn tiến...',
+      options: ['mức độ nhẹ', 'mức độ trung bình', 'mức độ nặng']
+    }
+  };
+
   // ============================================================================
   // HELPER FUNCTIONS
   // ============================================================================
@@ -301,6 +375,202 @@
     };
   }
 
+  // Kiểm tra thiếu thành phần cho 7 bệnh lý trọng tâm Khoa Nhiễm & Nội khoa
+  function detectCoreDiseaseIssues(plainBody, lineIndex) {
+    const issues = [];
+    const norm = removeDiacritics(plainBody);
+
+    // 1. Viêm phổi (VP / VPCD / VPBV / VPTM)
+    if (/\b(?:viem\s*phoi|vpcd|vpbv|vptm|vp)\b/i.test(norm)) {
+      const hasType = /(?:cong\s*dong|benh\s*vien|tho\s*may|hit|lien\s*quan\s*y\s*te|vpcd|vpbv|vptm|\bcap\b|\bhap\b|\bvap\b|viem\s*phoi\s*(?:ke|nam|lao|sieu\s*vi|virus|mycoplasma))/i.test(norm);
+      const hasSeverity = /(?:muc\s*do\s*(?:nhe|trung\s*binh|nang)|nhe|trung\s*binh|nang|nguy\s*kich|curb[\s\-]*65|psi\s*(?:class|do)?\s*[iv1-5])/i.test(norm);
+      if (!hasType) {
+        issues.push({
+          type: 'pneumonia_type',
+          lineIndex,
+          level: 'warn',
+          short: 'VP: rõ phân loại',
+          tooltip: 'Viêm phổi xác định cần ghi rõ phân loại (cộng đồng / bệnh viện / thở máy / hít). Bấm để chọn nhanh.'
+        });
+      }
+      if (!hasSeverity) {
+        issues.push({
+          type: 'pneumonia_severity',
+          lineIndex,
+          level: 'warn',
+          short: 'VP: thiếu mức độ',
+          tooltip: 'Viêm phổi xác định cần ghi rõ mức độ nặng (nhẹ / trung bình / nặng theo CURB-65). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 2. Viêm gan cấp / Tổn thương gan cấp
+    if (/\b(?:vgc|viem\s*gan\s*cap|ton\s*thuong\s*gan\s*cap|suy\s*gan\s*cap)\b/i.test(norm)) {
+      const hasEtiology = /(?:do\s+[a-z]{2,}|sieu\s*vi\s*[a-e]|\b(?:hav|hbv|hcv|hev|vga|vgb|dili)\b|thuoc|paracetamol|ruou|tu\s*mien|thieu\s*mau|nhiem\s*doc|chua\s*ro\s*(?:nguyen\s*nhan|can\s*nguyen))/i.test(norm);
+      if (!hasEtiology) {
+        issues.push({
+          type: 'hepatitis_etiology',
+          lineIndex,
+          level: 'warn',
+          short: 'VGC: thiếu căn nguyên',
+          tooltip: 'Viêm gan cấp / Tổn thương gan cấp cần ghi rõ căn nguyên (siêu vi A/B/C/E, thuốc, rượu, chưa rõ...). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 3. Xơ gan
+    if (/\b(?:xg|xo\s*gan)\b/i.test(norm)) {
+      const hasStage = /(?:child[\s\-]*(?:pugh)?\s*[abc]|con\s*bu|mat\s*bu|giai\s*doan\s*[1-4])/i.test(norm);
+      const hasEtiology = /(?:do\s+[a-z]{2,}|\b(?:vgb|vgc|hbv|hcv|masld|nash|nafld)\b|viem\s*gan\s*[bc]|ruou|gan\s*nhiem\s*mo|tu\s*mien|mat\s*nguyen\s*phat|chua\s*ro\s*(?:nguyen\s*nhan|can\s*nguyen))/i.test(norm);
+      if (!hasStage) {
+        issues.push({
+          type: 'cirrhosis_stage',
+          lineIndex,
+          level: 'warn',
+          short: 'Xơ gan: thiếu Child-Pugh',
+          tooltip: 'Xơ gan cần ghi rõ giai đoạn (còn bù / mất bù / Child-Pugh A, B, C). Bấm để chọn nhanh.'
+        });
+      }
+      if (!hasEtiology) {
+        issues.push({
+          type: 'cirrhosis_etiology',
+          lineIndex,
+          level: 'warn',
+          short: 'Xơ gan: thiếu nguyên nhân',
+          tooltip: 'Xơ gan cần ghi rõ nguyên nhân (VGB, VGC, rượu, gan nhiễm mỡ, chưa rõ...). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 4. Viêm màng não
+    if (/\b(?:vmn|viem\s*mang\s*nao)\b/i.test(norm)) {
+      const hasEtiology = /(?:vi\s*khuan|\bmu\b|sieu\s*vi|virus|\blao\b|\bnam\b|cryptococcus|ky\s*sinh\s*trung|angiostrongylus|lien\s*cau|phe\s*cau|nao\s*mo\s*cau|do\s+[a-z]{2,}|chua\s*ro\s*(?:can\s*nguyen|nguyen\s*nhan))/i.test(norm);
+      if (!hasEtiology) {
+        issues.push({
+          type: 'meningitis_etiology',
+          lineIndex,
+          level: 'danger',
+          short: 'VMN: thiếu căn nguyên',
+          tooltip: 'Viêm màng não xác định cần ghi rõ căn nguyên nghĩ do (vi khuẩn/mủ, siêu vi, lao, nấm, ký sinh trùng...). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 5. Viêm mô tế bào
+    if (/\b(?:vmtb|viem\s*mo\s*te\s*bao)\b/i.test(norm)) {
+      const hasSite = /(?:cang\s*chan|ban\s*chan|co\s*chan|\bdui\b|\bgoi\b|cang\s*tay|ban\s*tay|canh\s*tay|co\s*tay|khuyu|\bngon\b|\bmat\b|mi\s*mat|\btai\b|\bco\b|\blung\b|\bbung\b|\bnguc\b|\bmong\b|\bben\b|tang\s*sinh\s*mon|vung\s+[a-z]{2,}|\(p\)|\(t\)|\bphai\b|\btrai\b|2\s*ben)/i.test(norm);
+      if (!hasSite) {
+        issues.push({
+          type: 'cellulitis_site',
+          lineIndex,
+          level: 'warn',
+          short: 'VMTB: thiếu vị trí',
+          tooltip: 'Viêm mô tế bào cần ghi rõ vị trí giải phẫu (VD: cẳng chân (P), bàn chân (T)...). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 6. COPD đợt cấp (chỉ nhắc khi là đợt cấp / kịch phát, KHÔNG nhắc COPD nền ổn định)
+    if (/(?:\bcopd\b|benh\s*phoi\s*tac\s*nghen\s*man)/i.test(norm) && /(?:dot\s*cap|kich\s*phat)/i.test(norm)) {
+      const hasSeverity = /(?:nhe|trung\s*binh|nang|nguy\s*kich|suy\s*ho\s*hap|anthonisen)/i.test(norm);
+      if (!hasSeverity) {
+        issues.push({
+          type: 'copd_severity',
+          lineIndex,
+          level: 'warn',
+          short: 'COPD đợt cấp: thiếu mức độ',
+          tooltip: 'Đợt cấp COPD cần ghi rõ mức độ (nhẹ / trung bình / nặng / nguy kịch). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 7. Cơn hen phế quản (chỉ nhắc khi là cơn hen / đợt cấp, KHÔNG nhắc hen nền ổn định)
+    if (/\bhen(?:\s*phe\s*quan)?\b/i.test(norm) && /(?:con\s*hen|dot\s*cap|kich\s*phat|ac\s*tinh)/i.test(norm)) {
+      const hasSeverity = /(?:nhe|trung\s*binh|nang|nguy\s*kich|ac\s*tinh|doa\s*ngung\s*tho)/i.test(norm);
+      if (!hasSeverity) {
+        issues.push({
+          type: 'asthma_severity',
+          lineIndex,
+          level: 'warn',
+          short: 'Cơn hen: thiếu mức độ',
+          tooltip: 'Cơn hen phế quản cần ghi rõ mức độ (nhẹ - trung bình / nặng / nguy kịch). Bấm để chọn nhanh.'
+        });
+      }
+    }
+
+    // 8. Bệnh thận mạn (CKD) — cần rõ G1–G5 để chỉnh liều kháng sinh
+    if (/\b(?:ckd|btm|benh\s*than\s*man|suy\s*than\s*man)\b/i.test(norm)) {
+      const hasStage = /(?:\bg[1-5][ab]?\b|giai\s*doan\s*[1-5c]|do\s*[1-5]|giai\s*doan\s*cuoi|loc\s*mau|chay\s*than|\besrd\b)/i.test(norm);
+      if (!hasStage) {
+        issues.push({
+          type: 'ckd_stage',
+          lineIndex,
+          level: 'warn',
+          short: 'CKD: rõ G1–G5',
+          tooltip: 'Bệnh thận mạn cần ghi rõ giai đoạn (G1–G5, có lọc máu chu kỳ hay không) để chỉnh liều thuốc/kháng sinh. Bấm chọn nhanh.'
+        });
+      }
+    }
+
+    // 9. Suy tim — cần rõ NYHA hoặc phân loại EF (quan trọng khi bù dịch)
+    if (/\bsuy\s*tim\b/i.test(norm)) {
+      const hasClass = /(?:\bnyha\b|do\s*[i1-4v]|hfref|hfpef|hfmref|\bef\b|phan\s*suat\s*tong\s*mau|ef\s*giam|ef\s*bao\s*ton)/i.test(norm);
+      if (!hasClass) {
+        issues.push({
+          type: 'hf_class',
+          lineIndex,
+          level: 'warn',
+          short: 'Suy tim: rõ NYHA/EF',
+          tooltip: 'Suy tim cần ghi rõ NYHA (I–IV) hoặc phân loại EF (HFrEF / HFpEF) để lưu ý tốc độ dịch truyền. Bấm chọn nhanh.'
+        });
+      }
+    }
+
+    // 10. Viêm gan B mạn — cần rõ tình trạng điều trị kháng virus
+    if (/\b(?:vgbm|vgb\s*man|viem\s*gan(?:\s*sieu\s*vi)?\s*b\s*man)\b/i.test(norm)) {
+      const hasTx = /(?:dang\s*dieu\s*tri|chua\s*dieu\s*tri|khang\s*virus|ngung\s*thuoc|khong\s*tuan\s*thu|\b(?:tdf|taf|etv)\b|tenofovir|entecavir)/i.test(norm);
+      if (!hasTx) {
+        issues.push({
+          type: 'hbv_treatment',
+          lineIndex,
+          level: 'warn',
+          short: 'VGB mạn: rõ điều trị',
+          tooltip: 'Viêm gan B mạn nên ghi rõ đang điều trị kháng virus (TDF/TAF/ETV) hay chưa điều trị. Bấm chọn nhanh.'
+        });
+      }
+    }
+
+    // 11. Cơn Tăng huyết áp (KHÔNG nhắc Tăng huyết áp nền ổn định)
+    if (/(?:con\s*(?:tha|tang\s*huyet\s*ap)|tang\s*huyet\s*ap\s*(?:khan\s*cap|cap\s*cuu))/i.test(norm)) {
+      const hasCrisisType = /(?:khan\s*cap|cap\s*cuu)/i.test(norm);
+      if (!hasCrisisType) {
+        issues.push({
+          type: 'htn_crisis',
+          lineIndex,
+          level: 'danger',
+          short: 'Cơn THA: khẩn cấp / cấp cứu?',
+          tooltip: 'Cơn tăng huyết áp cần phân biệt rõ khẩn cấp hay cấp cứu (kèm tổn thương cơ quan đích). Bấm chọn nhanh.'
+        });
+      }
+    }
+
+    // 12. Biến chứng cấp Đái tháo đường: DKA / HHS / Hạ đường huyết (KHÔNG nhắc ĐTĐ nền ổn định)
+    if (/(?:\bdka\b|\bhhs\b|toan\s*ceton|nhiem\s*toan\s*ceton|tang\s*ap\s*luc\s*tham\s*thau|ha\s*duong\s*huyet)/i.test(norm)) {
+      const hasSeverity = /(?:nhe|trung\s*binh|nang|hon\s*me|muc\s*do\s*[1-3])/i.test(norm);
+      if (!hasSeverity) {
+        issues.push({
+          type: 'dm_acute_severity',
+          lineIndex,
+          level: 'danger',
+          short: 'Cấp cứu ĐTĐ: thiếu mức độ',
+          tooltip: 'Biến chứng cấp Đái tháo đường (DKA / HHS / Hạ đường huyết) cần ghi rõ mức độ (nhẹ / trung bình / nặng). Bấm chọn nhanh.'
+        });
+      }
+    }
+
+    return issues;
+  }
+
   // ============================================================================
   // CHUẨN HÓA VĂN BẢN CHẨN ĐOÁN KHI RỜI Ô (BLUR / SAVE)
   // ============================================================================
@@ -319,7 +589,21 @@
     //    Không bung nếu đi liền với dấu ":" kiểu "NT: 20"
     out = out.replace(/\bnt\b(?!\s*:\s*\d)/gi, 'Nhiễm trùng');
 
-    // 4. Chuẩn hóa viết hoa "DHCB"
+    // 4. Các viết tắt bệnh lý trọng tâm Khoa Nhiễm & Nội khoa
+    out = out.replace(/\bvpcd\b/gi, 'Viêm phổi cộng đồng');
+    out = out.replace(/\bvpbv\b/gi, 'Viêm phổi bệnh viện');
+    out = out.replace(/\bvptm\b/gi, 'Viêm phổi thở máy');
+    out = out.replace(/\bvgc\b/gi, 'Viêm gan cấp');
+    out = out.replace(/\bxg\b/gi, 'Xơ gan');
+    out = out.replace(/\bvmn\b/gi, 'Viêm màng não');
+    out = out.replace(/\bvmtb\b/gi, 'Viêm mô tế bào');
+    out = out.replace(/\bvgbm\b/gi, 'Viêm gan B mạn');
+    out = out.replace(/\bvgcm\b/gi, 'Viêm gan C mạn');
+    out = out.replace(/\brllm\b/gi, 'Rối loạn lipid máu');
+    out = out.replace(/\bbttmcb\b/gi, 'Bệnh tim thiếu máu cục bộ');
+    out = out.replace(/\bbtm\b/gi, 'Bệnh thận mạn');
+
+    // 5. Chuẩn hóa viết hoa "DHCB"
     out = out.replace(/\bdhcb\b/gi, 'DHCB');
 
     return out;
@@ -475,6 +759,15 @@
             entry.issues.push(issue);
             result.warnings.push(issue);
           }
+        }
+
+        // Kiểm tra 7 bệnh lý trọng tâm Khoa Nhiễm & Nội khoa
+        const coreIssues = detectCoreDiseaseIssues(cleanBodyPlain, lineIndex);
+        if (coreIssues.length > 0) {
+          coreIssues.forEach(issue => {
+            entry.issues.push(issue);
+            result.warnings.push(issue);
+          });
         }
       }
 
@@ -654,6 +947,24 @@
       } else if (/(?:dhcb|d[aấ]u\s*hi[eệ]u\s*c[aả]nh\s*b[aá]o)/i.test(line)) {
         line = line.replace(/(dhcb|d[aấ]u\s*hi[eệ]u\s*c[aả]nh\s*b[aá]o)/i, `$1 ${detailStr}`);
       }
+    } else if (CORE_DISEASE_OPTIONS[fixType]) {
+      const val = String(payload?.value || '').trim();
+      if (!val) return text;
+
+      if (fixType === 'pneumonia_type' && /vi[eê]m\s*ph[oổ]i/i.test(line)) {
+        line = line.replace(/(vi[eê]m\s*ph[oổ]i)/i, `$1 ${val}`);
+      } else if (fixType === 'cellulitis_site' && /vi[eê]m\s*m[oô]\s*t[eế]\s*b[aà]o/i.test(line)) {
+        line = line.replace(/(vi[eê]m\s*m[oô]\s*t[eế]\s*b[aà]o)/i, `$1 ${val}`);
+      } else if (fixType === 'cirrhosis_stage' && /x[oơ]\s*gan/i.test(line)) {
+        line = line.replace(/(x[oơ]\s*gan)/i, `$1 ${val}`);
+      } else if (fixType === 'ckd_stage' && /(?:b[eệ]nh\s*th[aậ]n\s*m[aạ]n|suy\s*th[aậ]n\s*m[aạ]n|\bckd\b)/i.test(line)) {
+        line = line.replace(/(b[eệ]nh\s*th[aậ]n\s*m[aạ]n|suy\s*th[aậ]n\s*m[aạ]n|\bckd\b)/i, `$1 ${val}`);
+      } else if (fixType === 'htn_crisis' && /c[oơ]n\s*(?:tha|t[aă]ng\s*huy[eế]t\s*[aá]p)/i.test(line)) {
+        line = line.replace(/(c[oơ]n\s*(?:tha|t[aă]ng\s*huy[eế]t\s*[aá]p))/i, `$1 ${val}`);
+      } else {
+        const sep = /[,\s]$/.test(line) ? ' ' : ', ';
+        line = `${line}${sep}${val}`;
+      }
     }
 
     lines[lineIndex] = line;
@@ -726,6 +1037,10 @@
       body = replaceOutsideTags(body, /(\(?ngh[iĩ]\)?\s*t[uừ]\s+[^,;\n]+|\bt[uừ]\s+(?:đ[uườ]ng\s+)?[^,;\n]+)/gi, '<span class="diag-inf-source">$1</span>');
     }
 
+    // 5. Làm nổi bật mức độ nặng / nguy kịch / Child-Pugh C / mất bù cho các bệnh lý trọng tâm
+    body = replaceOutsideTags(body, /\b(m[uứ]c\s*đ[oộ]\s*(?:n[aặ]ng|nguy\s*k[iị]ch)|nguy\s*k[iị]ch|Child[\s\-]*Pugh\s*C|suy\s*gan\s*c[aấ]p)\b/gi, '<span class="diag-sev-danger">$1</span>');
+    body = replaceOutsideTags(body, /\b(m[uứ]c\s*đ[oộ]\s*trung\s*b[iì]nh|Child[\s\-]*Pugh\s*B|m[aấ]t\s*b[uù])\b/gi, '<span class="diag-sev-warning">$1</span>');
+
     return lead + body;
   }
 
@@ -762,6 +1077,7 @@
     DENGUE_WARNING_SIGNS,
     DENGUE_SEVERE_TYPES,
     DENGUE_ORGAN_LIST,
+    CORE_DISEASE_OPTIONS,
     normalizeDiagnosisText,
     parseDiagnosis,
     extractDengueOnsetFromDiagnosis,

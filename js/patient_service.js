@@ -336,14 +336,19 @@ class PatientController {
             const isDetailModalOpen = detailModal && detailModal.classList.contains('active');
 
             if (!isStillInlineTyping && !isDetailModalOpen && this.pendingRealtimePatches.length > 0) {
-              const patches = [...this.pendingRealtimePatches];
-              this.pendingRealtimePatches = [];
-              patches.forEach(p => this.applyRealtimePayload(p));
+              this.flushPendingRealtimePatches();
             }
           }, 350);
         }
       });
     }
+  }
+
+  flushPendingRealtimePatches() {
+    if (!this.pendingRealtimePatches || this.pendingRealtimePatches.length === 0) return;
+    const patches = [...this.pendingRealtimePatches];
+    this.pendingRealtimePatches = [];
+    patches.forEach(p => this.applyRealtimePayload(p));
   }
 
   onWorkDayRealtimeUpdate(payload) {
@@ -2467,10 +2472,14 @@ class PatientController {
 
   getAntibioticCoursesInfo(p) {
     if (!p) return [];
+    const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+    if (window.TreatmentEngine?.detectAntibiotics) {
+      return window.TreatmentEngine.detectAntibiotics(p, refIso);
+    }
+
     const list = Array.isArray(p.antibiotic_courses)
       ? p.antibiotic_courses
       : (Array.isArray(p.clinical_dates?.antibiotic_courses) ? p.clinical_dates.antibiotic_courses : []);
-    const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
     const todayDMY = this.formatClinicalIsoToDMY(refIso, false);
 
     return list
@@ -2505,12 +2514,14 @@ class PatientController {
           id: c.id || `abx_${startIso}`,
           name,
           displayName,
+          shortName: displayName,
           startIso,
           startDMY,
           startShort,
           dayNum,
           dayText,
           level,
+          source: 'tracked',
           tooltip
         };
       })
@@ -2596,16 +2607,124 @@ class PatientController {
     const courses = this.getAntibioticCoursesInfo(p);
     if (!courses.length) return '';
     const clsPrefix = context === 'mobile' ? 'card-clinical-pill' : 'med-clinical-pill';
-    const pillsHtml = courses.map(c => `
-      <button type="button" class="${clsPrefix} pill-abx pill-abx-${c.level}"
-        title="${this.escape(c.tooltip)}"
-        onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic')">
-        <span class="pill-ico" aria-hidden="true">💊</span>
-        <span class="pill-main">${this.escape(c.displayName)} <strong>${this.escape(c.dayText)}</strong></span>
-        <span class="pill-sub">(${this.escape(c.startShort)})</span>
-      </button>
-    `).join('');
+    const pillsHtml = courses.map(c => {
+      const labelName = c.shortName || c.displayName;
+      const isAuto = c.source === 'auto';
+      const safeNameArg = String(c.displayName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const safeIsoArg = String(c.startIso || '').replace(/'/g, "\\'");
+      const subHtml = c.startShort
+        ? `<span class="pill-sub">(${this.escape(c.startShort)})</span>`
+        : '';
+      const dayBadgeHtml = (c.dayNum !== null && c.dayNum >= 1)
+        ? `<strong>${this.escape(c.dayText)}</strong>`
+        : `<span class="pill-add-day">+ngày</span>`;
+
+      return `
+        <button type="button" class="${clsPrefix} pill-abx pill-abx-${c.level}${isAuto ? ' pill-abx-auto' : ''}"
+          title="${this.escape(c.tooltip)}"
+          onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'antibiotic', { name: '${safeNameArg}', startIso: '${safeIsoArg}' })">
+          <span class="pill-ico" aria-hidden="true">💊</span>
+          <span class="pill-main">${this.escape(labelName)} ${dayBadgeHtml}</span>
+          ${subHtml}
+        </button>
+      `;
+    }).join('');
     return `<div class="med-abx-day-bar ${context === 'mobile' ? 'is-mobile' : ''}">${pillsHtml}</div>`;
+  }
+
+  renderTreatmentNotesHtml(p, context = 'table') {
+    if (!p || !window.TreatmentEngine?.analyzeTreatmentAlerts) return '';
+    const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+    const { alerts, clsAlerts, toxicityAlerts } = window.TreatmentEngine.analyzeTreatmentAlerts(p, refIso);
+    if (!alerts || alerts.length === 0) return '';
+
+    const hasDanger = alerts.some(a => a.severity === 'danger');
+    const hasWarn = alerts.some(a => a.severity === 'warn');
+    const boxLevel = hasDanger ? 'is-danger' : (hasWarn ? 'is-warn' : 'is-info');
+
+    const countParts = [];
+    if (clsAlerts.length > 0) countParts.push(`${clsAlerts.length} CLS`);
+    if (toxicityAlerts.length > 0) countParts.push(`${toxicityAlerts.length} KS`);
+    const summaryMeta = countParts.join(' · ');
+
+    const maxVisible = context === 'mobile' ? 2 : 3;
+    const hiddenCount = Math.max(0, alerts.length - maxVisible);
+
+    const itemsHtml = alerts.map((a, idx) => {
+      const icon = a.category === 'cls' ? '🧪' : '⚠️';
+      const catLabel = a.category === 'cls' ? 'CLS↔Thuốc' : 'Độc tính KS';
+      const isOverflow = idx >= maxVisible;
+      return `
+        <div class="p-note-item p-note-${a.severity}${isOverflow ? ' is-overflow-item' : ''}">
+          <button type="button" class="p-note-pill"
+            title="${this.escape(a.detail)} (Bấm để xem/ẩn chi tiết)"
+            onclick="event.stopPropagation(); window.patientController.toggleTreatmentNoteDetail(this)">
+            <span class="p-note-ico" aria-hidden="true">${icon}</span>
+            <span class="p-note-text">${this.escape(a.short)}</span>
+          </button>
+          <div class="p-note-detail" hidden>
+            <span class="p-note-cat-tag">${this.escape(catLabel)}</span>
+            <span>${this.escape(a.detail)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const expandBtnHtml = hiddenCount > 0 ? `
+      <button type="button" class="p-notes-toggle-btn"
+        data-hidden-count="${hiddenCount}"
+        onclick="event.stopPropagation(); window.patientController.toggleTreatmentNotesExpand(this)">
+        +${hiddenCount} thêm
+      </button>
+    ` : '';
+
+    return `
+      <div class="med-p-notes ${boxLevel} ${context === 'mobile' ? 'is-mobile' : ''}" onclick="event.stopPropagation()">
+        <div class="med-p-notes-head">
+          <span class="med-micro-badge badge-p-notes ${boxLevel}">Lưu ý</span>
+          <span class="med-p-notes-meta">${this.escape(summaryMeta)}</span>
+          ${expandBtnHtml}
+        </div>
+        <div class="med-p-notes-list">${itemsHtml}</div>
+      </div>
+    `;
+  }
+
+  toggleTreatmentNoteDetail(btnEl) {
+    const item = btnEl?.closest?.('.p-note-item');
+    if (!item) return;
+    const detail = item.querySelector('.p-note-detail');
+    if (!detail) return;
+    const isHidden = detail.hasAttribute('hidden');
+    if (isHidden) {
+      detail.removeAttribute('hidden');
+      item.classList.add('is-detail-open');
+    } else {
+      detail.setAttribute('hidden', '');
+      item.classList.remove('is-detail-open');
+    }
+  }
+
+  toggleTreatmentNotesExpand(btnEl) {
+    const box = btnEl?.closest?.('.med-p-notes');
+    if (!box) return;
+    const expanded = box.classList.toggle('is-expanded');
+    const hiddenCount = btnEl.dataset.hiddenCount || '';
+    btnEl.textContent = expanded ? 'Thu gọn' : `+${hiddenCount} thêm`;
+  }
+
+  refreshRowTreatmentEnhancements(patientId) {
+    const p = this.patientList.find(x => x.id === patientId);
+    const row = document.querySelector(`#patientTableBody tr.patient-row[data-id="${patientId}"]`);
+    if (!p || !row) return;
+    const abxSlot = row.querySelector('.med-abx-slot');
+    if (abxSlot) {
+      abxSlot.innerHTML = this.renderAntibioticBarHtml(p, 'table');
+    }
+    const alertsSlot = row.querySelector('.med-p-alerts-slot');
+    if (alertsSlot) {
+      alertsSlot.innerHTML = this.renderTreatmentNotesHtml(p, 'table');
+    }
   }
 
   // ================= MODAL CHI TIẾT: NGÀY NHẬP VIỆN, SXH DENGUE & KHÁNG SINH =================
@@ -2830,7 +2949,7 @@ class PatientController {
     }
   }
 
-  openClinicalDatePopover(anchorEl, patientId, mode = 'admission') {
+  openClinicalDatePopover(anchorEl, patientId, mode = 'admission', presetAbx = null) {
     this.closeClinicalDatePopover();
     const p = this.patientList.find(item => item.id === patientId);
     if (!p) return;
@@ -2943,9 +3062,37 @@ class PatientController {
         </div>
       `;
     } else if (mode === 'antibiotic') {
-      const courses = Array.isArray(p.antibiotic_courses) && p.antibiotic_courses.length > 0
-        ? p.antibiotic_courses
-        : [{ id: `abx_${Date.now()}`, name: '', start_date: todayIso }];
+      const existingCourses = Array.isArray(p.antibiotic_courses) && p.antibiotic_courses.length > 0
+        ? p.antibiotic_courses.map(c => ({ ...c }))
+        : [];
+      let courses = [...existingCourses];
+
+      // Nếu bấm vào pill KS tự nhận diện chưa được ghim trong antibiotic_courses, tự thêm sẵn dòng để lưu 1 chạm
+      if (presetAbx && presetAbx.name) {
+        const normTarget = (presetAbx.name || '').trim().toLowerCase();
+        const alreadyIn = courses.some(c => (c.name || '').trim().toLowerCase() === normTarget);
+        if (!alreadyIn) {
+          courses.push({
+            id: `abx_${Date.now()}_preset`,
+            name: presetAbx.name,
+            start_date: presetAbx.startIso || todayIso
+          });
+        }
+      } else if (courses.length === 0) {
+        // Nếu chưa có KS nào được ghim, tự động gợi ý các KS đang nhận diện trong Y lệnh
+        const detected = this.getAntibioticCoursesInfo(p);
+        if (detected.length > 0) {
+          courses = detected.map((d, i) => ({
+            id: `abx_${Date.now()}_${i}`,
+            name: d.displayName || '',
+            start_date: d.startIso || todayIso
+          }));
+        }
+      }
+
+      if (courses.length === 0) {
+        courses = [{ id: `abx_${Date.now()}`, name: '', start_date: todayIso }];
+      }
       const rowsHtml = courses.map((c, idx) => this._buildPopoverAbxRowHtml(c, idx)).join('');
       pop.innerHTML = `
         <div class="cdp-header">
@@ -3354,6 +3501,30 @@ class PatientController {
           <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.applyDiagnosisFixFromPopover('dengue_organ', {})">Cập nhật</button>
         </div>
       `;
+    } else if (DE.CORE_DISEASE_OPTIONS && DE.CORE_DISEASE_OPTIONS[fixType]) {
+      const cfg = DE.CORE_DISEASE_OPTIONS[fixType];
+      const btns = cfg.options.map(opt => `
+        <button type="button" class="dfp-chip-btn"
+          onclick="window.patientController.applyDiagnosisFixFromPopover('${this.escape(fixType)}', { value: '${this.escape(opt)}' })">
+          ${this.escape(opt)}
+        </button>
+      `).join('');
+
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span class="cdp-title">${this.escape(cfg.title)}</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="cdp-body">
+          <div class="dfp-chip-grid">${btns}</div>
+          <div class="dfp-custom-row">
+            <input type="text" id="dfpCustomCoreVal" class="form-control cdp-input" placeholder="${this.escape(cfg.placeholder || 'Hoặc gõ nội dung khác...')}"
+              onkeydown="if(event.key==='Enter'){event.preventDefault(); window.patientController.applyDiagnosisFixFromPopover('${this.escape(fixType)}', { custom: true });}">
+            <button type="button" class="btn btn-primary btn-sm"
+              onclick="window.patientController.applyDiagnosisFixFromPopover('${this.escape(fixType)}', { custom: true })">Chèn</button>
+          </div>
+        </div>
+      `;
     }
 
     document.body.appendChild(pop);
@@ -3408,6 +3579,12 @@ class PatientController {
       if (customOrg) organs.push(customOrg);
       if (organs.length === 0) return;
       payload = { organs };
+    } else if (window.DiagnosisEngine.CORE_DISEASE_OPTIONS?.[fixType]) {
+      const val = opts.custom
+        ? (document.getElementById('dfpCustomCoreVal')?.value || '').trim()
+        : String(opts.value || '').trim();
+      if (!val) return;
+      payload = { value: val };
     }
 
     this.closeDiagnosisFixPopover();
@@ -3490,6 +3667,11 @@ class PatientController {
           <div class="diag-help-sub">– Không ghi gì: tự hiểu không DHCB</div>
           <div class="diag-help-sub">– <code>có DHCB (...)</code>: có dấu hiệu cảnh báo</div>
           <div class="diag-help-sub">– <code>nặng</code>: rõ thể (thể sốc, thể suy tạng [tạng gì], thể xuất huyết nặng)</div>
+          <div>• <code>VP</code> / <code>VPCD</code> / <code>VPBV</code> → rõ phân loại &amp; mức độ</div>
+          <div>• <code>VGC</code> → rõ căn nguyên · <code>XG</code> → rõ Child-Pugh &amp; nguyên nhân</div>
+          <div>• <code>VMN</code> → rõ căn nguyên · <code>VMTB</code> → rõ vị trí giải phẫu</div>
+          <div>• <code>COPD đợt cấp</code> / <code>Cơn hen</code> → rõ mức độ (bệnh nền ổn định không nhắc)</div>
+          <div>• <strong>Bệnh nền cần chú ý:</strong> <code>CKD</code> (rõ G1–G5) · <code>Suy tim</code> (NYHA/EF) · <code>VGB mạn</code> (điều trị) · <code>Cơn THA</code> · <code>DKA/HHS/Hạ ĐH</code></div>
         </div>
       </div>
     `;
@@ -3566,6 +3748,8 @@ class PatientController {
   // ==============================================================================
   async changeReportDate(targetDateStr) {
     if (!targetDateStr) return;
+    // Đẩy hết các thay đổi đang gõ dở (debounce) của ngày hiện tại trước khi đổi sang ngày khác
+    await this.flushPendingAutoSaves();
     const todayDMY = this.getTodayDMY();
     const todayIso = this.getTodayIso();
 
@@ -4674,6 +4858,9 @@ class PatientController {
       }
       if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh' || field === 'nam_sinh_tuoi') {
         this.refreshRowDiagnosisMetrics(patientId);
+      }
+      if (field === 'y_lenh' || field === 'them_thuoc' || field === 'cls_hien_co' || field === 'chan_doan' || field === 'nam_sinh_tuoi' || field === 'kham_lam_sang') {
+        this.refreshRowTreatmentEnhancements(patientId);
       }
 
       this.patientList[idx].updated_at = new Date().toISOString();
@@ -9382,7 +9569,7 @@ class PatientController {
         <!-- CỘT 2: HÀNH CHÍNH (P/G, HỌ TÊN, NS, NGÀY NHẬP VIỆN) -->
         <td class="col-admin" style="border-left: 3.5px solid ${roomTheme.accent};">
           <div class="med-admin-cell">
-            <span class="med-admin-room" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};" title="Buồng - Giường">${this.escape(p.phong_giuong || 'Chưa xếp')}</span>
+            <span class="med-admin-room" style="--room-bg: ${roomTheme.bg}; --room-text: ${roomTheme.text}; --room-border: ${roomTheme.border}; --room-dark-bg: ${roomTheme.darkBg || 'rgba(12, 74, 110, 0.35)'}; --room-dark-text: ${roomTheme.darkText || '#7dd3fc'}; --room-dark-border: ${roomTheme.darkBorder || roomTheme.accent}; background: var(--room-bg); color: var(--room-text); border-color: var(--room-border);" title="Buồng - Giường">${this.escape(p.phong_giuong || 'Chưa xếp')}</span>
             <span class="med-admin-name" title="Họ và tên người bệnh">${this.escape(p.ten || '')}</span>
             <span class="med-admin-age" title="Năm sinh / Tuổi">${this.escape(p.nam_sinh_tuoi || '')}</span>
             ${this.renderAdminAdmissionHtml(p)}
@@ -9521,7 +9708,7 @@ class PatientController {
                    oninput="window.patientController.handleCellInput('${p.id}', 'y_lenh', window.patientController.getClinicalCellContent(this), this)"
                    onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'y_lenh', this)"
                    onblur="window.patientController.handleCellBlur('${p.id}', 'y_lenh', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.y_lenh || '')}</div>
-              ${this.renderAntibioticBarHtml(p, 'table')}
+              <div class="med-abx-slot">${this.renderAntibioticBarHtml(p, 'table')}</div>
             </div>
             <div class="med-tier-divider"></div>
             <div class="med-tier tier-rx ${p.them_thuoc ? 'has-content' : 'is-empty-tier'}" onclick="this.querySelector('.med-cell-editor')?.focus()">
@@ -9544,6 +9731,7 @@ class PatientController {
                    onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'them_thuoc', this)"
                    onblur="window.patientController.handleCellBlur('${p.id}', 'them_thuoc', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.them_thuoc || '')}</div>
             </div>
+            <div class="med-p-alerts-slot no-print">${this.renderTreatmentNotesHtml(p, 'table')}</div>
           </div>
         </td>
 
@@ -9705,6 +9893,7 @@ class PatientController {
       const dengueBarHtml = this.renderDengueDayBarHtml(p, 'mobile');
       const metricsFooterHtml = this.renderDiagnosisMetricsFooter(p, false);
       const abxBarHtml = this.renderAntibioticBarHtml(p, 'mobile');
+      const treatmentNotesHtml = this.renderTreatmentNotesHtml(p, 'mobile');
 
       const hasUrgentStrips = Boolean(p.cls_can_lam || p.them_thuoc || p.handover_issues || p.handover_actions);
       const stayLabel = (adm && adm.stayDays >= 1) ? `Ngày điều trị thứ ${adm.stayDays}` : 'Xem chi tiết hồ sơ';
@@ -9718,7 +9907,7 @@ class PatientController {
         <!-- HEADER THẺ: BUỒNG GIƯỜNG, METADATA & TRẠNG THÁI -->
         <div class="card-header" onclick="window.patientController.openPatientDetailModal('${p.id}')">
           <div class="card-header-left">
-            <div class="card-room-badge" style="background: ${roomTheme.bg}; color: ${roomTheme.text}; border-color: ${roomTheme.border};">
+            <div class="card-room-badge" style="--room-bg: ${roomTheme.bg}; --room-text: ${roomTheme.text}; --room-border: ${roomTheme.border}; --room-dark-bg: ${roomTheme.darkBg || 'rgba(12, 74, 110, 0.35)'}; --room-dark-text: ${roomTheme.darkText || '#7dd3fc'}; --room-dark-border: ${roomTheme.darkBorder || roomTheme.accent}; background: var(--room-bg); color: var(--room-text); border-color: var(--room-border);">
               <span class="card-room-dot" style="background: ${roomTheme.accent};"></span>
               <span>${this.escape(p.phong_giuong || 'Chưa xếp phòng')}</span>
             </div>
@@ -9773,6 +9962,7 @@ class PatientController {
               <div class="card-col-body">
                 <div class="card-yl-line">${this.formatClinicalDisplay(p.y_lenh || '—')}</div>
                 ${abxBarHtml ? `<div class="card-abx-wrap">${abxBarHtml}</div>` : ''}
+                ${treatmentNotesHtml ? `<div class="card-p-notes-wrap">${treatmentNotesHtml}</div>` : ''}
               </div>
             </div>
           </div>
@@ -10166,15 +10356,15 @@ class PatientController {
 
   savePatientFromDetailModal() {
     this.syncAllTextareasFromModalRichEditors();
-    const id = document.getElementById('editPatientId').value;
+    const id = document.getElementById('editPatientId')?.value || '';
 
-    let cdVal = document.getElementById('editDiagnosis').value.trim();
-    let trieuChungVal = document.getElementById('editTrieuChung') ? document.getElementById('editTrieuChung').value.trim() : '';
-    let khamLsVal = document.getElementById('editKhamLamSang') ? document.getElementById('editKhamLamSang').value.trim() : '';
-    let clsHcVal = document.getElementById('editClsHienCo') ? document.getElementById('editClsHienCo').value.trim() : '';
-    let clsClVal = document.getElementById('editClsCanLam') ? document.getElementById('editClsCanLam').value.trim() : '';
-    let ylVal = document.getElementById('editOrders').value.trim();
-    let themThuocVal = document.getElementById('editThemThuoc') ? document.getElementById('editThemThuoc').value.trim() : '';
+    let cdVal = (document.getElementById('editDiagnosis')?.value || '').trim();
+    let trieuChungVal = (document.getElementById('editTrieuChung')?.value || '').trim();
+    let khamLsVal = (document.getElementById('editKhamLamSang')?.value || '').trim();
+    let clsHcVal = (document.getElementById('editClsHienCo')?.value || '').trim();
+    let clsClVal = (document.getElementById('editClsCanLam')?.value || '').trim();
+    let ylVal = (document.getElementById('editOrders')?.value || '').trim();
+    let themThuocVal = (document.getElementById('editThemThuoc')?.value || '').trim();
 
     if (CONFIG.expandMedicalText) {
       cdVal = CONFIG.expandMedicalText(cdVal);
@@ -10212,7 +10402,7 @@ class PatientController {
     const formattedAgeYear = this.formatBirthYearAge(rawAgeYear);
     if (ageYearInput && formattedAgeYear) ageYearInput.value = formattedAgeYear;
 
-    const selectedStatus = document.getElementById('editHandoverStatus').value;
+    const selectedStatus = document.getElementById('editHandoverStatus')?.value || CONFIG.HANDOVER_STATUS.NONE;
     let finalStatus = selectedStatus;
 
     // Tự động chuyển đổi sang "Chờ thực hiện" nếu có CLS cần làm hoặc Thêm thuốc mà trạng thái đang là Ổn định hoặc Đã xong
@@ -10250,8 +10440,8 @@ class PatientController {
     }
 
     const updateData = {
-      phong_giuong: this.cleanRoomBedString(document.getElementById('editRoomBed').value.trim()),
-      ten: document.getElementById('editFullName').value.trim(),
+      phong_giuong: this.cleanRoomBedString((document.getElementById('editRoomBed')?.value || '').trim()),
+      ten: (document.getElementById('editFullName')?.value || '').trim(),
       nam_sinh_tuoi: formattedAgeYear,
       ngay_nhap_vien: admitDateVal,
       can_nang: weightVal,
@@ -10270,8 +10460,8 @@ class PatientController {
       y_lenh: ylVal,
       them_thuoc: themThuocVal,
       handover_status: finalStatus,
-      handover_issues: document.getElementById('editHandoverIssues').value.trim(),
-      handover_actions: document.getElementById('editHandoverActions').value.trim()
+      handover_issues: (document.getElementById('editHandoverIssues')?.value || '').trim(),
+      handover_actions: (document.getElementById('editHandoverActions')?.value || '').trim()
     };
 
     if (docVal && !updateData.handover_by) {

@@ -86,37 +86,37 @@ create index if not exists idx_department_settings_updated_at
   on public.department_settings (updated_at desc);
 
 -- ==============================================================================
--- 4. TỐI ƯU RLS POLICIES (bỏ auth.role() deprecated, bọc (select auth.uid()) InitPlan)
+-- 4. TỐI ƯU RLS POLICIES (bỏ auth.role() deprecated, bọc (select auth.uid()) InitPlan, chặn anonymous)
 -- ==============================================================================
 drop policy if exists "Profiles authenticated policy" on public.profiles;
 create policy "Profiles authenticated policy" on public.profiles
   for all to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Work days authenticated policy" on public.work_days;
 create policy "Work days authenticated policy" on public.work_days
   for all to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Patients authenticated policy" on public.patients;
 create policy "Patients authenticated policy" on public.patients
   for all to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Handover logs authenticated policy" on public.handover_logs;
 create policy "Handover logs authenticated policy" on public.handover_logs
   for all to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 drop policy if exists "Department settings authenticated policy" on public.department_settings;
 create policy "Department settings authenticated policy" on public.department_settings
   for all to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()->>'is_anonymous')::boolean, false) = false);
 
 -- ==============================================================================
 -- 5. CỐ ĐỊNH search_path CHO TRIGGER & BẢO VỆ auth.uid() TRONG SECURITY DEFINER
