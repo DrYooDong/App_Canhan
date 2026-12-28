@@ -1440,6 +1440,46 @@
     return { total, measured, hasSingle3, selections, sources };
   }
 
+  function getDengueDayNumber(patient) {
+    if (!patient) return null;
+    const onsetIso = String(patient.dengue_onset_date || patient.clinical_dates?.dengue_onset_date || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(onsetIso)) {
+      let refIso = '';
+      if (typeof window !== 'undefined' && window.patientController?.currentDate) {
+        const rawRef = String(window.patientController.currentDate).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawRef)) refIso = rawRef;
+      }
+      if (!refIso) {
+        const now = new Date();
+        refIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      }
+      const [y1, m1, d1] = onsetIso.split('-').map(Number);
+      const [y2, m2, d2] = refIso.split('-').map(Number);
+      const t1 = Date.UTC(y1, m1 - 1, d1);
+      const t2 = Date.UTC(y2, m2 - 1, d2);
+      const diff = Math.round((t2 - t1) / 86400000) + 1;
+      if (Number.isFinite(diff) && diff >= 1) return diff;
+    }
+
+    const rawDiag = stripHtmlPreserveNumbers(patient.chan_doan || '');
+    if (!rawDiag) return null;
+    if (typeof window !== 'undefined' && window.DiagnosisEngine?.parseDiagnosis) {
+      const parsed = window.DiagnosisEngine.parseDiagnosis(rawDiag);
+      if (parsed?.dengueEntry?.dengue?.dayNum >= 1) {
+        return parsed.dengueEntry.dengue.dayNum;
+      }
+    }
+    const diagFolded = foldVietnamese(rawDiag);
+    if (/sot xuat huyet|dengue|\bsxhd?\b/.test(diagFolded)) {
+      const m = rawDiag.match(/(?:(?:đ[aầ]u|gi[uữ]a|cu[oố]i)\s+)?\b(?:N|ng[aà]y)\s*(\d{1,2})\b/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n >= 1 && n <= 30) return n;
+      }
+    }
+    return null;
+  }
+
   function computeMetrics(patient) {
     if (!patient) return [];
     const series = extractClsSeries(patient.cls_hien_co || '', {
@@ -1449,6 +1489,47 @@
     const age = parseAgeNumber(patient.nam_sinh_tuoi || '');
     const diagFolded = foldVietnamese(patient.chan_doan || '');
     const metrics = [];
+
+    // 0. DDIS (Dengue Dual Infection Score — See et al., 2013) cho SXH Dengue từ N5 trở đi
+    const isDengueDiag = Boolean(patient.dengue_onset_date || patient.clinical_dates?.dengue_onset_date) ||
+      /sot xuat huyet|dengue|\bsxhd?\b/.test(diagFolded);
+    const dengueDayNum = isDengueDiag ? getDengueDayNumber(patient) : null;
+    if (isDengueDiag && dengueDayNum !== null && dengueDayNum >= 5) {
+      const dHr = vitals.hr;
+      const dWbc = series.wbc?.length ? series.wbc[series.wbc.length - 1] : undefined;
+      const dHct = series.hct?.length ? series.hct[series.hct.length - 1] : undefined;
+      const dNa = series.na?.length ? series.na[series.na.length - 1] : undefined;
+      const dUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
+
+      let measured = 0;
+      let ddisScore = 0;
+      const hits = [];
+      const missing = [];
+
+      if (dHr !== undefined) { measured++; if (dHr >= 90) { ddisScore++; hits.push(`Mạch ${dHr}`); } } else missing.push('Mạch');
+      if (dWbc !== undefined) { measured++; if (dWbc >= 6) { ddisScore++; hits.push(`WBC ${dWbc}`); } } else missing.push('WBC');
+      if (dHct !== undefined) { measured++; if (dHct < 40) { ddisScore++; hits.push(`Hct ${dHct}%`); } } else missing.push('Hct');
+      if (dNa !== undefined) { measured++; if (dNa < 135) { ddisScore++; hits.push(`Na ${dNa}`); } } else missing.push('Na');
+      if (dUre !== undefined) { measured++; if (dUre >= 5) { ddisScore++; hits.push(`Ure ${dUre}`); } } else missing.push('Ure');
+
+      if (measured >= 3) {
+        const level = ddisScore >= 4 ? 'danger' : (ddisScore === 3 ? 'warn' : 'ok');
+        const partialMark = measured < 5 ? '*' : '';
+        const riskText = ddisScore >= 4
+          ? 'Nguy cơ cao đồng nhiễm vi khuẩn (Sp ~94–95%)'
+          : (ddisScore === 3
+            ? 'Lưu ý đồng nhiễm vi khuẩn (Sn 61%, Sp 83%)'
+            : 'Nguy cơ đồng nhiễm vi khuẩn thấp');
+        metrics.push({
+          key: 'ddis',
+          toolId: 'tool_ddis',
+          short: `DDIS ${ddisScore}/5${partialMark}`,
+          note: `DDIS ${ddisScore}/5${partialMark} (N${dengueDayNum}${hits.length ? `: ${hits.join(', ')}` : ''})`,
+          level,
+          tooltip: `Dengue Dual Infection Score (See et al.) — SXHD N${dengueDayNum}: ${ddisScore}/5 điểm (${measured}/5 thông số). ${riskText}.${hits.length ? ` Tiêu chí (+): ${hits.join(', ')}.` : ''}${missing.length ? ` Thiếu: ${missing.join(', ')}.` : ''}`
+        });
+      }
+    }
 
     // 1. ΔHct (Cô đặc máu Dengue hoặc cảnh báo tụt Hct xuất huyết nội)
     if (series.hct && series.hct.length >= 2) {
@@ -2275,8 +2356,17 @@
     }
 
     // 2. Sốt xuất huyết Dengue (SXH)
-    const isDengue = hasDengueDate || /sot xuat huyet|dengue|\bsxh\b/.test(diagFolded);
+    const isDengue = hasDengueDate || /sot xuat huyet|dengue|\bsxhd?\b/.test(diagFolded);
     if (isDengue) {
+      const dengueDay = getDengueDayNumber(patient);
+      if (dengueDay !== null && dengueDay >= 5) {
+        addSuggestion(
+          'tool_ddis',
+          'DDIS (N≥5)',
+          `SXH Dengue N${dengueDay} (≥ N5) — Bấm đánh giá thang điểm DDIS (See et al.) tầm soát đồng nhiễm vi khuẩn`,
+          ['ddis']
+        );
+      }
       addSuggestion('tool_dengue_classify', 'Phân tầng SXH', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở checklist phân tầng Bộ Y tế');
       addSuggestion('tool_hct_concentrate', 'ΔHct · ΔPLT', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở công cụ tính cô đặc máu ΔHct & ΔPLT', ['delta_hct', 'delta_plt']);
       addSuggestion('tool_dengue_fluid', 'Bù dịch SXH', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở tính tốc độ dịch truyền theo phác đồ BYT');
@@ -2575,6 +2665,7 @@
     computeSofaBreakdown,
     computeNews2FromVitals,
     computeMetrics,
+    getDengueDayNumber,
     suggestToolsForDiagnosis,
     computeVitalScoreSummary,
     getCustomAliases: () => [...customAliases],

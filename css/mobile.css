@@ -53,10 +53,11 @@ body.view-table .mobile-cards-view {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   background: rgba(15, 23, 42, 0.6);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  z-index: 1000;
+  z-index: var(--z-modal, 1000);
   overflow: hidden;
 }
 .modal-overlay.active {
@@ -100,16 +101,16 @@ body.view-table .mobile-cards-view {
 }
 
 .mobile-patient-card.card-critical {
-  border-color: #fca5a5;
-  background: linear-gradient(180deg, #fffafa 0%, #ffffff 36%);
+  border-color: var(--critical-border, #fca5a5);
+  background: var(--card-critical-tint, linear-gradient(180deg, #fffafa 0%, #ffffff 36%));
 }
 .mobile-patient-card.card-critical::before {
   background: linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
 }
 
 .mobile-patient-card.card-pending {
-  border-color: #fcd34d;
-  background: linear-gradient(180deg, #fffdf5 0%, #ffffff 36%);
+  border-color: var(--pending-border, #fcd34d);
+  background: var(--card-pending-tint, linear-gradient(180deg, #fffdf5 0%, #ffffff 36%));
 }
 .mobile-patient-card.card-pending::before {
   background: linear-gradient(90deg, #d97706 0%, #f59e0b 100%);
@@ -162,9 +163,9 @@ body.view-table .mobile-cards-view {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  color: #1e293b;
+  background: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-dark, #cbd5e1);
+  color: var(--text-main, #1e293b);
   font-weight: 800;
   padding: 3px 9px;
   border-radius: 7px;
@@ -195,49 +196,49 @@ body.view-table .mobile-cards-view {
 }
 
 .card-status-pill.status-critical {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background: var(--critical-bg, #fef2f2);
+  color: var(--critical-text, #b91c1c);
+  border: 1px solid var(--critical-border, #fecaca);
 }
 .card-status-pill.status-critical .card-status-dot {
-  background: #dc2626;
+  background: var(--critical-badge, #dc2626);
   box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22);
 }
 
 .card-status-pill.status-pending {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--pending-bg, #fffbeb);
+  color: var(--pending-text, #b45309);
+  border: 1px solid var(--pending-border, #fde68a);
 }
 
 .card-status-pill.status-note {
-  background: #f5f3ff;
-  color: #6d28d9;
-  border: 1px solid #ddd6fe;
+  background: var(--note-bg, #f5f3ff);
+  color: var(--note-text, #6d28d9);
+  border: 1px solid var(--note-border, #ddd6fe);
 }
 
 .card-status-pill.status-waiting-cls {
-  background: #f0f9ff;
-  color: #0369a1;
-  border: 1px solid #bae6fd;
+  background: var(--waiting-bg, #f0f9ff);
+  color: var(--waiting-text, #0369a1);
+  border: 1px solid var(--waiting-border, #bae6fd);
 }
 
 .card-status-pill.status-discharged {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #cbd5e1;
+  background: var(--discharged-bg, #f1f5f9);
+  color: var(--discharged-text, #475569);
+  border: 1px solid var(--discharged-border, #cbd5e1);
 }
 
 .card-status-pill.status-resolved {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
+  background: var(--stable-bg, #ecfdf5);
+  color: var(--stable-text, #047857);
+  border: 1px solid var(--stable-border, #a7f3d0);
 }
 
 .card-status-pill.status-none {
-  background: #f8fafc;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  background: var(--bg-subtle, #f8fafc);
+  color: var(--text-muted, #475569);
+  border: 1px solid var(--border, #e2e8f0);
 }
 
 /* Thân thẻ phẳng sạch */
@@ -257,13 +258,13 @@ body.view-table .mobile-cards-view {
   align-items: baseline;
   gap: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-light, #f1f5f9);
 }
 
 .patient-name {
   font-size: 15.5px;
   font-weight: 800;
-  color: #0f172a;
+  color: var(--text-main, #0f172a);
   text-transform: uppercase;
   line-height: 1.3;
   margin: 0;
@@ -273,7 +274,7 @@ body.view-table .mobile-cards-view {
 
 .patient-age {
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--text-dim, #64748b);
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -291,13 +292,13 @@ body.view-table .mobile-cards-view {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  color: #64748b;
+  color: var(--text-dim, #64748b);
 }
 
 .card-diagnosis-text {
   font-size: 13px;
   font-weight: 500;
-  color: #0f172a;
+  color: var(--text-main, #0f172a);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
@@ -324,18 +325,18 @@ body.view-table .mobile-cards-view {
   align-items: baseline;
   gap: 6px;
   padding: 5px 8px;
-  background: #faf5ff;
+  background: var(--card-s-bg, #faf5ff);
   border-left: 2.5px solid #a855f7;
   border-radius: 0 6px 6px 0;
   font-size: 12px;
   line-height: 1.38;
-  color: #3b0764;
+  color: var(--card-s-text, #3b0764);
 }
 
 .card-s-tag {
   font-weight: 800;
   font-size: 10.5px;
-  color: #7e22ce;
+  color: var(--card-s-tag, #7e22ce);
   flex-shrink: 0;
 }
 
@@ -1253,16 +1254,21 @@ body.view-table .mobile-cards-view {
   .mobile-summary-item {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     padding: 4px 8px;
     border-radius: 6px;
     font-size: 11px;
     font-weight: 600;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    color: #334155;
+    background: var(--bg-subtle, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    color: var(--text-secondary, #334155);
     white-space: nowrap;
     flex-shrink: 0;
+  }
+
+  .mobile-summary-item svg {
+    flex-shrink: 0;
+    opacity: 0.85;
   }
 
   .mobile-summary-item strong, .mobile-summary-item span {
@@ -1271,21 +1277,21 @@ body.view-table .mobile-cards-view {
 
   .mobile-date-chip {
     cursor: pointer;
-    background: #ffffff;
-    border-color: #cbd5e1;
+    background: var(--bg-surface, #ffffff);
+    border-color: var(--border-dark, #cbd5e1);
     font-family: inherit;
   }
 
   .mobile-summary-item.item-critical {
-    background: #fef2f2;
-    border-color: #fecaca;
-    color: #991b1b;
+    background: var(--critical-bg, #fef2f2);
+    border-color: var(--critical-border, #fecaca);
+    color: var(--critical-text, #991b1b);
   }
 
   .mobile-summary-item.item-pending {
-    background: #fffbeb;
-    border-color: #fde68a;
-    color: #92400e;
+    background: var(--pending-bg, #fffbeb);
+    border-color: var(--pending-border, #fde68a);
+    color: var(--pending-text, #92400e);
   }
 
   /* 4. CHIP LỌC BUỒNG BỆNH CUỘN NGANG */
@@ -1580,13 +1586,13 @@ body.view-table .mobile-cards-view {
     white-space: nowrap;
   }
 
-  /* 8. FIXED BOTTOM NAVIGATION BAR (5 NÚT ICON-ONLY TIỆN LỢI TRÊN MOBILE) */
+  /* 8. FIXED BOTTOM NAVIGATION BAR (5 NÚT ICON + NHÃN NGẮN TIỆN LỢI TRÊN MOBILE) */
   .bottom-nav-bar {
     position: fixed;
     bottom: 0;
     left: 0;
     width: 100vw;
-    height: calc(54px + env(safe-area-inset-bottom, 0px));
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
     background: var(--bg-glass);
     backdrop-filter: blur(14px);
@@ -1595,31 +1601,41 @@ body.view-table .mobile-cards-view {
     display: flex;
     justify-content: space-around;
     align-items: center;
-    z-index: 999;
+    z-index: var(--z-bottom-nav, 990);
     box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.07);
   }
 
   .bottom-nav-item {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 2px;
     background: none;
     border: none;
-    color: #64748b;
+    color: var(--text-dim, #64748b);
     cursor: pointer;
     flex: 1;
     height: 100%;
-    transition: all 0.16s ease;
+    transition: color 0.16s ease, transform 0.16s ease;
     touch-action: manipulation;
-    padding: 0;
+    padding: 4px 2px;
   }
 
   .bottom-nav-item .nav-icon {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     stroke-width: 2.1;
     transition: transform 0.16s ease;
+  }
+
+  .bottom-nav-item .nav-label {
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.1px;
+    white-space: nowrap;
   }
 
   .bottom-nav-item.active {
@@ -1629,15 +1645,15 @@ body.view-table .mobile-cards-view {
   .bottom-nav-item.active::after {
     content: "";
     position: absolute;
-    bottom: 6px;
-    width: 16px;
-    height: 3px;
-    border-radius: 999px;
+    top: 0;
+    width: 24px;
+    height: 2.5px;
+    border-radius: 0 0 999px 999px;
     background: var(--primary-accent);
   }
 
   .bottom-nav-item.active .nav-icon {
-    transform: scale(1.08);
+    transform: translateY(-1px);
   }
 
   /* Nút Thêm NB nổi bật giữa thanh Bottom Bar */
@@ -1983,8 +1999,8 @@ body.dark-theme .trend-box-alert {
   }
 
   .mobile-btn-action {
-    min-width: 38px;
-    height: 38px;
+    min-width: 40px;
+    height: 40px;
     padding: 0 9px;
     border-radius: 9px;
     border-color: var(--border-dark);
@@ -1995,14 +2011,14 @@ body.dark-theme .trend-box-alert {
   }
 
   .mobile-btn-lock {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
   }
 
   .mobile-doc-pill {
-    height: 38px;
-    padding: 0 9px 0 5px;
-    border-radius: 19px;
+    height: 40px;
+    padding: 0 10px 0 5px;
+    border-radius: 20px;
   }
 
   /* Prevent iOS Safari auto-zoom on input focus (>= 16px) */
@@ -2014,13 +2030,19 @@ body.dark-theme .trend-box-alert {
     font-size: 16px;
   }
 
+  .mobile-search-wrapper .btn-clear-search {
+    width: 28px;
+    height: 28px;
+    right: 5px;
+  }
+
   .btn-mobile-excel {
-    min-width: 42px;
-    min-height: 42px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .bottom-nav-bar {
-    height: calc(58px + env(safe-area-inset-bottom, 0px));
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
   }
 
   .bottom-nav-item {

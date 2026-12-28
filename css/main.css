@@ -38,6 +38,41 @@
   --stable-border: #a7f3d0;
   --stable-text: #047857;
 
+  /* Note / Observation */
+  --note-bg: #f5f3ff;
+  --note-border: #ddd6fe;
+  --note-text: #6d28d9;
+
+  /* Waiting CLS / In Progress */
+  --waiting-bg: #f0f9ff;
+  --waiting-border: #bae6fd;
+  --waiting-text: #0369a1;
+
+  /* Discharged / Archived */
+  --discharged-bg: #f1f5f9;
+  --discharged-border: #cbd5e1;
+  --discharged-text: #475569;
+
+  /* Subtle Card Tints */
+  --card-critical-tint: linear-gradient(180deg, #fffafa 0%, #ffffff 36%);
+  --card-pending-tint: linear-gradient(180deg, #fffdf5 0%, #ffffff 36%);
+  --card-s-bg: #faf5ff;
+  --card-s-text: #3b0764;
+  --card-s-tag: #7e22ce;
+
+  /* 3.5. UNIFIED Z-INDEX SCALE */
+  --z-sticky: 10;
+  --z-dropdown: 700;
+  --z-bottom-nav: 990;
+  --z-modal: 1000;
+  --z-modal-nested: 1060;
+  --z-tooltip: 1200;
+  --z-floating-toolbar: 2500;
+  --z-skip-link: 3000;
+  --z-toast: 12050;
+  --z-context-menu: 20000;
+  --z-login-gate: 99999;
+
   /* 4. NEUTRAL GRAYS & SURFACES (WCAG AA/AAA Contrast Calibrated) */
   --bg-app: #f1f5f9;
   --bg-surface: #ffffff;
@@ -4994,6 +5029,24 @@ body.dark-theme {
   --stable-bg: #09261a;
   --stable-border: #135539;
   --stable-text: #4ade80;
+
+  --note-bg: #1e1633;
+  --note-border: #4c2e85;
+  --note-text: #c4b5fd;
+
+  --waiting-bg: #0c233b;
+  --waiting-border: #1d4e78;
+  --waiting-text: #7dd3fc;
+
+  --discharged-bg: #162238;
+  --discharged-border: #2a3e61;
+  --discharged-text: #94a3b8;
+
+  --card-critical-tint: linear-gradient(180deg, rgba(239, 68, 68, 0.14) 0%, #0f192c 38%);
+  --card-pending-tint: linear-gradient(180deg, rgba(245, 158, 11, 0.12) 0%, #0f192c 38%);
+  --card-s-bg: rgba(168, 85, 247, 0.12);
+  --card-s-text: #e9d5ff;
+  --card-s-tag: #c084fc;
 
   /* Deep Night Shadows */
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -11758,17 +11811,71 @@ body.dark-theme .empty-banner-icon.empty-banner-svg {
 
 .med-a-metrics-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 5px;
-  flex-wrap: wrap;
-  margin-top: 5px;
-  padding-top: 4px;
+  margin-top: 6px;
+  padding-top: 5px;
   border-top: 1px dashed var(--border);
 }
 
-.med-a-metrics-pills {
+.med-a-metrics-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.med-a-metrics-group + .med-a-metrics-group {
+  padding-top: 5px;
+  border-top: 1px dotted var(--border);
+}
+
+.med-a-metrics-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 16px;
+}
+
+.med-a-metrics-group-label {
   display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  user-select: none;
+}
+
+.med-a-metrics-group-label::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.med-a-metrics-group-label.is-scores {
+  color: #4f46e5;
+}
+
+.med-a-metrics-group-label.is-scores::before {
+  background: #6366f1;
+}
+
+.med-a-metrics-group-label.is-indices {
+  color: #0369a1;
+}
+
+.med-a-metrics-group-label.is-indices::before {
+  background: #0ea5e9;
+}
+
+.med-a-metrics-pills {
+  display: flex;
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
@@ -11957,6 +12064,26 @@ body.dark-theme .btn-a-pin-metrics {
 body.dark-theme .btn-a-pin-metrics:hover {
   background: #38bdf8;
   color: #0f172a;
+}
+
+body.dark-theme .med-a-metrics-group + .med-a-metrics-group {
+  border-top-color: #334155;
+}
+
+body.dark-theme .med-a-metrics-group-label.is-scores {
+  color: #a5b4fc;
+}
+
+body.dark-theme .med-a-metrics-group-label.is-scores::before {
+  background: #818cf8;
+}
+
+body.dark-theme .med-a-metrics-group-label.is-indices {
+  color: #7dd3fc;
+}
+
+body.dark-theme .med-a-metrics-group-label.is-indices::before {
+  background: #38bdf8;
 }
 
 body.dark-theme .modal-a-metrics-slot .med-a-metrics-bar {
@@ -14507,6 +14634,141 @@ body.dark-theme .room-stat-pill.stat-waiting {
   border-color: rgba(56, 189, 248, 0.36);
 }
 
+/* ==============================================================================
+   10. 2026 UI/UX POLISH: DESKTOP SLIDE-OVER DRAWER, SOAP QUICK-JUMP & QUIET UI
+   ============================================================================== */
+.modal-title-with-svg {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-title-with-svg svg {
+  color: var(--primary-accent);
+  flex-shrink: 0;
+}
+
+.modal-soap-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Sticky S-O-A-P Quick-Jump Bar inside Patient Detail Modal */
+.modal-quick-jump-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.modal-quick-jump-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.quick-jump-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.quick-jump-chip:hover {
+  border-color: var(--primary-accent);
+  color: var(--primary-accent);
+  background: var(--primary-light);
+}
+
+.quick-jump-chip.jump-s:hover {
+  border-color: var(--note-border);
+  color: var(--note-text);
+  background: var(--note-bg);
+}
+
+.quick-jump-chip.jump-o:hover {
+  border-color: var(--waiting-border);
+  color: var(--waiting-text);
+  background: var(--waiting-bg);
+}
+
+.quick-jump-chip.jump-a:hover {
+  border-color: var(--pending-border);
+  color: var(--pending-text);
+  background: var(--pending-bg);
+}
+
+.quick-jump-chip.jump-p:hover {
+  border-color: var(--stable-border);
+  color: var(--stable-text);
+  background: var(--stable-bg);
+}
+
+.quick-jump-chip.jump-ho:hover {
+  border-color: var(--critical-border);
+  color: var(--critical-text);
+  background: var(--critical-bg);
+}
+
+/* Desktop Slide-Over Drawer for Patient Detail Modal (>= 1024px) */
+@media screen and (min-width: 1024px) {
+  .modal-overlay.modal-slideover-desktop {
+    justify-content: flex-end;
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .modal-overlay.modal-slideover-desktop .modal-card {
+    width: min(700px, 92vw);
+    max-width: 700px;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border-radius: 18px 0 0 18px;
+    border-right: none;
+    box-shadow: -16px 0 44px -8px rgba(15, 23, 42, 0.24), 0 0 0 1px var(--border);
+    display: flex;
+    flex-direction: column;
+    animation: medwardSlideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .modal-overlay.modal-slideover-desktop .modal-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    scroll-behavior: smooth;
+    scroll-padding-top: 12px;
+  }
+
+  body.dark-theme .modal-overlay.modal-slideover-desktop .modal-card {
+    box-shadow: -18px 0 50px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border);
+  }
+}
+
+@keyframes medwardSlideInRight {
+  from {
+    opacity: 0.6;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 /* 7. System Reduced Motion Compliance (CRITICAL Accessibility & Performance Rule) */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -14520,4 +14782,396 @@ body.dark-theme .room-stat-pill.stat-waiting {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+
+/* ==============================================================================
+   DIAGNOSIS ENGINE — NHÃN PHÂN LOẠI, THEO DÕI, SXHD, NT/NTH & CHIP NHẮC 1 CHẠM
+   ============================================================================== */
+
+.diag-cat-tag {
+  display: inline-block;
+  font-size: 0.76em;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 0 5px;
+  margin-right: 3px;
+  border-radius: 4px;
+  vertical-align: 0.5px;
+  letter-spacing: 0.01em;
+}
+
+.diag-cat-primary {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+}
+
+.diag-cat-acute {
+  background: rgba(234, 88, 12, 0.13);
+  color: #c2410c;
+  border: 1px solid rgba(234, 88, 12, 0.3);
+}
+
+.diag-cat-chronic {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.28);
+}
+
+.diag-suspected-tag {
+  display: inline-block;
+  font-style: italic;
+  font-weight: 600;
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.1);
+  border-bottom: 1px dashed rgba(14, 165, 233, 0.45);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.diag-dengue-day {
+  display: inline-block;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 0.94em;
+}
+
+.diag-dengue-day.diag-day-febrile {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
+
+.diag-dengue-day.diag-day-critical {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+.diag-dengue-day.diag-day-recovery {
+  background: rgba(5, 150, 105, 0.13);
+  color: #047857;
+}
+
+.diag-sev-warning {
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.diag-sev-danger {
+  font-weight: 700;
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.15);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.diag-inf-source {
+  color: #0f766e;
+  font-weight: 600;
+}
+
+/* Dải chip nhắc thiếu thành phần chẩn đoán (1 chạm) */
+.med-diag-validation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  margin-bottom: 2px;
+}
+
+.diag-warn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.diag-warn-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.diag-warn-amber {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.diag-warn-amber:hover {
+  background: #fef3c7;
+}
+
+.diag-warn-danger {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.diag-warn-danger:hover {
+  background: #fee2e2;
+}
+
+.btn-micro-diag-help {
+  font-weight: 800;
+  font-size: 11px;
+}
+
+/* Popover bổ sung nhanh 1 chạm & Tra cứu cú pháp */
+.diag-fix-popover {
+  min-width: 280px;
+  max-width: 360px;
+  z-index: 10060;
+}
+
+.diag-syntax-help-pop {
+  min-width: 310px;
+  max-width: 390px;
+}
+
+.dfp-check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  margin-bottom: 7px;
+  cursor: pointer;
+  color: var(--text-primary, #1e293b);
+}
+
+.dfp-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.dfp-chip-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-subtle, #f1f5f9);
+  color: var(--text-primary, #1e293b);
+  border: 1px solid var(--border-color, #cbd5e1);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.dfp-chip-btn:hover {
+  background: #dbeafe;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.dfp-custom-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dfp-custom-row .cdp-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dfp-mod-row {
+  margin-bottom: 8px;
+}
+
+.dfp-sub-label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted, #64748b);
+  margin-bottom: 4px;
+}
+
+.dfp-mod-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dfp-radio-pill,
+.dfp-organ-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-color, #cbd5e1);
+  cursor: pointer;
+}
+
+.dfp-radio-pill:has(input:checked),
+.dfp-organ-pill:has(input:checked) {
+  background: #dbeafe;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.dfp-organ-wrap {
+  margin: 4px 0 8px 20px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.05);
+  border: 1px dashed rgba(239, 68, 68, 0.3);
+}
+
+.diag-help-body {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.diag-help-sec {
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed var(--border-color, #e2e8f0);
+}
+
+.diag-help-sec:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.diag-help-title {
+  font-weight: 700;
+  color: var(--primary-color, #2563eb);
+  margin-bottom: 3px;
+}
+
+.diag-help-ex {
+  font-size: 11.5px;
+  color: var(--text-muted, #64748b);
+  margin-top: 2px;
+}
+
+.diag-help-sub {
+  padding-left: 12px;
+  font-size: 11.5px;
+}
+
+.diag-help-body code {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.09);
+  color: #1d4ed8;
+}
+
+/* Dark Mode overrides */
+body.dark-theme .diag-cat-primary,
+html.dark-theme .diag-cat-primary {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.4);
+}
+
+body.dark-theme .diag-cat-acute,
+html.dark-theme .diag-cat-acute {
+  background: rgba(249, 115, 22, 0.22);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.4);
+}
+
+body.dark-theme .diag-cat-chronic,
+html.dark-theme .diag-cat-chronic {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+body.dark-theme .diag-suspected-tag,
+html.dark-theme .diag-suspected-tag {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border-bottom-color: rgba(125, 211, 252, 0.45);
+}
+
+body.dark-theme .diag-dengue-day.diag-day-febrile,
+html.dark-theme .diag-dengue-day.diag-day-febrile {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+body.dark-theme .diag-dengue-day.diag-day-critical,
+html.dark-theme .diag-dengue-day.diag-day-critical {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fca5a5;
+}
+
+body.dark-theme .diag-dengue-day.diag-day-recovery,
+html.dark-theme .diag-dengue-day.diag-day-recovery {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+
+body.dark-theme .diag-sev-warning,
+html.dark-theme .diag-sev-warning {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+body.dark-theme .diag-sev-danger,
+html.dark-theme .diag-sev-danger {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.24);
+}
+
+body.dark-theme .diag-inf-source,
+html.dark-theme .diag-inf-source {
+  color: #5eead4;
+}
+
+body.dark-theme .diag-warn-amber,
+html.dark-theme .diag-warn-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+body.dark-theme .diag-warn-danger,
+html.dark-theme .diag-warn-danger {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+body.dark-theme .dfp-chip-btn,
+body.dark-theme .dfp-radio-pill,
+body.dark-theme .dfp-organ-pill,
+html.dark-theme .dfp-chip-btn,
+html.dark-theme .dfp-radio-pill,
+html.dark-theme .dfp-organ-pill {
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  border-color: rgba(100, 116, 139, 0.45);
+}
+
+body.dark-theme .dfp-chip-btn:hover,
+html.dark-theme .dfp-chip-btn:hover {
+  background: rgba(37, 99, 235, 0.3);
+  border-color: #60a5fa;
+  color: #bfdbfe;
+}
+
+body.dark-theme .diag-help-body code,
+html.dark-theme .diag-help-body code {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
 }

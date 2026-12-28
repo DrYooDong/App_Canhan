@@ -1731,6 +1731,28 @@ class PatientController {
     if (cleanVitals && Object.keys(cleanVitals).length > 0) {
       p.clinical_dates.vitals = cleanVitals;
     }
+
+    // Đồng bộ 2 chiều ngày bệnh SXH Dengue <-> text cột Chẩn đoán (tự nhảy N... qua 0h)
+    if (window.DiagnosisEngine && p.chan_doan) {
+      const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+      if (p.dengue_onset_date) {
+        const expectedDay = this.calcCalendarDayNumber(p.dengue_onset_date, refIso);
+        if (expectedDay >= 1) {
+          const synced = window.DiagnosisEngine.syncDengueDayInText(p.chan_doan, expectedDay);
+          if (synced.changed) {
+            p.chan_doan = synced.text;
+          }
+        }
+      } else {
+        const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(p.chan_doan, refIso);
+        if (inferred && inferred.onsetIso) {
+          p.dengue_onset_date = inferred.onsetIso;
+          p.dengue_onset_session = inferred.suggestedSession || '';
+          p.clinical_dates.dengue_onset_date = inferred.onsetIso;
+          p.clinical_dates.dengue_onset_session = p.dengue_onset_session;
+        }
+      }
+    }
   }
 
   parseWeightKg(val) {
@@ -2608,7 +2630,7 @@ class PatientController {
     this.handleModalAdmissionDateChange();
   }
 
-  handleModalDengueDateChange() {
+  handleModalDengueDateChange(skipDiagSync = false) {
     const dateEl = document.getElementById('editDengueOnsetDate');
     const sessEl = document.getElementById('editDengueOnsetSession');
     const previewEl = document.getElementById('modalDengueDayPreview');
@@ -2631,6 +2653,19 @@ class PatientController {
 
     const info = this.getDengueDayInfo({ dengue_onset_date: iso, dengue_onset_session: session });
     if (!info) return;
+
+    // Đồng bộ số N... vào ô Chẩn đoán trong Modal khi bác sĩ đổi ngày SXH bằng picker
+    if (!skipDiagSync && info.dayNum >= 1 && window.DiagnosisEngine) {
+      const diagTa = document.getElementById('editDiagnosis');
+      const diagRich = document.getElementById('editDiagnosisRich');
+      if (diagTa && diagTa.value) {
+        const synced = window.DiagnosisEngine.syncDengueDayInText(diagTa.value, info.dayNum);
+        if (synced.changed) {
+          diagTa.value = synced.text;
+          if (diagRich) diagRich.innerHTML = this.formatDiagnosisDisplay(synced.text);
+        }
+      }
+    }
 
     let matchedBtn = false;
     quickBtns.forEach(btn => {
@@ -3138,6 +3173,16 @@ class PatientController {
     } else if (mode === 'dengue') {
       patch.dengue_onset_date = this.parseClinicalDateToIso(document.getElementById('cdpDengueDateInput')?.value || '');
       patch.dengue_onset_session = document.getElementById('cdpDengueSessionSelect')?.value || '';
+      if (patch.dengue_onset_date && p.chan_doan && window.DiagnosisEngine) {
+        const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+        const dayNum = this.calcCalendarDayNumber(patch.dengue_onset_date, refIso);
+        if (dayNum >= 1) {
+          const synced = window.DiagnosisEngine.syncDengueDayInText(p.chan_doan, dayNum);
+          if (synced.changed) {
+            patch.chan_doan = synced.text;
+          }
+        }
+      }
     } else if (mode === 'antibiotic') {
       const rows = Array.from(pop.querySelectorAll('#cdpAbxList .cdp-abx-row'));
       const courses = [];
@@ -3164,6 +3209,309 @@ class PatientController {
           : (mode === 'dengue' ? 'ngày bệnh SXH Dengue' : 'ngày sử dụng kháng sinh'));
       window.updateSaveStatus(`✓ Đã cập nhật ${label}`);
     }
+  }
+
+  // ==============================================================================
+  // POPOVER BỔ SUNG NHANH 1 CHẠM & TRA CÚ PHÁP CỘT CHẨN ĐOÁN (DIAGNOSIS ENGINE)
+  // ==============================================================================
+
+  closeDiagnosisFixPopover() {
+    const existing = document.getElementById('diagnosisFixPopover');
+    if (existing) existing.remove();
+    if (this._diagFixOutsideHandler) {
+      document.removeEventListener('mousedown', this._diagFixOutsideHandler, true);
+      this._diagFixOutsideHandler = null;
+    }
+    if (this._diagFixKeyHandler) {
+      document.removeEventListener('keydown', this._diagFixKeyHandler, true);
+      this._diagFixKeyHandler = null;
+    }
+  }
+
+  _positionFloatingPopover(pop, anchorEl) {
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const popRect = pop.getBoundingClientRect();
+    let top = rect ? (rect.bottom + 6) : 120;
+    let left = rect ? rect.left : Math.max(12, (window.innerWidth - popRect.width) / 2);
+
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, window.innerWidth - popRect.width - 12);
+    }
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, (rect ? rect.top - popRect.height - 6 : window.innerHeight - popRect.height - 12));
+    }
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.left = `${Math.round(left)}px`;
+  }
+
+  openDiagnosisFixPopover(anchorEl, patientId, lineIndex, fixType, isModal = false) {
+    if (!window.DiagnosisEngine) return;
+    this.closeDiagnosisFixPopover();
+    this.closeClinicalDatePopover?.();
+
+    const DE = window.DiagnosisEngine;
+    const pop = document.createElement('div');
+    pop.id = 'diagnosisFixPopover';
+    pop.className = 'clinical-date-popover diag-fix-popover';
+    pop.dataset.patientId = patientId || '';
+    pop.dataset.lineIndex = String(lineIndex);
+    pop.dataset.fixType = fixType;
+    pop.dataset.isModal = isModal ? '1' : '0';
+
+    if (fixType === 'infection_source') {
+      const sourceBtns = DE.INFECTION_SOURCES.map(s => `
+        <button type="button" class="dfp-chip-btn"
+          onclick="window.patientController.applyDiagnosisFixFromPopover('infection_source', { sourceText: '${this.escape(s.text)}', noPrefix: ${s.noPrefix ? 'true' : 'false'} })">
+          ${this.escape(s.label)}
+        </button>
+      `).join('');
+
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span class="cdp-title">🦠 Chọn nhanh ngõ vào nhiễm trùng</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="cdp-body">
+          <label class="dfp-check-row">
+            <input type="checkbox" id="dfpInfSuspected" checked>
+            <span>Ghi dạng <strong>"nghĩ từ ..."</strong> (bỏ tích để ghi <strong>"từ ..."</strong>)</span>
+          </label>
+          <div class="dfp-chip-grid">${sourceBtns}</div>
+          <div class="dfp-custom-row">
+            <input type="text" id="dfpCustomSource" class="form-control cdp-input" placeholder="Hoặc gõ ngõ vào khác (VD: vết thương bàn chân)..."
+              onkeydown="if(event.key==='Enter'){event.preventDefault(); window.patientController.applyDiagnosisFixFromPopover('infection_source', { custom: true });}">
+            <button type="button" class="btn btn-primary btn-sm"
+              onclick="window.patientController.applyDiagnosisFixFromPopover('infection_source', { custom: true })">Chèn</button>
+          </div>
+        </div>
+      `;
+    } else if (fixType === 'dengue_day') {
+      const dayBtns = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `
+        <button type="button" class="btn-quick-day ${n >= 4 && n <= 6 ? 'is-critical-day' : ''}"
+          onclick="window.patientController.applyDiagnosisFixFromPopover('dengue_day', { dayNum: ${n} })">N${n}</button>
+      `).join('');
+
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span class="cdp-title">🦟 Chọn ngày bệnh SXH Dengue</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="cdp-body">
+          <div class="dfp-mod-row">
+            <span class="dfp-sub-label">Mốc trong ngày (tùy chọn):</span>
+            <div class="dfp-mod-pills">
+              <label class="dfp-radio-pill"><input type="radio" name="dfpDengueMod" value="" checked><span>Bình thường</span></label>
+              <label class="dfp-radio-pill"><input type="radio" name="dfpDengueMod" value="đầu"><span>Đầu N...</span></label>
+              <label class="dfp-radio-pill"><input type="radio" name="dfpDengueMod" value="giữa"><span>Giữa N...</span></label>
+              <label class="dfp-radio-pill"><input type="radio" name="dfpDengueMod" value="cuối"><span>Cuối N...</span></label>
+            </div>
+          </div>
+          <div class="cdp-quick-days">${dayBtns}</div>
+          <div class="cdp-preview">Tự động điền N... vào Chẩn đoán &amp; kích hoạt nhảy ngày tự động mỗi 0h.</div>
+        </div>
+      `;
+    } else if (fixType === 'dengue_severe_type') {
+      const organChecks = DE.DENGUE_ORGAN_LIST.map(o => `
+        <label class="dfp-organ-pill"><input type="checkbox" class="dfp-organ-cb" value="${this.escape(o)}"><span>${this.escape(o)}</span></label>
+      `).join('');
+
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span class="cdp-title">🚨 Chọn thể SXH Dengue nặng (có thể nhiều thể)</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="cdp-body">
+          <label class="dfp-check-row"><input type="checkbox" class="dfp-sev-cb" value="shock"><span><strong>Thể sốc</strong> (Sốc SXH Dengue)</span></label>
+          <label class="dfp-check-row"><input type="checkbox" class="dfp-sev-cb" value="organ" onchange="document.getElementById('dfpOrganPickerWrap').style.display = this.checked ? 'block' : 'none'"><span><strong>Thể suy tạng</strong> (chọn tạng suy bên dưới)</span></label>
+          <div id="dfpOrganPickerWrap" class="dfp-organ-wrap" style="display: none;">
+            <div class="dfp-chip-grid">${organChecks}</div>
+            <input type="text" id="dfpCustomOrgan" class="form-control cdp-input" placeholder="Tạng khác (nếu có)..." style="margin-top: 6px;">
+          </div>
+          <label class="dfp-check-row"><input type="checkbox" class="dfp-sev-cb" value="bleeding"><span><strong>Thể xuất huyết nặng</strong></span></label>
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeDiagnosisFixPopover()">Hủy</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.applyDiagnosisFixFromPopover('dengue_severe_type', {})">Chèn thể nặng</button>
+        </div>
+      `;
+    } else if (fixType === 'dengue_organ') {
+      const organChecks = DE.DENGUE_ORGAN_LIST.map(o => `
+        <label class="dfp-organ-pill"><input type="checkbox" class="dfp-organ-cb" value="${this.escape(o)}"><span>${this.escape(o)}</span></label>
+      `).join('');
+
+      pop.innerHTML = `
+        <div class="cdp-header">
+          <span class="cdp-title">🚨 Ghi rõ tạng suy (SXHD thể suy tạng)</span>
+          <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="cdp-body">
+          <div class="dfp-chip-grid">${organChecks}</div>
+          <input type="text" id="dfpCustomOrgan" class="form-control cdp-input" placeholder="Hoặc gõ tên tạng (VD: gan, thận)..." style="margin-top: 6px;"
+            onkeydown="if(event.key==='Enter'){event.preventDefault(); window.patientController.applyDiagnosisFixFromPopover('dengue_organ', {});}">
+        </div>
+        <div class="cdp-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.patientController.closeDiagnosisFixPopover()">Hủy</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.patientController.applyDiagnosisFixFromPopover('dengue_organ', {})">Cập nhật</button>
+        </div>
+      `;
+    }
+
+    document.body.appendChild(pop);
+    this._positionFloatingPopover(pop, anchorEl);
+
+    this._diagFixOutsideHandler = (ev) => {
+      if (!pop.contains(ev.target) && (!anchorEl || !anchorEl.contains(ev.target))) {
+        this.closeDiagnosisFixPopover();
+      }
+    };
+    this._diagFixKeyHandler = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        this.closeDiagnosisFixPopover();
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener('mousedown', this._diagFixOutsideHandler, true);
+      document.addEventListener('keydown', this._diagFixKeyHandler, true);
+    }, 0);
+  }
+
+  async applyDiagnosisFixFromPopover(fixType, opts = {}) {
+    const pop = document.getElementById('diagnosisFixPopover');
+    if (!pop || !window.DiagnosisEngine) return;
+
+    const patientId = pop.dataset.patientId;
+    const lineIndex = parseInt(pop.dataset.lineIndex, 10);
+    const isModal = pop.dataset.isModal === '1';
+
+    let payload = {};
+    if (fixType === 'infection_source') {
+      const suspected = !!document.getElementById('dfpInfSuspected')?.checked;
+      const sourceText = opts.custom
+        ? (document.getElementById('dfpCustomSource')?.value || '').trim()
+        : (opts.sourceText || '');
+      if (!sourceText) return;
+      payload = { sourceText, suspected, noPrefix: !!opts.noPrefix };
+    } else if (fixType === 'dengue_day') {
+      const modRadio = pop.querySelector('input[name="dfpDengueMod"]:checked');
+      payload = { dayNum: opts.dayNum, modifier: modRadio ? modRadio.value : '' };
+    } else if (fixType === 'dengue_severe_type') {
+      const types = Array.from(pop.querySelectorAll('.dfp-sev-cb:checked')).map(el => el.value);
+      const organs = Array.from(pop.querySelectorAll('.dfp-organ-cb:checked')).map(el => el.value);
+      const customOrg = (document.getElementById('dfpCustomOrgan')?.value || '').trim();
+      if (customOrg) organs.push(customOrg);
+      if (types.length === 0) return;
+      payload = { types, organs };
+    } else if (fixType === 'dengue_organ') {
+      const organs = Array.from(pop.querySelectorAll('.dfp-organ-cb:checked')).map(el => el.value);
+      const customOrg = (document.getElementById('dfpCustomOrgan')?.value || '').trim();
+      if (customOrg) organs.push(customOrg);
+      if (organs.length === 0) return;
+      payload = { organs };
+    }
+
+    this.closeDiagnosisFixPopover();
+
+    if (isModal) {
+      const ta = document.getElementById('editDiagnosis');
+      const rich = document.getElementById('editDiagnosisRich');
+      if (!ta) return;
+      let updated = window.DiagnosisEngine.applyQuickFixToLine(ta.value || '', lineIndex, fixType, payload);
+      updated = window.DiagnosisEngine.normalizeDiagnosisText(updated);
+      ta.value = updated;
+      if (rich) rich.innerHTML = this.formatDiagnosisDisplay(updated);
+
+      if (fixType === 'dengue_day' && payload.dayNum) {
+        const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+        const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(updated, refIso);
+        if (inferred && inferred.onsetIso) {
+          const dateEl = document.getElementById('editDengueOnsetDate');
+          const sessEl = document.getElementById('editDengueOnsetSession');
+          if (dateEl) dateEl.value = inferred.onsetIso;
+          if (sessEl && inferred.suggestedSession) sessEl.value = inferred.suggestedSession;
+          this.handleModalDengueDateChange(true);
+        }
+      }
+      this.updateModalDiagnosisMetricsPreview();
+      return;
+    }
+
+    // Chế độ chỉnh trực tiếp trên Bảng / Thẻ Mobile
+    const p = this.patientList.find(item => item.id === patientId);
+    if (!p) return;
+
+    let updated = window.DiagnosisEngine.applyQuickFixToLine(p.chan_doan || '', lineIndex, fixType, payload);
+    updated = window.DiagnosisEngine.normalizeDiagnosisText(updated);
+
+    const patch = { chan_doan: updated };
+    if (fixType === 'dengue_day' && payload.dayNum) {
+      const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+      const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(updated, refIso);
+      if (inferred && inferred.onsetIso) {
+        patch.dengue_onset_date = inferred.onsetIso;
+        if (inferred.suggestedSession) patch.dengue_onset_session = inferred.suggestedSession;
+      }
+    }
+
+    await this.updatePatient(patientId, patch);
+    if (window.updateSaveStatus) {
+      window.updateSaveStatus('✓ Đã bổ sung chi tiết Chẩn đoán');
+    }
+  }
+
+  openDiagnosisSyntaxHelp(anchorEl) {
+    this.closeDiagnosisFixPopover();
+    this.closeClinicalDatePopover?.();
+
+    const pop = document.createElement('div');
+    pop.id = 'diagnosisFixPopover';
+    pop.className = 'clinical-date-popover diag-fix-popover diag-syntax-help-pop';
+    pop.innerHTML = `
+      <div class="cdp-header">
+        <span class="cdp-title">⚡ Cú pháp thông minh cột Chẩn đoán (A)</span>
+        <button type="button" class="cdp-close" onclick="window.patientController.closeDiagnosisFixPopover()" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="cdp-body diag-help-body">
+        <div class="diag-help-sec">
+          <div class="diag-help-title">1. Phân loại 03 nhóm (mỗi dòng 1 chẩn đoán)</div>
+          <div><span class="diag-cat-tag diag-cat-primary">[Chính]</span> Gõ <code>c:</code> hoặc <code>chính:</code> (mặc định nếu không ghi)</div>
+          <div><span class="diag-cat-tag diag-cat-acute">[Cấp]</span> Gõ <code>cấp:</code>, <code>vđ:</code> hoặc <code>+ </code> đầu dòng</div>
+          <div><span class="diag-cat-tag diag-cat-chronic">[Kèm]</span> Gõ <code>kèm:</code>, <code>mạn:</code> hoặc <code>/ </code> đầu dòng</div>
+        </div>
+        <div class="diag-help-sec">
+          <div class="diag-help-title">2. Chẩn đoán Theo dõi (chưa xác định)</div>
+          <div>Gõ <code>TD</code>, <code>T/d</code> hoặc <code>Theo dõi</code> → không bắt buộc chi tiết</div>
+          <div class="diag-help-ex">VD: <em>TD đái tháo đường típ 2</em> · <em>T/d SXHD</em></div>
+        </div>
+        <div class="diag-help-sec">
+          <div class="diag-help-title">3. Chẩn đoán xác định (tự bung &amp; nhắc thiếu)</div>
+          <div>• <code>NT</code> / <code>NTH</code> → cần rõ ngõ vào (VD: <em>NTH, nghĩ từ đường tiết niệu</em>)</div>
+          <div>• <code>SXHD</code> → rõ ngày (<code>N5</code>, <code>cuối N5</code> → <strong>tự nhảy ngày 0h</strong>) + phân độ:</div>
+          <div class="diag-help-sub">– Không ghi gì: tự hiểu không DHCB</div>
+          <div class="diag-help-sub">– <code>có DHCB (...)</code>: có dấu hiệu cảnh báo</div>
+          <div class="diag-help-sub">– <code>nặng</code>: rõ thể (thể sốc, thể suy tạng [tạng gì], thể xuất huyết nặng)</div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(pop);
+    this._positionFloatingPopover(pop, anchorEl);
+
+    this._diagFixOutsideHandler = (ev) => {
+      if (!pop.contains(ev.target) && (!anchorEl || !anchorEl.contains(ev.target))) {
+        this.closeDiagnosisFixPopover();
+      }
+    };
+    this._diagFixKeyHandler = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        this.closeDiagnosisFixPopover();
+      }
+    };
+    setTimeout(() => {
+      document.addEventListener('mousedown', this._diagFixOutsideHandler, true);
+      document.addEventListener('keydown', this._diagFixKeyHandler, true);
+    }, 0);
   }
 
   saveLocalCache(options = {}) {
@@ -3351,9 +3699,14 @@ class PatientController {
     }
 
     // 2. Mobile summary storage
-    const mobStorage = document.getElementById('mobileSummaryStorage');
-    if (mobStorage) {
-      mobStorage.innerText = `💾 ${stats.usedFormatted} / 100MB`;
+    const mobStorageText = document.getElementById('mobileSummaryStorageText');
+    if (mobStorageText) {
+      mobStorageText.innerText = `${stats.usedFormatted} / 100MB`;
+    } else {
+      const mobStorage = document.getElementById('mobileSummaryStorage');
+      if (mobStorage) {
+        mobStorage.innerText = `${stats.usedFormatted} / 100MB`;
+      }
     }
 
     // 3. Workspace tab in AuthModal nếu đang mở
@@ -4242,8 +4595,13 @@ class PatientController {
       }
     } else if (CONFIG.expandMedicalText && (field === 'trieu_chung' || field === 'kham_lam_sang' || field === 'chan_doan' || field === 'y_lenh' || field === 'them_thuoc')) {
       cleanVal = CONFIG.expandMedicalText(cleanVal);
+      if (field === 'chan_doan' && window.DiagnosisEngine) {
+        cleanVal = window.DiagnosisEngine.normalizeDiagnosisText(cleanVal);
+      }
       if (el) {
-        el.innerHTML = cleanVal ? this.formatClinicalDisplay(cleanVal) : '';
+        el.innerHTML = cleanVal
+          ? (field === 'chan_doan' ? this.formatDiagnosisDisplay(cleanVal) : this.formatClinicalDisplay(cleanVal))
+          : '';
       }
     } else if (field === 'cls_hien_co') {
       cleanVal = this.normalizeClsText(cleanVal, false);
@@ -4286,6 +4644,27 @@ class PatientController {
         } else {
           this.patientList[idx].cls = hc;
         }
+      }
+
+      // Tự động kích hoạt / đồng bộ ngày bệnh SXH Dengue khi bác sĩ gõ "SXHD, N5" hoặc "cuối N5" ở cột Chẩn đoán
+      if (field === 'chan_doan' && window.DiagnosisEngine) {
+        const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+        const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(cleanVal, refIso);
+        if (inferred && inferred.onsetIso) {
+          const pObj = this.patientList[idx];
+          if (pObj.dengue_onset_date !== inferred.onsetIso) {
+            pObj.dengue_onset_date = inferred.onsetIso;
+            if (inferred.suggestedSession && !pObj.dengue_onset_session) {
+              pObj.dengue_onset_session = inferred.suggestedSession;
+            }
+            if (!pObj.clinical_dates || typeof pObj.clinical_dates !== 'object') {
+              pObj.clinical_dates = {};
+            }
+            pObj.clinical_dates.dengue_onset_date = pObj.dengue_onset_date;
+            pObj.clinical_dates.dengue_onset_session = pObj.dengue_onset_session || '';
+          }
+        }
+        this.refreshRowDengueBar(patientId);
       }
 
       // Cập nhật tức thì dải sinh hiệu (LS) và dải chỉ số (ΔHct, qSOFA, SOFA, NEWS2, SIRS, MAP, SI...) ở đáy cột (A)
@@ -4366,6 +4745,48 @@ class PatientController {
     const hasHtml = /<\/?(?:b|strong|i|em|u|mark|span|br|div|p)\b/i.test(str);
     const formatted = hasHtml ? this.sanitizeClinicalHtml(str) : this.escape(str);
     return this.formatListPrefixes(formatted, true);
+  }
+
+  /**
+   * Định dạng riêng cho cột (A) Chẩn đoán:
+   * - Giữ nguyên định dạng in đậm, highlight <mark>, số thứ tự & gạch đầu dòng
+   * - Hiển thị nhãn phân nhóm [Chính] / [Cấp] / [Kèm], nhãn Theo dõi, ngày & phân độ SXH Dengue, ngõ vào NT/NTH
+   */
+  formatDiagnosisDisplay(text) {
+    if (!text) return '';
+    const base = this.formatClinicalDisplay(text);
+    if (!window.DiagnosisEngine) return base;
+    return base
+      .split('\n')
+      .map(line => window.DiagnosisEngine.formatDiagnosisHtmlLine(line))
+      .join('\n');
+  }
+
+  /**
+   * Cập nhật nhanh dải pill ngày SXH Dengue trên dòng bảng Desktop sau khi chỉnh sửa cột Chẩn đoán
+   */
+  refreshRowDengueBar(patientId) {
+    const p = this.patientList.find(x => x.id === patientId);
+    const row = document.querySelector(`#patientTableBody tr.patient-row[data-id="${patientId}"]`);
+    if (!p || !row) return;
+    const cdCell = row.querySelector('.med-cd-cell');
+    if (!cdCell) return;
+    const oldBar = cdCell.querySelector('.med-dengue-day-bar');
+    const newHtml = this.renderDengueDayBarHtml(p, 'table');
+    if (oldBar) {
+      if (newHtml) {
+        oldBar.outerHTML = newHtml;
+      } else {
+        oldBar.remove();
+      }
+    } else if (newHtml) {
+      const metricsSlot = cdCell.querySelector('.med-a-metrics-slot');
+      if (metricsSlot) {
+        metricsSlot.insertAdjacentHTML('beforebegin', newHtml);
+      } else {
+        cdCell.insertAdjacentHTML('beforeend', newHtml);
+      }
+    }
   }
 
   /**
@@ -5587,48 +6008,120 @@ class PatientController {
     return [];
   }
 
+  classifyDiagnosisMetricGroup(item) {
+    if (!item) return 'index';
+    const key = String(item.key || '');
+    const toolId = String(item.toolId || '');
+    const shortText = String(item.short || '');
+
+    // Các chỉ số biến thiên (ΔPLT, ΔHct, ΔWBC, ΔCre, ΔCRP, ΔPCT, ΔHb...) thuộc nhóm Chỉ số & xu hướng CLS
+    if (key.startsWith('delta_') || shortText.startsWith('Δ')) {
+      return 'index';
+    }
+
+    const scoreKeys = new Set([
+      'qsofa', 'sofa', 'sirs', 'news2', 'curb65',
+      'psi_port', 'ddis', 'aki_kdigo', 'meld', 'fib4'
+    ]);
+    if (scoreKeys.has(key)) return 'score';
+
+    const scoreToolIds = new Set([
+      'tool_qsofa', 'tool_sofa', 'tool_sirs', 'tool_news2',
+      'tool_curb65', 'tool_psi_port', 'tool_ddis',
+      'tool_dengue_classify', 'tool_dengue_fluid',
+      'tool_centor', 'tool_mcisaac', 'tool_child_pugh',
+      'tool_liver_score', 'tool_kdigo_aki', 'tool_chadsvasc',
+      'tool_gbs', 'tool_glasgow'
+    ]);
+    if (scoreToolIds.has(toolId)) return 'score';
+
+    return 'index';
+  }
+
   renderDiagnosisMetricsFooter(patient, isModal = false) {
+    const validationHtml = window.DiagnosisEngine
+      ? window.DiagnosisEngine.renderValidationBarHtml(patient, isModal)
+      : '';
     const metrics = this.computePatientClinicalMetrics(patient);
     const suggestions = this.getDiagnosisSuggestedTools(patient, metrics);
-    if ((!metrics || metrics.length === 0) && (!suggestions || suggestions.length === 0)) return '';
+    if (!validationHtml && (!metrics || metrics.length === 0) && (!suggestions || suggestions.length === 0)) return '';
 
     const pid = patient.id || '';
-    const computedPillsHtml = (metrics || []).map(m => `
+    const renderComputedPill = (m) => `
       <button type="button" class="a-metric-pill a-metric-${m.level}"
         title="${this.escape(m.tooltip)}"
         onclick="event.stopPropagation(); window.clinicalHub?.openModal?.('${m.toolId}', '${pid}')">
         ${this.escape(m.short)}
       </button>
-    `).join('');
+    `;
 
-    const suggestedPillsHtml = (suggestions || []).map(s => `
+    const renderSuggestedPill = (s) => `
       <button type="button" class="a-metric-pill a-metric-suggest"
         title="${this.escape(s.tooltip)}"
         onclick="event.stopPropagation(); window.clinicalHub?.openModal?.('${s.toolId}', '${pid}')">
         <span class="a-metric-suggest-dot" aria-hidden="true">✦</span>${this.escape(s.short)}
       </button>
-    `).join('');
+    `;
+
+    const scoreComputed = (metrics || []).filter(m => this.classifyDiagnosisMetricGroup(m) === 'score');
+    const scoreSuggested = (suggestions || []).filter(s => this.classifyDiagnosisMetricGroup(s) === 'score');
+    const indexComputed = (metrics || []).filter(m => this.classifyDiagnosisMetricGroup(m) !== 'score');
+    const indexSuggested = (suggestions || []).filter(s => this.classifyDiagnosisMetricGroup(s) !== 'score');
+
+    const scorePillsHtml = scoreComputed.map(renderComputedPill).join('') + scoreSuggested.map(renderSuggestedPill).join('');
+    const indexPillsHtml = indexComputed.map(renderComputedPill).join('') + indexSuggested.map(renderSuggestedPill).join('');
 
     const pinAction = isModal
       ? `window.patientController.applyMetricsNoteToModalDiagnosis()`
       : `event.stopPropagation(); window.patientController.applyMetricsNoteToDiagnosis('${pid}')`;
 
     const hasComputed = metrics && metrics.length > 0;
+    const hasScores = Boolean(scorePillsHtml);
+    const hasIndices = Boolean(indexPillsHtml);
+    const hasMetricsOrSuggest = hasScores || hasIndices;
     const barTitle = hasComputed
-      ? 'Chỉ số tự động tính từ (O) LS & CLS kèm thang điểm gợi ý theo Chẩn đoán (A)'
+      ? 'Thang điểm lâm sàng & Chỉ số CLS tự động tính từ (O) LS & CLS kèm gợi ý theo Chẩn đoán (A)'
       : 'Thang điểm & chỉ số gợi ý theo Chẩn đoán (A) — Bấm để mở & tự điền dữ liệu NB';
 
-    return `
+    const pinBtnHtml = hasComputed ? `
+      <button type="button" class="btn-a-pin-metrics" onclick="${pinAction}"
+        title="Ghi chú toàn bộ chỉ số đã tính vào cuối phần (A) Chẩn đoán">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+        <span>Ghi (A)</span>
+      </button>
+    ` : '';
+
+    const groupsHtml = [];
+    if (hasScores) {
+      groupsHtml.push(`
+        <div class="med-a-metrics-group med-a-metrics-group-scores">
+          <div class="med-a-metrics-group-head">
+            <span class="med-a-metrics-group-label is-scores">Thang điểm</span>
+            ${pinBtnHtml}
+          </div>
+          <div class="med-a-metrics-pills">${scorePillsHtml}</div>
+        </div>
+      `);
+    }
+    if (hasIndices) {
+      groupsHtml.push(`
+        <div class="med-a-metrics-group med-a-metrics-group-indices">
+          <div class="med-a-metrics-group-head">
+            <span class="med-a-metrics-group-label is-indices">Chỉ số CLS</span>
+            ${!hasScores ? pinBtnHtml : ''}
+          </div>
+          <div class="med-a-metrics-pills">${indexPillsHtml}</div>
+        </div>
+      `);
+    }
+
+    const metricsBarHtml = hasMetricsOrSuggest ? `
       <div class="med-a-metrics-bar no-print" title="${barTitle}">
-        <div class="med-a-metrics-pills">${computedPillsHtml}${suggestedPillsHtml}</div>
-        ${hasComputed ? `
-        <button type="button" class="btn-a-pin-metrics" onclick="${pinAction}"
-          title="Ghi chú toàn bộ chỉ số đã tính vào cuối phần (A) Chẩn đoán">
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
-          <span>Ghi (A)</span>
-        </button>` : ''}
+        ${groupsHtml.join('')}
       </div>
-    `;
+    ` : '';
+
+    return `${validationHtml}${metricsBarHtml}`;
   }
 
   refreshRowDiagnosisMetrics(patientId) {
@@ -5893,17 +6386,37 @@ class PatientController {
         const taId = richEl.dataset.textareaId;
         const field = richEl.dataset.field;
         const isCls = field === 'cls_hien_co' || field === 'cls_can_lam';
+        const isDiag = field === 'chan_doan';
         let cleanVal = this.getClinicalCellContent(richEl);
         if (field === 'cls_hien_co' && cleanVal) {
           cleanVal = this.normalizeClsText(cleanVal, false);
         } else if (!isCls && CONFIG.expandMedicalText && cleanVal) {
           cleanVal = CONFIG.expandMedicalText(cleanVal);
         }
+        if (isDiag && cleanVal && window.DiagnosisEngine) {
+          cleanVal = window.DiagnosisEngine.normalizeDiagnosisText(cleanVal);
+        }
         const ta = taId ? document.getElementById(taId) : null;
         if (ta) ta.value = cleanVal;
         richEl.innerHTML = cleanVal
-          ? (isCls ? this.formatClsDisplay(cleanVal) : this.formatClinicalDisplay(cleanVal))
+          ? (isCls ? this.formatClsDisplay(cleanVal) : (isDiag ? this.formatDiagnosisDisplay(cleanVal) : this.formatClinicalDisplay(cleanVal)))
           : '';
+        // Đồng bộ ngày bệnh SXH Dengue sang Modal Tracker khi gõ "SXHD, N5"
+        if (isDiag && cleanVal && window.DiagnosisEngine) {
+          const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+          const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(cleanVal, refIso);
+          if (inferred && inferred.onsetIso) {
+            const dateEl = document.getElementById('editDengueOnsetDate');
+            const sessEl = document.getElementById('editDengueOnsetSession');
+            if (dateEl && dateEl.value !== inferred.onsetIso) {
+              dateEl.value = inferred.onsetIso;
+              if (sessEl && inferred.suggestedSession && !sessEl.value) {
+                sessEl.value = inferred.suggestedSession;
+              }
+              this.handleModalDengueDateChange(true);
+            }
+          }
+        }
         if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh') {
           this.updateModalDiagnosisMetricsPreview();
         }
@@ -5951,8 +6464,9 @@ class PatientController {
       const val = (ta.value || '').trim();
       const field = richEl.dataset.field;
       const isCls = field === 'cls_hien_co' || field === 'cls_can_lam';
+      const isDiag = field === 'chan_doan';
       richEl.innerHTML = val
-        ? (isCls ? this.formatClsDisplay(val) : this.formatClinicalDisplay(val))
+        ? (isCls ? this.formatClsDisplay(val) : (isDiag ? this.formatDiagnosisDisplay(val) : this.formatClinicalDisplay(val)))
         : '';
     });
   }
@@ -8970,6 +9484,7 @@ class PatientController {
             <div class="med-tier-header med-cd-header no-print">
               <div class="med-cell-tools no-print">
                 <button type="button" class="btn-micro-tool btn-micro-dengue" title="Chọn ngày bệnh SXH Dengue (tự nhảy ngày)" aria-label="Ngày bệnh SXH Dengue" onclick="event.stopPropagation(); window.patientController.openClinicalDatePopover(this, '${p.id}', 'dengue')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path></svg></button>
+                <button type="button" class="btn-micro-tool btn-micro-diag-help" title="Tra nhanh cú pháp Chẩn đoán ([Chính], [Cấp], [Kèm], TD, NT/NTH, SXHD)" aria-label="Cú pháp Chẩn đoán" onclick="event.stopPropagation(); window.patientController.openDiagnosisSyntaxHelp(this)">?</button>
                 <button type="button" class="btn-micro-tool" title="Đánh số 1, 2, 3... (Alt+N)" aria-label="Đánh số thứ tự" onclick="event.stopPropagation(); window.patientController.toggleCellNumbering(this.closest('.med-cd-cell').querySelector('.med-cell-editor'), '${p.id}', 'chan_doan')">${this.renderMicroSvg('number')}</button>
                 ${this.renderBulletMicroBtn(p.id, 'chan_doan', '.med-cd-cell')}
                 <button type="button" class="btn-micro-tool btn-micro-hl" title="Highlight đoạn bôi đen (Alt+H)" aria-label="Highlight" onmousedown="event.preventDefault()" onclick="event.stopPropagation(); window.patientController.openCellHighlightPicker(this, '${p.id}', 'chan_doan')">${this.renderMicroSvg('highlight')}</button>
@@ -8978,10 +9493,10 @@ class PatientController {
             </div>
             <div class="med-cell-editor col-editable cd-editor" contenteditable="true"
                  data-patient-id="${p.id}" data-field="chan_doan"
-                 data-placeholder="Chẩn đoán xác định / kèm theo..."
+                 data-placeholder="Chẩn đoán (VD: C: SXHD, N5, có DHCB | Cấp: ... | Kèm: ĐTĐ type 2)"
                  oninput="window.patientController.handleCellInput('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)"
                  onkeydown="window.patientController.handleClinicalKeyDown(event, '${p.id}', 'chan_doan', this)"
-                 onblur="window.patientController.handleCellBlur('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)">${this.formatClinicalDisplay(p.chan_doan || '')}</div>
+                 onblur="window.patientController.handleCellBlur('${p.id}', 'chan_doan', window.patientController.getClinicalCellContent(this), this)">${this.formatDiagnosisDisplay(p.chan_doan || '')}</div>
             ${this.renderDengueDayBarHtml(p, 'table')}
             <div class="med-a-metrics-slot">${this.renderDiagnosisMetricsFooter(p, false)}</div>
           </div>
@@ -9224,7 +9739,7 @@ class PatientController {
 
           <div class="card-diagnosis-section">
             <div class="card-section-label">Chẩn đoán &amp; Vấn đề</div>
-            <div class="card-diagnosis-text">${this.formatClinicalDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
+            <div class="card-diagnosis-text">${this.formatDiagnosisDisplay(p.chan_doan || 'Chưa có chẩn đoán')}</div>
             ${(dengueBarHtml || metricsFooterHtml) ? `<div class="card-diagnosis-badges">${dengueBarHtml}${metricsFooterHtml}</div>` : ''}
           </div>
 
@@ -9669,6 +10184,10 @@ class PatientController {
       if (themThuocVal) themThuocVal = CONFIG.expandMedicalText(themThuocVal);
     }
 
+    if (cdVal && window.DiagnosisEngine) {
+      cdVal = window.DiagnosisEngine.normalizeDiagnosisText(cdVal);
+    }
+
     if (clsHcVal) {
       clsHcVal = this.normalizeClsText(clsHcVal, false);
     }
@@ -9710,8 +10229,18 @@ class PatientController {
 
     const admitDateVal = this.parseClinicalDateToIso(document.getElementById('editAdmissionDate')?.value || '');
     const weightVal = this.parseWeightKg(document.getElementById('editWeightKg')?.value);
-    const dengueOnsetVal = this.parseClinicalDateToIso(document.getElementById('editDengueOnsetDate')?.value || '');
-    const dengueSessionVal = String(document.getElementById('editDengueOnsetSession')?.value || '').trim();
+    let dengueOnsetVal = this.parseClinicalDateToIso(document.getElementById('editDengueOnsetDate')?.value || '');
+    let dengueSessionVal = String(document.getElementById('editDengueOnsetSession')?.value || '').trim();
+    if (!dengueOnsetVal && cdVal && window.DiagnosisEngine) {
+      const refIso = this.parseClinicalDateToIso(this.currentDate) || this.getTodayIso();
+      const inferred = window.DiagnosisEngine.extractDengueOnsetFromDiagnosis(cdVal, refIso);
+      if (inferred && inferred.onsetIso) {
+        dengueOnsetVal = inferred.onsetIso;
+        if (!dengueSessionVal && inferred.suggestedSession) {
+          dengueSessionVal = inferred.suggestedSession;
+        }
+      }
+    }
     const antibioticCoursesVal = this.collectModalAntibioticCourses();
     const vitalsVal = this.collectModalVitals();
     if (weightVal !== null) {

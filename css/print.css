@@ -1197,3 +1197,35 @@
     padding: 0 2pt !important;
   }
 }
+
+
+@media print {
+  .med-diag-validation-bar,
+  .diag-fix-popover {
+    display: none !important;
+  }
+
+  .diag-cat-tag {
+    background: transparent !important;
+    color: #000000 !important;
+    border: 0.75pt solid #333333 !important;
+    padding: 0 3px !important;
+    font-size: 7.5pt !important;
+  }
+
+  .diag-suspected-tag,
+  .diag-dengue-day,
+  .diag-sev-warning,
+  .diag-sev-danger,
+  .diag-inf-source {
+    background: transparent !important;
+    color: #000000 !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .diag-sev-warning,
+  .diag-sev-danger {
+    font-weight: 700 !important;
+  }
+}

@@ -134,12 +134,13 @@ const CONFIG = {
   ABBREVIATIONS_CATEGORIES: {
     'Chẩn đoán thường gặp': [
       { abbr: 'sxh', full: 'SXH Dengue', desc: 'Sốt xuất huyết Dengue' },
-      { abbr: 'sxhd', full: 'SXH Dengue', desc: 'Sốt xuất huyết Dengue' },
+      { abbr: 'sxhd', full: 'Sốt xuất huyết Dengue', desc: 'Sốt xuất huyết Dengue' },
       { abbr: 'vp', full: 'Viêm phổi', desc: 'Viêm phổi' },
       { abbr: 'vpcd', full: 'Viêm phổi cộng đồng', desc: 'Viêm phổi mắc phải cộng đồng' },
       { abbr: 'dtd', full: 'ĐTĐ type 2', desc: 'Đái tháo đường type 2' },
       { abbr: 'dtđ', full: 'ĐTĐ type 2', desc: 'Đái tháo đường type 2' },
       { abbr: 'tha', full: 'Tăng huyết áp', desc: 'Tăng huyết áp' },
+      { abbr: 'nth', full: 'Nhiễm trùng huyết', desc: 'Nhiễm trùng huyết (cần rõ ngõ vào)' },
       { abbr: 'nkh', full: 'Nhiễm khuẩn huyết', desc: 'Nhiễm trùng huyết' },
       { abbr: 'ntth', full: 'Nhiễm trùng tiêu hóa', desc: 'Nhiễm trùng tiêu hóa' },
       { abbr: 'ntt', full: 'Nhiễm trùng tiểu', desc: 'Nhiễm trùng tiết niệu' },

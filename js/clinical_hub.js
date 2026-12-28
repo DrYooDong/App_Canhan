@@ -469,6 +469,13 @@ class ClinicalHub {
       if (series.pao2?.length && setVal('mpPao2', series.pao2[series.pao2.length - 1])) filled.push(`PaO2 ${series.pao2[series.pao2.length - 1]}`);
       if (series.fio2?.length && setVal('mpFio2', series.fio2[series.fio2.length - 1])) filled.push(`FiO2 ${series.fio2[series.fio2.length - 1]}%`);
       if (filled.length) this.calcMapPf();
+    } else if (this.activeToolId === 'tool_ddis') {
+      if (vitals.hr !== undefined && setVal('ddisHrVal', vitals.hr)) filled.push(`Mạch ${vitals.hr}`);
+      if (series.wbc?.length && setVal('ddisWbcVal', series.wbc[series.wbc.length - 1])) filled.push(`WBC ${series.wbc[series.wbc.length - 1]}`);
+      if (series.hct?.length && setVal('ddisHctVal', series.hct[series.hct.length - 1])) filled.push(`Hct ${series.hct[series.hct.length - 1]}%`);
+      if (series.na?.length && setVal('ddisNaVal', series.na[series.na.length - 1])) filled.push(`Na ${series.na[series.na.length - 1]}`);
+      if (series.ure?.length && setVal('ddisUreVal', series.ure[series.ure.length - 1])) filled.push(`Ure ${series.ure[series.ure.length - 1]}`);
+      this.syncDdisFromInputs();
     } else if (this.activeToolId === 'tool_curb65') {
       const cEl = document.getElementById('curb_c');
       const uEl = document.getElementById('curb_u');
@@ -944,6 +951,17 @@ class ClinicalHub {
         defaultTargetField: 'kham_lam_sang',
         keywords: 'phan tang sxh dengue dau hieu canh bao nang soc xuat huyet byt',
         desc: 'Checklist dấu hiệu cảnh báo & tiêu chuẩn SXH Dengue nặng'
+      },
+      {
+        id: 'tool_ddis',
+        name: 'DDIS — Đồng nhiễm vi khuẩn SXH Dengue (See et al.)',
+        short: 'DDIS (SXH N≥5)',
+        icon: '🧫',
+        category: 'infectious',
+        badge: 'SXH N≥5',
+        defaultTargetField: 'chan_doan',
+        keywords: 'ddis dengue dual infection score see et al dong nhiem vi khuan sxh n5 ngay 5 bach cau hct natri ure mach khang sinh',
+        desc: 'Tầm soát đồng nhiễm vi khuẩn ở NB SXH Dengue từ N5 trở đi (5 biến: Mạch, WBC, Hct, Na, Ure)'
       },
 
       // --- NHÓM THANG ĐIỂM LÂM SÀNG (7) ---
@@ -1466,6 +1484,11 @@ class ClinicalHub {
       case 'tool_dengue_classify':
         detailContainer.innerHTML = this.templateToolDengueClassify();
         this.calcDengueClassify();
+        break;
+      case 'tool_ddis':
+        detailContainer.innerHTML = this.templateToolDdis();
+        this.applyPatientContextToActiveTool(false);
+        this.calcDdis();
         break;
       case 'tool_news2': {
         const key = `tool_news2:${this.linkedPatientId || ''}`;
@@ -3592,6 +3615,209 @@ class ClinicalHub {
 
   // ============================================================================
   // 13. THANG ĐIỂM qSOFA (SEPSIS)
+  // ============================================================================
+  // CÔNG CỤ: DDIS — DENGUE DUAL INFECTION SCORE (SEE ET AL., 2013)
+  // Đánh giá nguy cơ đồng nhiễm vi khuẩn ở người bệnh SXH Dengue từ N5 trở đi
+  // ============================================================================
+  templateToolDdis() {
+    const ctx = this.getLinkedPatientContext?.();
+    const dengueDay = (ctx?.p && window.CLSParser?.getDengueDayNumber)
+      ? window.CLSParser.getDengueDayNumber(ctx.p)
+      : null;
+    const dayBanner = dengueDay !== null
+      ? `<div class="hub-auto-detected-strip" style="margin-bottom: 10px;">🦟 Người bệnh đang ở <strong>Ngày ${dengueDay}</strong> SXH Dengue ${dengueDay >= 5 ? '(≥ N5 — chỉ định tầm soát đồng nhiễm vi khuẩn bằng DDIS)' : '(chưa tới N5 — có thể tham khảo nếu nghi ngờ bội nhiễm)'}</div>`
+      : '';
+
+    return `
+      <div class="calc-panel">
+        <div class="calc-panel-header">
+          <div class="calc-title">🧫 Thang Điểm DDIS — Đồng Nhiễm Vi Khuẩn SXH Dengue (See et al.)</div>
+          <div class="calc-subtitle">Dengue Dual Infection Score (0–5 điểm) · Gợi ý đánh giá từ N5 trở đi để quyết định cấy vi sinh &amp; kháng sinh theo kinh nghiệm</div>
+        </div>
+
+        ${dayBanner}
+
+        <div class="calc-checklist">
+          <div class="calc-check-item" id="ddisRow_hr">
+            <input type="checkbox" id="ddis_hr" onchange="window.clinicalHub.calcDdis()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Mạch ≥ 90 lần/phút</span>
+              <span class="calc-check-desc">Nhịp tim nhanh (&lt; 90: 0 đ | ≥ 90: +1 đ)</span>
+            </div>
+            <input type="number" id="ddisHrVal" class="form-control" style="width: 82px; text-align: right; margin-right: 8px;"
+              placeholder="l/p" step="1" oninput="window.clinicalHub.syncDdisFromInputs()">
+            <span class="calc-check-points">+1 đ</span>
+          </div>
+
+          <div class="calc-check-item" id="ddisRow_wbc">
+            <input type="checkbox" id="ddis_wbc" onchange="window.clinicalHub.calcDdis()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Bạch cầu (WBC) ≥ 6.0 K/µL</span>
+              <span class="calc-check-desc">≥ 6,000 /µL (≥ 6 × 10⁹/L) — SXH đơn thuần thường giảm BC</span>
+            </div>
+            <input type="number" id="ddisWbcVal" class="form-control" style="width: 82px; text-align: right; margin-right: 8px;"
+              placeholder="K/µL" step="0.1" oninput="window.clinicalHub.syncDdisFromInputs()">
+            <span class="calc-check-points">+1 đ</span>
+          </div>
+
+          <div class="calc-check-item" id="ddisRow_hct">
+            <input type="checkbox" id="ddis_hct" onchange="window.clinicalHub.calcDdis()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Hematocrit (Hct) &lt; 40%</span>
+              <span class="calc-check-desc">Không cô đặc máu (≥ 40%: 0 đ | &lt; 40%: +1 đ)</span>
+            </div>
+            <input type="number" id="ddisHctVal" class="form-control" style="width: 82px; text-align: right; margin-right: 8px;"
+              placeholder="%" step="0.1" oninput="window.clinicalHub.syncDdisFromInputs()">
+            <span class="calc-check-points">+1 đ</span>
+          </div>
+
+          <div class="calc-check-item" id="ddisRow_na">
+            <input type="checkbox" id="ddis_na" onchange="window.clinicalHub.calcDdis()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Natri máu (Na⁺) &lt; 135 mmol/L</span>
+              <span class="calc-check-desc">Hạ Natri máu (≥ 135: 0 đ | &lt; 135: +1 đ)</span>
+            </div>
+            <input type="number" id="ddisNaVal" class="form-control" style="width: 82px; text-align: right; margin-right: 8px;"
+              placeholder="mmol/L" step="0.5" oninput="window.clinicalHub.syncDdisFromInputs()">
+            <span class="calc-check-points">+1 đ</span>
+          </div>
+
+          <div class="calc-check-item" id="ddisRow_ure">
+            <input type="checkbox" id="ddis_ure" onchange="window.clinicalHub.calcDdis()">
+            <div class="calc-check-content">
+              <span class="calc-check-title">Ure máu ≥ 5.0 mmol/L</span>
+              <span class="calc-check-desc">Tăng Ure máu (&lt; 5: 0 đ | ≥ 5: +1 đ)</span>
+            </div>
+            <input type="number" id="ddisUreVal" class="form-control" style="width: 82px; text-align: right; margin-right: 8px;"
+              placeholder="mmol/L" step="0.1" oninput="window.clinicalHub.syncDdisFromInputs()">
+            <span class="calc-check-points">+1 đ</span>
+          </div>
+        </div>
+
+        <div class="calc-result-box" id="ddisResultBox"></div>
+        ${this.renderToolActions('ddis', 'resetDdis', 'Sao chép DDIS')}
+      </div>
+    `;
+  }
+
+  syncDdisFromInputs() {
+    const readNum = (id) => {
+      const raw = document.getElementById(id)?.value;
+      if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const hr = readNum('ddisHrVal');
+    const wbc = readNum('ddisWbcVal');
+    const hct = readNum('ddisHctVal');
+    const na = readNum('ddisNaVal');
+    const ure = readNum('ddisUreVal');
+
+    if (hr !== null) { const el = document.getElementById('ddis_hr'); if (el) el.checked = hr >= 90; }
+    if (wbc !== null) { const el = document.getElementById('ddis_wbc'); if (el) el.checked = wbc >= 6.0; }
+    if (hct !== null) { const el = document.getElementById('ddis_hct'); if (el) el.checked = hct < 40; }
+    if (na !== null) { const el = document.getElementById('ddis_na'); if (el) el.checked = na < 135; }
+    if (ure !== null) { const el = document.getElementById('ddis_ure'); if (el) el.checked = ure >= 5.0; }
+
+    this.calcDdis();
+  }
+
+  calcDdis() {
+    let score = 0;
+    const criteria = [];
+
+    const readVal = (id) => {
+      const raw = document.getElementById(id)?.value;
+      return raw !== undefined && String(raw).trim() !== '' ? String(raw).trim() : '';
+    };
+
+    if (document.getElementById('ddis_hr')?.checked) {
+      score++;
+      const v = readVal('ddisHrVal');
+      criteria.push(v ? `Mạch ${v}` : 'Mạch ≥90');
+    }
+    if (document.getElementById('ddis_wbc')?.checked) {
+      score++;
+      const v = readVal('ddisWbcVal');
+      criteria.push(v ? `WBC ${v}` : 'WBC ≥6.0');
+    }
+    if (document.getElementById('ddis_hct')?.checked) {
+      score++;
+      const v = readVal('ddisHctVal');
+      criteria.push(v ? `Hct ${v}%` : 'Hct <40%');
+    }
+    if (document.getElementById('ddis_na')?.checked) {
+      score++;
+      const v = readVal('ddisNaVal');
+      criteria.push(v ? `Na ${v}` : 'Na <135');
+    }
+    if (document.getElementById('ddis_ure')?.checked) {
+      score++;
+      const v = readVal('ddisUreVal');
+      criteria.push(v ? `Ure ${v}` : 'Ure ≥5.0');
+    }
+
+    ['ddis_hr', 'ddis_wbc', 'ddis_hct', 'ddis_na', 'ddis_ure'].forEach(id => {
+      const el = document.getElementById(id);
+      el?.closest('.calc-check-item')?.classList.toggle('active', !!el?.checked);
+    });
+
+    const resBox = document.getElementById('ddisResultBox');
+    if (!resBox) return;
+
+    let title = '', cls = '', advice = '';
+    if (score >= 4) {
+      title = '🚨 NGUY CƠ CAO ĐỒNG NHIỄM VI KHUẨN (≥ 4 ĐIỂM)';
+      cls = 'res-critical';
+      advice = 'Độ đặc hiệu rất cao (~94–95%). Nên cấy máu / cấy bệnh phẩm sớm (đàm, nước tiểu), kiểm tra CRP/PCT, X-quang phổi và cân nhắc khởi trị kháng sinh theo kinh nghiệm phù hợp ổ nhiễm nghi ngờ.';
+    } else if (score === 3) {
+      title = '⚠️ NGUY CƠ ĐỒNG NHIỄM ĐÁNG LƯU Ý (3 ĐIỂM)';
+      cls = 'res-moderate';
+      advice = 'Ngưỡng DDIS ≥ 3 có độ nhạy 61% & độ đặc hiệu 83% (See et al.). Đánh giá kỹ lâm sàng tìm ổ nhiễm khu trú (phổi, tiết niệu, tiêu hóa...), làm thêm CRP/PCT và cấy vi sinh nếu còn sốt kéo dài từ N5 trở đi.';
+    } else if (score >= 1) {
+      title = '🟡 NGUY CƠ THẤP–TRUNG BÌNH (1–2 ĐIỂM)';
+      cls = 'res-info';
+      advice = 'Ít gợi ý đồng nhiễm vi khuẩn. Tiếp tục theo dõi diễn tiến sốt, sinh hiệu và huyết học; tránh dùng kháng sinh phổ rộng nếu chưa có bằng chứng ổ nhiễm rõ.';
+    } else {
+      title = '🟢 NGUY CƠ RẤT THẤP (0 ĐIỂM)';
+      cls = 'res-good';
+      advice = 'Ngưỡng DDIS ≥ 1 có độ nhạy 94.4% — 0 điểm giúp loại trừ tốt đồng nhiễm vi khuẩn tại thời điểm đánh giá.';
+    }
+
+    this.setResultSeverity(resBox, cls);
+    const critText = criteria.length > 0 ? ` (${criteria.join(', ')})` : '';
+    const copyText = `DDIS = ${score}/5 điểm${critText} — ${this.stripLeadingEmoji(title)}.`;
+    this.lastResults.ddis = copyText;
+
+    resBox.innerHTML = `
+      <div class="calc-result-main ${cls}">
+        <span class="calc-result-val">${score}</span>
+        <span class="calc-result-unit">/ 5 điểm</span>
+      </div>
+      <div class="calc-stage-title ${cls}">${title}</div>
+      <div class="calc-advice-box">💡 <strong>Hành động lâm sàng:</strong> ${advice}</div>
+      <div class="calc-advice-box" style="margin-top: 6px; font-size: 11.5px; opacity: 0.9;">
+        📊 <strong>Hiệu năng (See et al., 2013):</strong> DDIS ≥ 1 (Sn 94.4%) · DDIS ≥ 3 (Sn 61%, Sp 83%) · DDIS ≥ 4 (Sp 94.4–95%)
+      </div>
+      ${this.renderCopyPreview(copyText)}
+    `;
+  }
+
+  resetDdis() {
+    ['ddisHrVal', 'ddisWbcVal', 'ddisHctVal', 'ddisNaVal', 'ddisUreVal'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    ['ddis_hr', 'ddis_wbc', 'ddis_hct', 'ddis_na', 'ddis_ure'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this.calcDdis();
+  }
+
+  // ============================================================================
+  // CÔNG CỤ: qSOFA
   // ============================================================================
   templateToolQsofa() {
     return `
