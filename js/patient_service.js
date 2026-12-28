@@ -2625,6 +2625,7 @@ class PatientController {
       if (previewEl) {
         previewEl.innerHTML = `<span class="dengue-preview-empty">Chọn ngày khởi phát sốt, bấm nhanh N1–N10 hoặc nhập số ngày (VD: N8, N9, N11...) để tự động nhảy ngày mỗi 0h.</span>`;
       }
+      this.updateModalDiagnosisMetricsPreview?.();
       return;
     }
 
@@ -2655,6 +2656,7 @@ class PatientController {
         ? `<span class="dengue-preview-pill pill-dengue-${info.level}">🦟 Hôm nay (${todayShort}): <strong>Ngày ${info.dayNum}</strong> · ${this.escape(info.phaseLabel)}</span><span class="dengue-preview-hint">Qua ngày mới tự nhảy N${nextDayNum}</span>`
         : `<span class="dengue-preview-pill pill-dengue-neutral">📅 Ngày khởi phát: ${this.escape(info.onsetDMY)}</span>`;
     }
+    this.updateModalDiagnosisMetricsPreview?.();
   }
 
   setModalDengueDayNumber(dayNum) {
@@ -4120,8 +4122,8 @@ class PatientController {
     // 1. Cập nhật ngay lập tức vào bộ nhớ RAM
     this.patientList[idx][field] = rawValue;
 
-    // Nếu sửa trực tiếp ô LS, đồng bộ lại sinh hiệu và làm mới dải sinh hiệu + thang điểm realtime
-    if (field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'cls_hien_co') {
+    // Nếu sửa trực tiếp ô LS, CLS, Chẩn đoán (A), Tuổi hoặc Y lệnh: đồng bộ sinh hiệu & làm mới dải chỉ số + thang điểm realtime
+    if (field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'cls_hien_co' || field === 'chan_doan' || field === 'nam_sinh_tuoi' || field === 'y_lenh') {
       if (field === 'kham_lam_sang') {
         this.syncStructuredVitalsFromLsText(this.patientList[idx]);
       }
@@ -4129,8 +4131,9 @@ class PatientController {
         clearTimeout(this._liveMetricTimers[patientId]);
       }
       if (!this._liveMetricTimers) this._liveMetricTimers = {};
+      const shouldRefreshVitals = (field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'cls_hien_co');
       this._liveMetricTimers[patientId] = setTimeout(() => {
-        this.refreshRowVitalsStrip(patientId);
+        if (shouldRefreshVitals) this.refreshRowVitalsStrip(patientId);
         this.refreshRowDiagnosisMetrics(patientId);
       }, 240);
     }
@@ -4290,7 +4293,7 @@ class PatientController {
         this.syncStructuredVitalsFromLsText(this.patientList[idx]);
         this.refreshRowVitalsStrip(patientId);
       }
-      if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'y_lenh' || field === 'nam_sinh_tuoi') {
+      if (field === 'cls_hien_co' || field === 'kham_lam_sang' || field === 'trieu_chung' || field === 'chan_doan' || field === 'y_lenh' || field === 'nam_sinh_tuoi') {
         this.refreshRowDiagnosisMetrics(patientId);
       }
 
@@ -5576,12 +5579,21 @@ class PatientController {
     return [];
   }
 
+  getDiagnosisSuggestedTools(patient, computedMetrics = null) {
+    if (!patient) return [];
+    if (window.CLSParser?.suggestToolsForDiagnosis) {
+      return window.CLSParser.suggestToolsForDiagnosis(patient, computedMetrics);
+    }
+    return [];
+  }
+
   renderDiagnosisMetricsFooter(patient, isModal = false) {
     const metrics = this.computePatientClinicalMetrics(patient);
-    if (!metrics || metrics.length === 0) return '';
+    const suggestions = this.getDiagnosisSuggestedTools(patient, metrics);
+    if ((!metrics || metrics.length === 0) && (!suggestions || suggestions.length === 0)) return '';
 
     const pid = patient.id || '';
-    const pillsHtml = metrics.map(m => `
+    const computedPillsHtml = (metrics || []).map(m => `
       <button type="button" class="a-metric-pill a-metric-${m.level}"
         title="${this.escape(m.tooltip)}"
         onclick="event.stopPropagation(); window.clinicalHub?.openModal?.('${m.toolId}', '${pid}')">
@@ -5589,18 +5601,32 @@ class PatientController {
       </button>
     `).join('');
 
+    const suggestedPillsHtml = (suggestions || []).map(s => `
+      <button type="button" class="a-metric-pill a-metric-suggest"
+        title="${this.escape(s.tooltip)}"
+        onclick="event.stopPropagation(); window.clinicalHub?.openModal?.('${s.toolId}', '${pid}')">
+        <span class="a-metric-suggest-dot" aria-hidden="true">✦</span>${this.escape(s.short)}
+      </button>
+    `).join('');
+
     const pinAction = isModal
       ? `window.patientController.applyMetricsNoteToModalDiagnosis()`
       : `event.stopPropagation(); window.patientController.applyMetricsNoteToDiagnosis('${pid}')`;
 
+    const hasComputed = metrics && metrics.length > 0;
+    const barTitle = hasComputed
+      ? 'Chỉ số tự động tính từ (O) LS & CLS kèm thang điểm gợi ý theo Chẩn đoán (A)'
+      : 'Thang điểm & chỉ số gợi ý theo Chẩn đoán (A) — Bấm để mở & tự điền dữ liệu NB';
+
     return `
-      <div class="med-a-metrics-bar no-print" title="Chỉ số tự động tính từ (O) LS & CLS">
-        <div class="med-a-metrics-pills">${pillsHtml}</div>
+      <div class="med-a-metrics-bar no-print" title="${barTitle}">
+        <div class="med-a-metrics-pills">${computedPillsHtml}${suggestedPillsHtml}</div>
+        ${hasComputed ? `
         <button type="button" class="btn-a-pin-metrics" onclick="${pinAction}"
-          title="Ghi chú toàn bộ chỉ số vào cuối phần (A) Chẩn đoán">
+          title="Ghi chú toàn bộ chỉ số đã tính vào cuối phần (A) Chẩn đoán">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
           <span>Ghi (A)</span>
-        </button>
+        </button>` : ''}
       </div>
     `;
   }
@@ -5697,6 +5723,8 @@ class PatientController {
       cls_hien_co: document.getElementById('editClsHienCo')?.value ?? base.cls_hien_co ?? '',
       chan_doan: document.getElementById('editDiagnosis')?.value ?? base.chan_doan ?? '',
       y_lenh: document.getElementById('editOrders')?.value ?? base.y_lenh ?? '',
+      dengue_onset_date: document.getElementById('editDengueOnsetDate')?.value || base.dengue_onset_date || '',
+      dengue_onset_session: document.getElementById('editDengueOnsetSession')?.value || base.dengue_onset_session || '',
       vitals: modalVitals
     };
   }

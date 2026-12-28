@@ -111,6 +111,17 @@ class ClinicalHub {
         this.state.hctTab = 'hct';
       } else if (preselectToolId === 'tool_bmi_bsa') {
         resolvedId = 'tool_bmi_ibw';
+      } else if (preselectToolId === 'tool_na_corr') {
+        this.state.elecTab = 'na';
+        resolvedId = 'tool_electrolytes';
+      } else if (preselectToolId === 'tool_ca_corr') {
+        this.state.elecTab = 'ca';
+        resolvedId = 'tool_electrolytes';
+      } else if (preselectToolId === 'tool_uag') {
+        this.state.urineKTab = 'uag';
+        resolvedId = 'tool_urine_k_uag';
+      } else if (preselectToolId === 'tool_urine_k_uag') {
+        this.state.urineKTab = 'k';
       }
       this.activeToolId = resolvedId;
       this.recordRecentTool(resolvedId);

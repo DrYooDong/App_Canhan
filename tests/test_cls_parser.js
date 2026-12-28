@@ -175,4 +175,37 @@ assert.deepStrictEqual(sUrine.ure, [6.5], 'Không nhận nhầm Ure niệu thàn
 assert.deepStrictEqual(sUrine.cre.vals, [90], 'Không nhận nhầm Cre niệu thành Cre máu');
 console.log('  ✅ 10. Chống nhận nhầm XN nước tiểu (Na/K/Cl/Cre/Ure niệu, U_Na/U_K/U_Cl) thành XN máu: PASS');
 
-console.log('\n🎉 Toàn bộ 10/10 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');
+// 11. Gợi ý chỉ số & thang điểm liên quan trực tiếp đến Chẩn đoán (A) và chống trùng lặp với chỉ số đã tự tính
+const sCirrhosisAf = P.suggestToolsForDiagnosis({ chan_doan: 'Xơ gan mất bù / Rung nhĩ đáp ứng thất nhanh' }, []);
+const cirrhosisTools = sCirrhosisAf.map(x => x.toolId);
+assert.ok(cirrhosisTools.includes('tool_child_pugh'), 'Xơ gan phải gợi ý Child-Pugh');
+assert.ok(cirrhosisTools.includes('tool_liver_score'), 'Xơ gan phải gợi ý MELD-Na / FIB-4');
+assert.ok(cirrhosisTools.includes('tool_chadsvasc'), 'Rung nhĩ phải gợi ý CHA2DS2-VASc');
+
+const sPharyngitis = P.suggestToolsForDiagnosis({ chan_doan: 'Viêm họng cấp mủ' }, []);
+assert.deepStrictEqual(sPharyngitis.map(x => x.toolId), ['tool_centor', 'tool_mcisaac'], 'Viêm họng cấp không bị nhầm CAP và gợi ý Centor + McIsaac');
+
+// Chống nhầm chữ "cấp" thành CAP cho PSI/PORT
+const mPharyngitis = P.computeMetrics({ nam_sinh_tuoi: '1950 (76)', chan_doan: 'Viêm họng cấp mủ' });
+assert.ok(!mPharyngitis.some(m => m.key === 'psi_port'), 'Không được nhầm "cấp" thành CAP để tính PSI/PORT');
+
+const sDengue = P.suggestToolsForDiagnosis({ chan_doan: 'Sốt xuất huyết Dengue N4' }, []);
+assert.ok(sDengue.some(x => x.toolId === 'tool_dengue_classify') && sDengue.some(x => x.toolId === 'tool_hct_concentrate') && sDengue.some(x => x.toolId === 'tool_dengue_fluid'), 'SXH Dengue gợi ý Phân tầng, ΔHct/ΔPLT & Bù dịch');
+
+const sAki = P.suggestToolsForDiagnosis({ chan_doan: 'Tổn thương thận cấp (AKI) / Hạ Kali máu / Toan hóa ống thận' }, []);
+const akiTools = sAki.map(x => x.toolId);
+assert.ok(akiTools.includes('tool_kdigo_aki') && akiTools.includes('tool_aki_urine') && akiTools.includes('tool_urine_k_uag') && akiTools.includes('tool_uag'), 'AKI + Hạ Kali + RTA gợi ý KDIGO, FENa/FEUre, K+/Cr-TTKG, UAG');
+
+const sGiBleed = P.suggestToolsForDiagnosis({ chan_doan: 'Xuất huyết tiêu hóa trên nghĩ do loét dạ dày' }, []);
+assert.ok(sGiBleed.some(x => x.toolId === 'tool_gbs'), 'XHTH trên gợi ý Glasgow-Blatchford');
+
+const sElectrolyte = P.suggestToolsForDiagnosis({ chan_doan: 'Hạ Natri máu nặng / ĐTĐ mất bù (HHS)' }, []);
+const elecTools = sElectrolyte.map(x => x.toolId);
+assert.ok(elecTools.includes('tool_sodium_correct') && elecTools.includes('tool_posm') && elecTools.includes('tool_na_corr'), 'Hạ Na+ / HHS gợi ý Điều chỉnh Na+, Posm & Na+ hiệu chỉnh');
+
+// Chống trùng lặp: bệnh nhân Viêm phổi + AKI đã tính sẵn CURB-65, PSI, AKI 2, NLR, CAR -> không gợi ý trùng lại
+const sDedup = P.suggestToolsForDiagnosis(pneumoniaAkiPatient, m8);
+assert.ok(!sDedup.some(x => ['tool_curb65', 'tool_psi_port', 'tool_kdigo_aki', 'tool_nlr_car'].includes(x.toolId)), 'Không gợi ý trùng công cụ đã có số liệu tính sẵn');
+console.log('  ✅ 11. Gợi ý thang điểm theo Chẩn đoán (A) & khử trùng lặp với chỉ số đã tính: PASS');
+
+console.log('\n🎉 Toàn bộ 11/11 nhóm kiểm thử CLSParser & Clinical Scoring đều PASS!');

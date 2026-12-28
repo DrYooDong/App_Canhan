@@ -1607,7 +1607,7 @@
     }
 
     // 7. CURB-65 (khi chẩn đoán viêm phổi hoặc có Ure > 7 / điểm ≥ 2 — chỉ khớp CAP viết hoa, tránh chữ "cấp" bỏ dấu)
-    const isPneumonia = /viem phoi|\bvp\b|vpcd/.test(diagFolded) || /\bCAP\b/.test(patient.chan_doan || '');
+    const isPneumonia = /viem phoi|pneumonia|\bvp\b|vpcd/.test(diagFolded) || /\bCAP\b/.test(patient.chan_doan || '');
     const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
     if (isPneumonia || latestUre !== undefined) {
       let cScore = 0;
@@ -2189,7 +2189,7 @@
     }
 
     // 31. PSI / PORT ước tính nhanh cho NB Viêm phổi cộng đồng (từ tuổi, sinh hiệu & CLS sẵn có)
-    if (age !== null && age >= 18 && /viem phoi|pneumonia|\bcap\b/.test(diagFolded)) {
+    if (age !== null && age >= 18 && isPneumonia) {
       let psiEst = age;
       const psiParts = [`Tuổi ${age}`];
       if (vitals.alteredMental) { psiEst += 20; psiParts.push('RL tri giác +20'); }
@@ -2219,6 +2219,196 @@
     }
 
     return metrics;
+  }
+
+  /**
+   * Gợi ý các chỉ số & thang điểm lâm sàng liên quan trực tiếp đến Chẩn đoán (A)
+   * Tự động loại bỏ những công cụ đã được tính ra số liệu cụ thể trong computeMetrics() để không trùng lặp
+   */
+  function suggestToolsForDiagnosis(patient, computedMetrics = null) {
+    if (!patient) return [];
+    const rawDiag = stripHtmlPreserveNumbers(patient.chan_doan || '');
+    const diagFolded = foldVietnamese(rawDiag);
+    const hasDengueDate = Boolean(patient.dengue_onset_date || patient.clinical_dates?.dengue_onset_date);
+
+    if (!diagFolded && !hasDengueDate) return [];
+
+    const existing = Array.isArray(computedMetrics) ? computedMetrics : computeMetrics(patient);
+    const coveredTools = new Set();
+    const coveredKeys = new Set();
+
+    existing.forEach((m) => {
+      if (!m) return;
+      if (m.key) coveredKeys.add(m.key);
+      if (m.toolId) coveredTools.add(m.toolId);
+      if (m.toolId === 'tool_delta_plt') coveredTools.add('tool_hct_concentrate');
+      if (m.key === 'na_corr') coveredTools.add('tool_na_corr');
+      if (m.key === 'ca_corr') coveredTools.add('tool_ca_corr');
+    });
+
+    const suggestions = [];
+    const addedTools = new Set();
+    const MAX_SUGGESTIONS = 6;
+
+    const addSuggestion = (toolId, short, tooltip, extraCoveredKeys = []) => {
+      if (suggestions.length >= MAX_SUGGESTIONS) return;
+      if (addedTools.has(toolId) || coveredTools.has(toolId)) return;
+      if (extraCoveredKeys.some((k) => coveredKeys.has(k))) return;
+      addedTools.add(toolId);
+      suggestions.push({
+        key: `suggest_${toolId}`,
+        toolId,
+        short,
+        level: 'suggest',
+        isSuggestion: true,
+        tooltip
+      });
+    };
+
+    // 1. Viêm phổi cộng đồng / bệnh viện (CAP, HAP, VAP, VP, VPCD)
+    const isPneumonia = /viem phoi|pneumonia|\bvpcd\b|\bvp\b/.test(diagFolded) || /\b(?:CAP|HAP|VAP)\b/.test(rawDiag);
+    if (isPneumonia) {
+      addSuggestion('tool_curb65', 'CURB-65', 'Gợi ý theo chẩn đoán Viêm phổi — Bấm mở & tự điền CURB-65 / CRB-65', ['curb65']);
+      addSuggestion('tool_psi_port', 'PSI/PORT', 'Gợi ý theo chẩn đoán Viêm phổi — Bấm mở & tự điền thang điểm PSI/PORT (Class I–V)', ['psi_port']);
+      addSuggestion('tool_news2', 'NEWS2', 'Gợi ý theo chẩn đoán Viêm phổi — Bấm mở thang điểm cảnh báo sớm NEWS2', ['news2']);
+      addSuggestion('tool_nlr_car', 'NLR · CAR', 'Gợi ý theo chẩn đoán Viêm phổi — Bấm mở tỷ số viêm NLR & CRP/Albumin', ['nlr', 'car']);
+    }
+
+    // 2. Sốt xuất huyết Dengue (SXH)
+    const isDengue = hasDengueDate || /sot xuat huyet|dengue|\bsxh\b/.test(diagFolded);
+    if (isDengue) {
+      addSuggestion('tool_dengue_classify', 'Phân tầng SXH', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở checklist phân tầng Bộ Y tế');
+      addSuggestion('tool_hct_concentrate', 'ΔHct · ΔPLT', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở công cụ tính cô đặc máu ΔHct & ΔPLT', ['delta_hct', 'delta_plt']);
+      addSuggestion('tool_dengue_fluid', 'Bù dịch SXH', 'Gợi ý theo chẩn đoán SXH Dengue — Bấm mở tính tốc độ dịch truyền theo phác đồ BYT');
+    }
+
+    // 3. Viêm họng / Viêm amidan cấp (Liên cầu nhóm A - GAS)
+    const isPharyngitis = /viem hong|viem amidan|viem a-mi-dan|amidan cap|pharyngitis|tonsillitis|lien cau nhom a/.test(diagFolded) || /\bGAS\b/.test(rawDiag);
+    if (isPharyngitis) {
+      addSuggestion('tool_centor', 'Centor', 'Gợi ý theo chẩn đoán Viêm họng/Amidan — Bấm mở thang điểm Centor (1981)');
+      addSuggestion('tool_mcisaac', 'McIsaac', 'Gợi ý theo chẩn đoán Viêm họng/Amidan — Bấm mở thang điểm McIsaac (hiệu chỉnh tuổi)');
+    }
+
+    // 4. Nhiễm khuẩn huyết / Sepsis / Sốc nhiễm khuẩn
+    const isSepsis = /nhiem khuan huyet|nhiem trung huyet|sepsis|soc nhiem khuan|soc nhiem trung|septic shock|nhiem khuan nang|nhiem trung nang|\bnkh\b/.test(diagFolded);
+    if (isSepsis) {
+      addSuggestion('tool_qsofa', 'qSOFA', 'Gợi ý theo chẩn đoán Nhiễm khuẩn huyết — Bấm mở tầm soát nhanh qSOFA', ['qsofa']);
+      addSuggestion('tool_sofa', 'SOFA', 'Gợi ý theo chẩn đoán Nhiễm khuẩn huyết — Bấm mở thang điểm suy đa tạng SOFA (6 cơ quan)', ['sofa']);
+      addSuggestion('tool_sirs', 'SIRS', 'Gợi ý theo chẩn đoán Nhiễm khuẩn huyết — Bấm mở tiêu chuẩn đáp ứng viêm hệ thống SIRS', ['sirs']);
+      addSuggestion('tool_nlr_car', 'NLR · CAR', 'Gợi ý theo chẩn đoán Nhiễm khuẩn huyết — Bấm mở tỷ số NLR & CRP/Albumin', ['nlr', 'car']);
+      addSuggestion('tool_news2', 'NEWS2', 'Gợi ý theo chẩn đoán Nhiễm khuẩn huyết — Bấm mở thang điểm cảnh báo sớm NEWS2', ['news2']);
+    }
+
+    // 5. Xơ gan / Suy gan / Viêm gan / Cổ trướng / Não gan
+    const isLiver = /xo gan|suy gan|viem gan|co truong|nao gan|cirrhosis|hepatitis|liver failure|tang ap luc tinh mach cua|ap xe gan|\bhcc\b/.test(diagFolded);
+    if (isLiver) {
+      addSuggestion('tool_child_pugh', 'Child-Pugh', 'Gợi ý theo chẩn đoán bệnh lý Gan — Bấm mở phân độ Child-Pugh (Class A/B/C)');
+      addSuggestion('tool_liver_score', 'MELD-Na · FIB-4', 'Gợi ý theo chẩn đoán bệnh lý Gan — Bấm mở MELD-Na, FIB-4 & tỷ số AST/ALT', ['meld', 'fib4', 'ast_alt']);
+    }
+
+    // 6. Tổn thương thận cấp / Suy thận cấp / AKI
+    const isAki = /ton thuong than cap|suy than cap|\baki\b|thieu nieu|vo nieu|hoai tu ong than|\batn\b/.test(diagFolded);
+    if (isAki) {
+      addSuggestion('tool_kdigo_aki', 'KDIGO AKI', 'Gợi ý theo chẩn đoán AKI/Suy thận cấp — Bấm mở phân độ KDIGO AKI (Độ 1–3)', ['aki_kdigo']);
+      addSuggestion('tool_aki_urine', 'FENa · FEUre', 'Gợi ý theo chẩn đoán AKI — Bấm mở FENa, FEUre & BUN/Cre phân biệt trước thận vs ATN', ['bun_cr']);
+      addSuggestion('tool_crcl', 'CrCl', 'Gợi ý chỉnh liều kháng sinh theo chức năng thận — Bấm mở Cockcroft-Gault CrCl', ['crcl']);
+    }
+
+    // 7. Bệnh thận mạn / Suy thận mạn / CKD
+    const isCkd = /benh than man|suy than man|\bckd\b|\bbtm\b|hoi chung than hu|viem cau than/.test(diagFolded) || (!isAki && /suy than/.test(diagFolded));
+    if (isCkd) {
+      addSuggestion('tool_egfr', 'eGFR', 'Gợi ý theo chẩn đoán Bệnh thận mạn — Bấm mở eGFR (CKD-EPI 2021) phân độ G1–G5', ['egfr']);
+      addSuggestion('tool_crcl', 'CrCl', 'Gợi ý theo chẩn đoán Bệnh thận — Bấm mở Cockcroft-Gault CrCl chỉnh liều thuốc', ['crcl']);
+    }
+
+    // 8. Rung nhĩ / Cuồng nhĩ
+    const isAf = /rung nhi|cuong nhi|atrial fibrillation|atrial flutter|loan nhip hoan toan/.test(diagFolded) || /\b(?:AF|AFib)\b/.test(rawDiag);
+    if (isAf) {
+      addSuggestion('tool_chadsvasc', 'CHA₂DS₂-VASc', 'Gợi ý theo chẩn đoán Rung nhĩ — Bấm mở thang điểm CHA₂DS₂-VASc đánh giá kháng đông');
+    }
+
+    // 9. Xuất huyết tiêu hóa trên (XHTH)
+    const isGiBleed = /xuat huyet tieu hoa|\bxhth\b|gi bleed|ugib|non ra mau|non mau|tieu phan den|di cau phan den|vo gian tinh mach thuc quan|loet da day.*xuat huyet|xuat huyet.*da day/.test(diagFolded);
+    if (isGiBleed) {
+      addSuggestion('tool_gbs', 'Blatchford (GBS)', 'Gợi ý theo chẩn đoán Xuất huyết tiêu hóa — Bấm mở thang điểm Glasgow-Blatchford', ['delta_hb']);
+    }
+
+    // 10. Hạ / Tăng Natri máu
+    const isSodiumDisorder = /ha natri|tang natri|ha na\b|tang na\b|hyponatremi|hypernatremi|roi loan natri/.test(diagFolded);
+    if (isSodiumDisorder) {
+      addSuggestion('tool_sodium_correct', 'Điều chỉnh Na⁺', 'Gợi ý theo chẩn đoán Rối loạn Natri — Bấm mở công thức Adrogue-Madias & FWD');
+      addSuggestion('tool_posm', 'Posm · Tonicity', 'Gợi ý theo chẩn đoán Rối loạn Natri — Bấm mở Áp lực thẩm thấu máu & Tonicity', ['osmolality']);
+      addSuggestion('tool_na_corr', 'Na⁺ hiệu chỉnh', 'Gợi ý theo chẩn đoán Hạ Natri máu — Bấm mở hiệu chỉnh Na⁺ theo Glucose', ['na_corr']);
+    }
+
+    // 11. Hạ / Tăng Kali máu
+    const isPotassiumDisorder = /ha kali|tang kali|ha k\+|tang k\+|hypokalemi|hyperkalemi|roi loan kali/.test(diagFolded);
+    if (isPotassiumDisorder) {
+      addSuggestion('tool_urine_k_uag', 'K⁺/Cr · TTKG', 'Gợi ý theo chẩn đoán Rối loạn Kali máu — Bấm mở Urine K⁺/Cr & TTKG');
+    }
+
+    // 12. Toan hóa ống thận / NAGMA
+    const isRta = /toan hoa ong than|\brta\b|\bnagma\b|toan chuyen hoa ag binh thuong|toan chuyen hoa tang clo/.test(diagFolded);
+    if (isRta) {
+      addSuggestion('tool_uag', 'UAG', 'Gợi ý theo chẩn đoán Toan hóa ống thận / NAGMA — Bấm mở Urine Anion Gap (UAG)');
+    }
+
+    // 13. Toan chuyển hóa / DKA / Toan lactic / Ngộ độc rượu-methanol
+    const isAcidosis = /toan chuyen hoa|toan ceton|nhiem toan|toan lactic|acidosis|\bdka\b|toan kiem|kiem toan|ngo doc methanol|ngo doc ruou|ngo doc ethanol|ngo doc ethylene/.test(diagFolded);
+    if (isAcidosis) {
+      addSuggestion('tool_anion_gap', 'AG · Winter · Δ/Δ', 'Gợi ý theo chẩn đoán Toan chuyển hóa/DKA — Bấm mở Anion Gap, Winter & Delta-Delta', ['anion_gap', 'winter', 'delta_delta']);
+      addSuggestion('tool_posm', 'Posm · Osm Gap', 'Gợi ý theo chẩn đoán Toan/Ngộ độc — Bấm mở ALTT máu & Khoảng trống thẩm thấu', ['osmolality']);
+    }
+
+    // 14. Tăng áp lực thẩm thấu (HHS) / ĐTĐ mất bù / Tăng đường huyết cấp
+    const isHhs = /tang ap luc tham thau|\bhhs\b|hon me tang duong|tang duong huyet|dai thao duong.*mat bu|dtd.*mat bu/.test(diagFolded);
+    if (isHhs) {
+      addSuggestion('tool_posm', 'Posm · Tonicity', 'Gợi ý theo chẩn đoán Tăng đường huyết/HHS — Bấm mở Posm & Tonicity', ['osmolality']);
+      addSuggestion('tool_na_corr', 'Na⁺ hiệu chỉnh', 'Gợi ý theo chẩn đoán Tăng đường huyết — Bấm mở Na⁺ hiệu chỉnh theo Glucose', ['na_corr']);
+      addSuggestion('tool_anion_gap', 'AG · Winter', 'Gợi ý theo chẩn đoán ĐTĐ mất bù — Bấm mở Anion Gap tầm soát DKA phối hợp', ['anion_gap']);
+    }
+
+    // 15. Hạ / Tăng Calci máu & Rối loạn điện giải chung
+    const isCalciumDisorder = /ha calci|tang calci|ha canxi|tang canxi|hypocalcemi|hypercalcemi/.test(diagFolded);
+    if (isCalciumDisorder) {
+      addSuggestion('tool_ca_corr', 'Ca²⁺ hiệu chỉnh', 'Gợi ý theo chẩn đoán Rối loạn Calci — Bấm mở Ca²⁺ hiệu chỉnh theo Albumin', ['ca_corr']);
+    }
+    if (!isSodiumDisorder && !isPotassiumDisorder && !isCalciumDisorder && /roi loan dien giai|\brldg\b/.test(diagFolded)) {
+      addSuggestion('tool_na_corr', 'Na⁺ · Ca²⁺ hiệu chỉnh', 'Gợi ý theo chẩn đoán Rối loạn điện giải — Bấm mở hiệu chỉnh Na⁺ & Ca²⁺', ['na_corr', 'ca_corr']);
+      addSuggestion('tool_posm', 'Posm · Tonicity', 'Gợi ý theo chẩn đoán Rối loạn điện giải — Bấm mở ALTT máu (Posm)', ['osmolality']);
+    }
+
+    // 16. Rối loạn tri giác / Hôn mê / Đột quỵ / Viêm màng não / CTSN
+    const isNeuro = /hon me|roi loan tri giac|dot quy|tai bien mach mau nao|\btbmmn\b|nhoi mau nao|xuat huyet nao|chan thuong so nao|\bctsn\b|viem mang nao|viem nao|stroke|meningitis|encephalitis/.test(diagFolded);
+    if (isNeuro) {
+      addSuggestion('tool_glasgow', 'Glasgow (GCS)', 'Gợi ý theo chẩn đoán Thần kinh/Tri giác — Bấm mở thang điểm hôn mê Glasgow (GCS)');
+      addSuggestion('tool_news2', 'NEWS2', 'Gợi ý theo dõi cảnh báo sớm — Bấm mở thang điểm NEWS2', ['news2']);
+    }
+
+    // 17. Suy hô hấp / ARDS / Đợt cấp COPD / Hen nặng / Phù phổi cấp
+    const isRespFailure = /suy ho hap|\bards\b|dot cap copd|copd dot cap|hen phe quan nang|con hen ac tinh|phu phoi cap|\boap\b/.test(diagFolded);
+    if (isRespFailure) {
+      addSuggestion('tool_map_pf', 'MAP · P/F', 'Gợi ý theo chẩn đoán Suy hô hấp/ARDS — Bấm mở tính P/F Ratio & MAP', ['pf', 'sf_ratio', 'rox_index']);
+      addSuggestion('tool_news2', 'NEWS2', 'Gợi ý theo chẩn đoán Suy hô hấp — Bấm mở thang điểm cảnh báo sớm NEWS2', ['news2']);
+    }
+
+    // 18. Sốc / Tụt huyết áp / Choáng
+    const isShock = /(?:^|[\s,;:.(\/-])(?:soc|choang)\b|tut huyet ap|\bshock\b/.test(diagFolded);
+    if (isShock) {
+      addSuggestion('tool_map_pf', 'MAP · Hiệu áp', 'Gợi ý theo chẩn đoán Sốc/Tụt HA — Bấm mở tính MAP, Hiệu áp & Shock Index', ['map', 'pp', 'shock_index', 'msi']);
+      addSuggestion('tool_sofa', 'SOFA', 'Gợi ý theo chẩn đoán Sốc — Bấm mở đánh giá suy đa tạng SOFA', ['sofa']);
+      addSuggestion('tool_news2', 'NEWS2', 'Gợi ý theo dõi cảnh báo sớm — Bấm mở thang điểm NEWS2', ['news2']);
+    }
+
+    // 19. Nhiễm khuẩn khu trú / Viêm nặng khác (NKTN, viêm đường mật, viêm tụy cấp, viêm mô bào...)
+    const isOtherInfection = /nhiem khuan tiet nieu|nhiem trung tiet nieu|\bnktn\b|\buti\b|viem be than|viem duong mat|nhiem trung duong mat|viem mo bao|viem mo te bao|viem tuy cap|viem phuc mac|viem mang trong tim|sot chua ro nguyen nhan/.test(diagFolded);
+    if (isOtherInfection) {
+      addSuggestion('tool_qsofa', 'qSOFA', 'Gợi ý tầm soát Sepsis cho bệnh lý nhiễm khuẩn — Bấm mở qSOFA', ['qsofa']);
+      addSuggestion('tool_sirs', 'SIRS', 'Gợi ý đánh giá đáp ứng viêm hệ thống — Bấm mở SIRS', ['sirs']);
+      addSuggestion('tool_nlr_car', 'NLR · CAR', 'Gợi ý đánh giá mức độ viêm nhiễm — Bấm mở tỷ số NLR & CRP/Albumin', ['nlr', 'car']);
+    }
+
+    return suggestions;
   }
 
   /**
@@ -2332,7 +2522,7 @@
 
     // 7. CURB-65 (khi có tuổi hoặc Ure hoặc HA/NT)
     const latestUre = series.ure?.length ? series.ure[series.ure.length - 1] : undefined;
-    const isPneumonia = /viem phoi|\bvp\b|vpcd/.test(foldVietnamese(patient.chan_doan || '')) || /\bCAP\b/.test(patient.chan_doan || '');
+    const isPneumonia = /viem phoi|pneumonia|\bvp\b|vpcd/.test(foldVietnamese(patient.chan_doan || '')) || /\bCAP\b/.test(patient.chan_doan || '');
     if (isPneumonia || latestUre !== undefined || (vitals.rr !== undefined && vitals.sbp !== undefined)) {
       let c = 0;
       const parts = [];
@@ -2385,6 +2575,7 @@
     computeSofaBreakdown,
     computeNews2FromVitals,
     computeMetrics,
+    suggestToolsForDiagnosis,
     computeVitalScoreSummary,
     getCustomAliases: () => [...customAliases],
     loadCustomAliases,

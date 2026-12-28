@@ -11818,6 +11818,27 @@ body.dark-theme .empty-banner-icon.empty-banner-svg {
   border-color: #bfdbfe;
 }
 
+.a-metric-suggest {
+  gap: 3px;
+  background: #f0fdfa;
+  color: #0f766e;
+  border: 1px dashed rgba(13, 148, 136, 0.48);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.a-metric-suggest:hover {
+  background: #ccfbf1;
+  border-style: solid;
+  border-color: #14b8a6;
+}
+
+.a-metric-suggest-dot {
+  font-size: 9px;
+  line-height: 1;
+  color: #0d9488;
+}
+
 .btn-a-pin-metrics {
   display: inline-flex;
   align-items: center;
@@ -11909,6 +11930,22 @@ body.dark-theme .a-metric-info {
   background: rgba(56, 189, 248, 0.16);
   color: #bae6fd;
   border-color: rgba(56, 189, 248, 0.35);
+}
+
+body.dark-theme .a-metric-suggest {
+  background: rgba(20, 184, 166, 0.14);
+  color: #5eead4;
+  border: 1px dashed rgba(45, 212, 191, 0.45);
+}
+
+body.dark-theme .a-metric-suggest:hover {
+  background: rgba(20, 184, 166, 0.24);
+  border-style: solid;
+  border-color: #2dd4bf;
+}
+
+body.dark-theme .a-metric-suggest-dot {
+  color: #2dd4bf;
 }
 
 body.dark-theme .btn-a-pin-metrics {
